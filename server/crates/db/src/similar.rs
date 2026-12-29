@@ -394,41 +394,60 @@ pub async fn works_matching(
 }
 
 /// A work of the viewer's library as suggestions see it.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct Shelf {
     pub id: i64,
     pub title: String,
     pub series_id: Option<i64>,
     pub series_name: Option<String>,
     pub series_index: Option<f64>,
-    pub genres: String,
-    pub tags: String,
-    #[sqlx(skip)]
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
     pub authors: Vec<i64>,
 }
 
 /// Every work that may be offered to the viewer.
 pub async fn shelves(db: &Db, access: &Access) -> Result<Vec<Shelf>> {
+    // One text for all of them: a row for each of tens of thousands of works costs more to hand
+    // over than to find.
     let sql = format!(
-        "SELECT w.id, w.title, w.series_id, s.name AS series_name, w.series_index, w.genres, w.tags
+        "SELECT json_group_array(json_array(
+             w.id, w.title, w.series_id, s.name, w.series_index, json(w.genres), json(w.tags),
+             json((SELECT json_group_array(wa.author_id) FROM work_authors wa
+                   WHERE wa.work_id = w.id AND wa.role = 'author'))))
          FROM works w INDEXED BY works_shelf LEFT JOIN series s ON s.id = w.series_id WHERE {}",
         shown_sql(access)
     );
-    let mut works: Vec<Shelf> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .fetch_all(db.pool())
+    let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .fetch_one(db.pool())
         .await?;
-    let credits: Vec<(i64, i64)> =
-        sqlx::query_as("SELECT work_id, author_id FROM work_authors WHERE role = 'author'")
-            .fetch_all(db.pool())
-            .await?;
-    let mut by_work: HashMap<i64, Vec<i64>> = HashMap::new();
-    for (work, author) in credits {
-        by_work.entry(work).or_default().push(author);
-    }
-    for work in &mut works {
-        work.authors = by_work.remove(&work.id).unwrap_or_default();
-    }
-    Ok(works)
+    type Row = (
+        i64,
+        String,
+        Option<i64>,
+        Option<String>,
+        Option<f64>,
+        Vec<String>,
+        Vec<String>,
+        Vec<i64>,
+    );
+    let rows: Vec<Row> =
+        serde_json::from_str(&text).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, title, series_id, series_name, series_index, genres, tags, authors)| Shelf {
+                id,
+                title,
+                series_id,
+                series_name,
+                series_index,
+                genres,
+                tags,
+                authors,
+            },
+        )
+        .collect())
 }
 
 /// A liked book the suggestions start from.

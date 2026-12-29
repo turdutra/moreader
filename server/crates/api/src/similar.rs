@@ -409,13 +409,12 @@ async fn similar_comics(
 
 /// The library as the ranking compares it. Books that are compared need the same `names`.
 fn shelved(names: &mut TraitNames, shelf: &Shelf) -> Shelved {
-    let list = |json: &str| serde_json::from_str::<Vec<String>>(json).unwrap_or_default();
     Shelved {
         id: shelf.id,
         series: shelf.series_id,
         index: shelf.series_index,
         authors: shelf.authors.clone(),
-        traits: names.traits(list(&shelf.genres).iter().chain(&list(&shelf.tags))),
+        traits: names.traits(shelf.genres.iter().chain(&shelf.tags)),
     }
 }
 
@@ -724,8 +723,8 @@ async fn own_shelf(db: &db::Db, id: i64) -> Result<Shelf, ApiError> {
         series_id: found.work.series_id,
         series_name: None,
         series_index: found.work.series_index,
-        genres: found.work.genres,
-        tags: found.work.tags,
+        genres: found.work.genre_list(),
+        tags: found.work.tag_list(),
         authors: found
             .authors
             .iter()
