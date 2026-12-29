@@ -4,12 +4,12 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import app.moreader.crash.CrashLog
+import app.moreader.data.net.forImages
 import app.moreader.i18n.AppLocales
 import app.moreader.marks.mark
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 
 /** Open for the tests' application (TestApplications.kt). */
 open class MoreaderApplication :
@@ -44,7 +44,7 @@ open class MoreaderApplication :
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader
             .Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { container.httpClient })) }
+            .components { add(imagesFrom { container.httpClient.forImages() }) }
             .memoryCache(ImageMemory.covers(context))
             .build()
 }

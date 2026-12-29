@@ -52,6 +52,7 @@ import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.net.Reachability
+import app.moreader.data.net.forImages
 import app.moreader.data.net.forTransfers
 import app.moreader.data.outbox.GivenUp
 import app.moreader.data.outbox.Outbox
@@ -113,7 +114,6 @@ import app.moreader.work.isAppVisible
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
-import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -656,10 +656,10 @@ class AppContainer(
      * long read does not push the covers out of the shared one.
      */
     val pageImageLoader: ImageLoader by lazy {
-        val pageClient = httpClient.forTransfers() // a large page on a slow link takes longer than a list
         ImageLoader
             .Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { pageClient })) }
+            // A large page on a slow link takes longer than a list.
+            .components { add(imagesFrom { httpClient.forTransfers().forImages() }) }
             .memoryCache(ImageMemory.pages(context))
             .diskCache {
                 DiskCache
