@@ -8,6 +8,10 @@
 //! [`trash`] (deleted items) and [`invites`] (one-time invite links). Each
 //! function takes a [`Db`]; the ones that write several rows do it in one transaction.
 //!
+//! A statement with `RETURNING` outside of a transaction is fetched with `fetch_all`, never with
+//! `fetch_one` or `fetch_optional`: those stop at the first row, and sqlx does not say when the commit
+//! after it fails, so a write that a full disk refused would look done (`tests/commits.rs`).
+//!
 //! Timestamps are unix seconds. Functions whose result depends on the clock take `now` as an
 //! argument (every function that changes a work, item or file stores it in `updated_at`, which
 //! sync relies on); plain `created_at` columns default to `unixepoch()` in SQL.

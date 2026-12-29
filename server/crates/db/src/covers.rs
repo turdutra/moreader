@@ -328,8 +328,10 @@ async fn set_conn(conn: &mut sqlx::SqliteConnection, cover: &Cover) -> Result<Co
     .bind(&cover.source)
     .bind(cover.width)
     .bind(cover.height)
-    .fetch_one(conn)
-    .await?;
+    .fetch_all(conn)
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(cover)
 }
 

@@ -102,8 +102,9 @@ pub async fn put(
     .bind(new.updated_at)
     .bind(now)
     .bind(new.device_id)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     if let Some(row) = stored {
         return Ok(PutOutcome::Stored(row));
     }
@@ -287,8 +288,9 @@ pub async fn add_listening(
     .bind(new.seconds)
     .bind(new.device_id)
     .bind(&new.client_id)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     if let Some(row) = inserted {
         return Ok((row, true));
     }

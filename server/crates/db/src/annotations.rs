@@ -278,8 +278,9 @@ pub async fn update(
     .bind(now)
     .bind(id)
     .bind(user_id)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     Ok(row)
 }
 
