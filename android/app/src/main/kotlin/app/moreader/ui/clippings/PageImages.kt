@@ -14,6 +14,7 @@ import app.moreader.data.journal.cropPixels
 import app.moreader.data.model.ItemKind
 import app.moreader.data.repo.BookRepository
 import coil3.ImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -119,8 +120,10 @@ class PageImages(
                 .Builder(context)
                 .data(api.pageUrl(itemId, pageIndex, width).toString())
                 .size(width, width * 2)
-                // The bitmap is cut up and drawn on: not a hardware one.
+                // The bitmap is cut up and drawn on: not a hardware one. What is cut from it has a cache of its own
+                // ([PictureCache]); the page itself would only push the reader's pages out.
                 .allowHardware(false)
+                .memoryCachePolicy(CachePolicy.DISABLED)
                 .build()
         return (loader.execute(request) as? SuccessResult)?.image?.toBitmap()
     }

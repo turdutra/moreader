@@ -100,6 +100,8 @@ class MlKitTranslator(
         }
     }
 
+    override fun release() = close()
+
     private fun code(language: String): String? = primaryLanguage(language)?.let { TranslateLanguage.fromLanguageTag(it) }
 
     private fun model(code: String) = TranslateRemoteModel.Builder(code).build()

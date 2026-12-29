@@ -760,6 +760,11 @@ fun SignedInRoot(
         if (route != null && route != ROUTE_LIBRARY) selectionViewModel?.clear()
     }
 
+    // The decoded pages (up to 15% of the heap) are only for a comic that is open; the disk keeps their files.
+    LaunchedEffect(route) {
+        if (route != null && route != ROUTE_READER) deps.pageImageLoader.memoryCache?.clear()
+    }
+
     // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
     val hiddenSent by remember(deps) { deps.account?.hidden?.sent ?: MutableStateFlow(0) }.collectAsStateWithLifecycle()
     LaunchedEffect(hiddenSent) {
