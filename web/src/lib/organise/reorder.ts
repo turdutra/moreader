@@ -31,5 +31,5 @@ export function sameOrder(a: readonly number[], b: readonly number[]): boolean {
 
 /** What a screen reader hears after a move: "Dune moved to position 2 of 5". */
 export function moveAnnouncement(title: string, index: number, length: number): string {
-	return t('web.folder.moved', { title, position: index + 1, total: length });
+	return t('web.shelfOrder.moved', { title, position: index + 1, total: length });
 }

@@ -26,13 +26,13 @@
 	onMount(startSession);
 
 	const isAdmin = $derived(session.user?.role === 'admin');
-	/** Books, series, folders and a book's own pages are all the Library (ADR 0023). */
+	/** Books, series and a book's own pages are all the Library (ADR 0023). */
 	const inLibrary = $derived(/^\/($|series(\/|$)|folders(\/|$)|works\/)/.test(page.url.pathname));
 	const inJournal = $derived(/^\/journal(\/|$)/.test(page.url.pathname));
 	// The Library link goes back to the view (and search) you left (ADR 0023).
 	const libraryLink = $derived.by(() => {
 		void page.url;
-		return viewMemory.href(undefined, applied.filters);
+		return viewMemory.href(applied.filters);
 	});
 	let headerHeight = $state(0);
 

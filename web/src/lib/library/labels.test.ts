@@ -6,14 +6,27 @@ it('names the filters in the order of the Filter dialog', () => {
 	const labels = filterLabels(
 		{
 			...emptyFilters(),
-			formats: ['epub'],
+			shelves: [7, 8],
+			formats: ['ebook'],
 			genres: ['fantasy'],
+			tags: ['Greece'],
 			statuses: ['reading'],
 			libraries: [2],
 			languages: ['en'],
 			showHidden: true
 		},
-		() => 'Comics'
+		() => 'Comics',
+		(id) => (id === 7 ? 'Read next' : undefined)
 	);
-	expect(labels).toEqual(['Reading', 'EPUB', 'Fantasy', 'English', 'Comics', 'Show hidden']);
+	expect(labels).toEqual([
+		'Read next',
+		'Shelf #8',
+		'Reading',
+		'Ebook',
+		'Fantasy',
+		'Greece',
+		'English',
+		'Comics',
+		'Show hidden'
+	]);
 });

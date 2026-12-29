@@ -26,8 +26,8 @@ Run them from this folder, or use the `just` recipes from the repository root.
 
 Playwright drives Chromium against the real server binary with the embedded web client
 (`e2e/smoke.spec.ts`): log in, 5 covers in the grid, search, the library filter, an audiobook with a
-`Range` request (206), the organisation features of ADR 0014 (hide and unhide, folders and
-subfolders, multi-select, reading order, move and delete, a filter saved as a smart folder, comic
+`Range` request (206), the organisation features of ADR 0014 and 0036 (hide and unhide,
+shelves, multi-select, reading order, rename and delete, a saved filter, genres and tags, comic
 bookmarks, a second user limited to one library and to "Teen", no send-to-e-reader without SMTP),
 every action of the book page (buttons, menus and dialogs) as the admin and as a user, who gets no
 admin section in the gear, settings, admin, log out. It fails on any console error, which includes Content-Security-Policy
@@ -47,12 +47,13 @@ says which one it expects). It is **not** part of `just test`; CI runs it as the
 
 ## Structure
 
-- `src/routes/`: `/` the Library (ADR 0023 and 0034: `?view=` Books or Folders, series as cards among the books, with the Continue
-  row and format chips), `/series/[id]` (series detail, ADR 0012), `/folders/[id]` (the tree of my
-  folders, a folder's books, reading lists, smart folders; ADR 0014), `/journal` (timeline, stats,
+- `src/routes/`: `/` the Library (ADR 0023, 0034 and 0036: one list, series as cards among the books,
+  with the Continue row; shelves, saved filters and the other choices are in its Filter dialog),
+  `/series/[id]` (series detail, ADR 0012), `/journal` (timeline, stats,
   reviews; `?read=<id>&edit=1` opens one entry), `/journal/clippings[/<id>]`, `/works/[id]`,
   `/read/[itemId]` (EPUB, MOBI, AZW3, FB2, PDF and comic readers; `?clipping=<id>` opens at it),
-  `/settings`, `/admin`, `/login`, `/setup`. `/history`, `/stats`, `/series` and `/folders` redirect.
+  `/settings`, `/admin`, `/login`, `/setup`. `/history`, `/stats`, `/series`, `/folders` and
+  `/folders/[id]` redirect.
 - `src/lib/journal/` and `src/lib/library/`: the pure, tested parts of the Journal, Clippings and
   the Library views (URL state, grouping, crop maths, chip filters); `journal/saved.svelte.ts` is
   the one place a clipping is saved and `ClipToast.svelte` says so.
@@ -85,9 +86,9 @@ says which one it expects). It is **not** part of `just test`; CI runs it as the
   limit and filter selects offer.
 - `src/lib/organise/`: the pure, tested parts of it: `filter.ts` (the filter builder's model, the JSON
   the server takes, reading it back, checks before a request, `?filter=` in the library URL),
-  `tree.ts` (folder tree, move checks, the tree widget's keys), `reorder.ts`, `hidden.ts`,
-  `bookmarks.ts`, `access.ts`, `send.ts`; `folders.svelte.ts` holds the folder list the tree, the
-  "Add to folder" dialog and the filter builder share.
+  `reorder.ts`, `hidden.ts`, `bookmarks.ts`, `access.ts`, `send.ts`; `folders.svelte.ts` holds the
+  folder list (shelves and saved filters) that the Filter dialog, the shelf dialogs and the filter
+  builder share.
 - `src/lib/reader/`: reading. `locator.ts` (Readium Locators), `saveQueue.ts` + `progressSaver.ts`
   (debounced, retried, flushed on `pagehide`), `settings.ts`, `pageActions.ts`, `pdfMath.ts` are
   pure and tested; `comic.ts` (spreads, RTL, swipes, zoom, image widths, preloading, webtoon scroll

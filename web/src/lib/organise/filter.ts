@@ -3,19 +3,18 @@
 // into rows, checks the obvious mistakes before a request is made, and puts the filter into the
 // library page URL. Pure and tested; the real check is `POST /api/v1/filters/validate`.
 import type { ItemKind } from '../api/works';
+import { formatsOfKinds, type FormatChoice } from '../library/filters';
 import { t, type MessageKey } from '../i18n/index.svelte';
 
 export type Match = 'all' | 'any';
 
-/** `label` is a message key, shown with `kindName`. */
-export const KINDS: readonly { value: ItemKind; label: MessageKey | null; name?: string }[] = [
-	{ value: 'epub', label: null, name: 'EPUB' },
-	{ value: 'pdf', label: null, name: 'PDF' },
-	{ value: 'audio', label: 'common.audiobook' },
-	{ value: 'comic', label: 'common.comicOrManga' },
-	{ value: 'mobi', label: null, name: 'MOBI / AZW3' },
-	{ value: 'fb2', label: null, name: 'FB2' }
-];
+export const FORMAT_NAMES: Record<FormatChoice, MessageKey> = {
+	ebook: 'common.ebook',
+	audio: 'common.audiobook',
+	comic: 'common.comic'
+};
+
+export const formatName = (format: FormatChoice): string => t(FORMAT_NAMES[format]);
 
 export type ReadStatusValue = 'unread' | 'want' | 'reading' | 'finished' | 'abandoned';
 export const READ_STATUSES: readonly { value: ReadStatusValue; label: MessageKey }[] = [
@@ -55,7 +54,7 @@ export interface FilterModel {
 export const FIELDS: readonly { field: FieldName; label: MessageKey }[] = [
 	{ field: 'text', label: 'web.filter.fieldText' },
 	{ field: 'kind', label: 'common.format' },
-	{ field: 'library_id', label: 'common.library' },
+	{ field: 'library_id', label: 'common.location' },
 	{ field: 'author', label: 'common.author' },
 	{ field: 'narrator', label: 'common.narrator' },
 	{ field: 'series', label: 'web.filter.fieldSeries' },
@@ -68,19 +67,12 @@ export const FIELDS: readonly { field: FieldName; label: MessageKey }[] = [
 	{ field: 'finished_on', label: 'web.filter.fieldFinishedOn' },
 	{ field: 'added_at', label: 'web.filter.fieldAddedAt' },
 	{ field: 'has_progress', label: 'web.filter.fieldHasProgress' },
-	{ field: 'in_collection', label: 'web.filter.fieldInFolder' }
+	{ field: 'in_collection', label: 'web.filter.fieldOnShelf' }
 ];
 
 export function fieldLabel(field: FieldName): string {
 	const found = FIELDS.find((f) => f.field === field);
 	return found ? t(found.label) : field;
-}
-
-/** The name of a format in the current language. */
-export function kindName(kind: string): string {
-	const found = KINDS.find((k) => k.value === kind);
-	if (!found) return kind;
-	return found.label ? t(found.label) : (found.name ?? kind);
 }
 
 export const TEXT_FIELDS: readonly FieldName[] = [
@@ -192,7 +184,7 @@ function asList(value: unknown): unknown[] {
 	return Array.isArray(value) ? value : [value];
 }
 
-const KIND_VALUES: readonly string[] = KINDS.map((k) => k.value);
+const KIND_VALUES: readonly string[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
 const STATUS_VALUES: readonly string[] = READ_STATUSES.map((s) => s.value);
 
 function bound(value: unknown): number | null | undefined {
@@ -442,7 +434,7 @@ export function describeCondition(
 	const label = fieldLabel(c.field);
 	switch (c.field) {
 		case 'kind':
-			return `${label}: ${list(c.values.map(kindName))}`;
+			return `${label}: ${list(formatsOfKinds(c.values).map(formatName))}`;
 		case 'library_id':
 			return `${label}: ${list(c.values.map((id) => lookup.library?.(id) ?? `#${id}`))}`;
 		case 'read_status':

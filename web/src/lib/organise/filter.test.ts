@@ -184,7 +184,7 @@ describe('checks before a request', () => {
 	it('checks age rating and folder', () => {
 		expect(issue(newCondition('age_rating'))).toBe('Pick an age rating.');
 		expect(issue({ field: 'age_rating', mode: 'unrated', value: '' })).toBeNull();
-		expect(issue(newCondition('in_collection'))).toBe('Pick a folder.');
+		expect(issue(newCondition('in_collection'))).toBe('Pick a shelf.');
 	});
 
 	it('names the condition each problem belongs to', () => {
@@ -229,10 +229,10 @@ describe('describing a condition', () => {
 	it('reads as a phrase', () => {
 		const names = { library: (id: number) => (id === 1 ? 'Books' : `#${id}`) };
 		expect(describeCondition({ field: 'kind', values: ['epub', 'comic'] })).toBe(
-			'Format: EPUB, Comic or manga'
+			'Format: Ebook, Comic'
 		);
 		expect(describeCondition({ field: 'library_id', values: [1, 9] }, names)).toBe(
-			'Library: Books, #9'
+			'Location: Books, #9'
 		);
 		expect(describeCondition({ field: 'rating', mode: 'range', min: 8, max: 10 })).toBe(
 			'My rating: 4–5 stars'

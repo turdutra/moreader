@@ -75,11 +75,10 @@ export function seriesCountText(
 	if (!isEmpty(filters)) {
 		// Words for one format filter alone.
 		const formats = filterCount(filters) === filters.formats.length ? filters.formats : [];
-		if (formats.length > 0) {
-			if (formats.every((f) => f === 'audio')) return t('web.library.seriesAudio', args);
-			if (formats.every((f) => f === 'comic')) return t('web.library.seriesComic', args);
-			if (formats.every((f) => f !== 'audio' && f !== 'comic'))
-				return t('web.library.seriesEbook', args);
+		if (formats.length === 1) {
+			if (formats[0] === 'audio') return t('web.library.seriesAudio', args);
+			if (formats[0] === 'comic') return t('web.library.seriesComic', args);
+			return t('web.library.seriesEbook', args);
 		}
 		return t('web.library.seriesMatch', args);
 	}

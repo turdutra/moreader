@@ -5,7 +5,6 @@ import type { SeriesWork } from '../api/comics';
 import Chips from './Chips.svelte';
 import ComicReader from './ComicReader.svelte';
 import KindBadge from './KindBadge.svelte';
-import LibraryTabs from './LibraryTabs.svelte';
 import ReadingDirection from './ReadingDirection.svelte';
 import SeriesWorkRow from './SeriesWorkRow.svelte';
 
@@ -38,22 +37,6 @@ describe('Chips', () => {
 
 	it('renders nothing without items', () => {
 		expect(render(Chips, { props: { items: [], label: 'Tags' } }).body).not.toContain('<ul');
-	});
-});
-
-describe('LibraryTabs', () => {
-	const hrefs = { books: '/?q=one', folders: '/?view=folders&kind=audio' };
-
-	it('marks the open view and links each one with what it had last', () => {
-		const html = render(LibraryTabs, { props: { active: 'folders', hrefs } }).body;
-		expect(html).toContain('href="/?q=one"');
-		expect(html).toMatch(/href="\/\?view=folders&amp;kind=audio" aria-current="page"/);
-		expect(html.match(/<a /g)).toHaveLength(2);
-	});
-
-	it('leaves Folders out on a server without them', () => {
-		const html = render(LibraryTabs, { props: { active: 'books', hrefs, folders: false } }).body;
-		expect(html).not.toContain('view=folders');
 	});
 });
 

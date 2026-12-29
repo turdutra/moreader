@@ -1,6 +1,6 @@
 <script lang="ts">
 	// One book in a grid: cover, title, credits. It shows that I hid it, has a menu (hide, add to
-	// a folder; ADR 0014) and a tick box to select it (ADR 0028).
+	// a shelf; ADR 0014) and a tick box to select it (ADR 0028).
 	import { resolve } from '$app/paths';
 	import type { OrganisedWork } from '../api/organise';
 	import type { ComicWorkSummary } from '../api/comics';
@@ -20,12 +20,12 @@
 		selected?: boolean;
 		/** Gives the card a tick box. `range`: it was a shift-click. */
 		onpick?: (work: OrganisedWork, on: boolean, range: boolean) => void;
-		/** Show the "…" menu. Off when the server has no folders or hiding. */
+		/** Show the "…" menu. Off when the server has no shelves or hiding. */
 		menu?: boolean;
 		onhide?: (work: OrganisedWork) => void;
 		onunhide?: (work: OrganisedWork) => void;
 		onadd?: (work: OrganisedWork) => void;
-		/** In a folder: take the work out of it. */
+		/** Filtered by one shelf: take the work off it. */
 		onremove?: (work: OrganisedWork) => void;
 	}
 
@@ -161,13 +161,13 @@
 					>
 						<li role="none">
 							<button role="menuitem" type="button" onclick={() => choose(onadd)}>
-								{t('common.addToFolder')}
+								{t('common.addToShelf')}
 							</button>
 						</li>
 						{#if onremove}
 							<li role="none">
 								<button role="menuitem" type="button" onclick={() => choose(onremove)}>
-									{t('web.work.removeFromFolder')}
+									{t('web.work.removeFromShelf')}
 								</button>
 							</li>
 						{/if}
