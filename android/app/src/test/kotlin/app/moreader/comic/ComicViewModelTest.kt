@@ -116,9 +116,13 @@ class ComicViewModelTest {
         val comic = ready(vm).comic
         assertEquals("Akira v2", comic.title)
         assertEquals(37, comic.startPage)
-        // the next one that can be opened: volume 3 is missing, so it is volume 4
-        assertEquals(400L, comic.next!!.itemId)
-        assertEquals(4.0, comic.next!!.volumeNumber!!, 0.0)
+        // the next one that can be opened: volume 3 is missing, so it is volume 4; it is asked for after the page
+        vm.onPageShown()
+        val end = System.currentTimeMillis() + 10_000
+        while (ready(vm).comic.next == null && System.currentTimeMillis() < end) Thread.sleep(20)
+        val next = ready(vm).comic.next!!
+        assertEquals(400L, next.itemId)
+        assertEquals(4.0, next.volumeNumber!!, 0.0)
     }
 
     @Test fun `the first time a manga series opens right to left, from the reading direction of its metadata`() {
@@ -165,7 +169,7 @@ class ComicViewModelTest {
 
     @Test fun `what needs no other answer is asked for together, and the page list only once`() {
         settings = store()
-        val together = CountDownLatch(3)
+        val together = CountDownLatch(2)
 
         fun waiting(
             path: String,
@@ -178,11 +182,14 @@ class ComicViewModelTest {
         val vm = serve(beforeStart = {
             waiting("/api/v1/items/200", ITEM)
             waiting("/api/v1/items/200/progress", "null")
-            waiting("/api/v1/items/200/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg"}]}""")
+            fake.json("GET", "/api/v1/items/200/pages", """{"count":1,"pages":[{"index":0,"name":"1.jpg"}]}""")
         })
         val comic = ready(vm).comic
         assertEquals("Akira v2", comic.title)
         assertEquals(1, runBlocking { comic.source.pages() }.size)
+        vm.onPageShown()
+        assertEquals(1, runBlocking { comic.source.pages() }.size)
+        Thread.sleep(200)
         assertEquals(1, fake.requests.count { it.url.encodedPath.endsWith("/pages") })
     }
 

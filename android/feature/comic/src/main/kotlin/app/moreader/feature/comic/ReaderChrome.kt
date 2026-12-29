@@ -229,6 +229,7 @@ private fun Thumbnails(env: ReaderEnv, current: Int, rtl: Boolean, onGoTo: (Int)
                         palette = env.palette,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(THUMB_WIDTH, THUMB_HEIGHT),
+                        mayLoad = env.order.settled,
                     )
                 }
             }

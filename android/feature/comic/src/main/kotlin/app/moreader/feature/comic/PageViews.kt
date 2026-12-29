@@ -45,6 +45,7 @@ internal fun PageCell(
     fit: PageFit,
     modifier: Modifier = Modifier,
     alignment: Alignment = Alignment.Center,
+    mayLoad: Boolean = true,
 ) {
     val info = env.pages[page]
     val density = LocalDensity.current
@@ -108,6 +109,11 @@ internal fun PageCell(
             alignment = alignment,
             modifier = Modifier.fillMaxSize(),
             onLoaded = { w, h -> if (info.aspectRatio == null) env.natural[page] = IntSize(w, h) },
+            onArrived = { shown ->
+                env.order.arrived(page)
+                if (shown) env.onPageShown()
+            },
+            mayLoad = mayLoad,
         )
     }
 }
@@ -123,7 +129,7 @@ private const val MAX_SIDE_PX = 32_000f
  * zoom pans).
  */
 @Composable
-internal fun PageSurface(env: ReaderEnv, ordered: List<Int>, scrollEnabled: Boolean) {
+internal fun PageSurface(env: ReaderEnv, ordered: List<Int>, scrollEnabled: Boolean, mayLoad: Boolean = true) {
     val across = ordered.size
     when (env.fit) {
         PageFit.SCREEN ->
@@ -136,6 +142,7 @@ internal fun PageSurface(env: ReaderEnv, ordered: List<Int>, scrollEnabled: Bool
                         PageFit.SCREEN,
                         Modifier.weight(1f).fillMaxHeight(),
                         alignment = spreadAlignment(i, across),
+                        mayLoad = mayLoad,
                     )
                 }
             }
@@ -151,6 +158,7 @@ internal fun PageSurface(env: ReaderEnv, ordered: List<Int>, scrollEnabled: Bool
                                 PageFit.WIDTH,
                                 Modifier.weight(1f),
                                 alignment = spreadAlignment(i, across),
+                                mayLoad = mayLoad,
                             )
                         }
                     }
@@ -160,7 +168,7 @@ internal fun PageSurface(env: ReaderEnv, ordered: List<Int>, scrollEnabled: Bool
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Row(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState(), enabled = scrollEnabled)) {
                     ordered.forEach { page ->
-                        PageCell(env, page, env.widthFor(page, across), PageFit.HEIGHT)
+                        PageCell(env, page, env.widthFor(page, across), PageFit.HEIGHT, mayLoad = mayLoad)
                     }
                 }
             }
@@ -168,7 +176,7 @@ internal fun PageSurface(env: ReaderEnv, ordered: List<Int>, scrollEnabled: Bool
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(Modifier.verticalScroll(rememberScrollState(), enabled = scrollEnabled)) {
                     Row(Modifier.horizontalScroll(rememberScrollState(), enabled = scrollEnabled)) {
-                        ordered.forEach { page -> PageCell(env, page, 0, PageFit.ORIGINAL) }
+                        ordered.forEach { page -> PageCell(env, page, 0, PageFit.ORIGINAL, mayLoad = mayLoad) }
                     }
                 }
             }

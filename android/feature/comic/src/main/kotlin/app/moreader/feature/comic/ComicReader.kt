@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -63,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import app.moreader.marks.mark
 import coil3.ImageLoader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 
 private sealed interface PagesState {
     data object Loading : PagesState
@@ -107,6 +110,8 @@ fun ComicReader(
     bookmarks: ComicBookmarks? = null,
     /** Saving pages and regions; null offers none. */
     clips: ComicClips? = null,
+    /** An image of a page is on screen (called for each). */
+    onPageShown: () -> Unit = {},
 ) {
     val palette = settings.theme.palette()
     MaterialTheme(colorScheme = palette.colorScheme()) {
@@ -121,6 +126,8 @@ fun ComicReader(
                 } catch (_: Exception) {
                     PagesState.Failed
                 }
+            val shown = (value as? PagesState.Ready)?.pages ?: return@produceState
+            source.confirmed()?.let { real -> if (!real.looksLike(shown)) value = PagesState.Ready(real) }
         }
         Box(modifier.fillMaxSize().background(palette.background).testTag(TAG_READER)) {
             when (val s = state) {
@@ -151,12 +158,17 @@ fun ComicReader(
                             palette = palette,
                             bookmarks = bookmarks,
                             clips = clips,
+                            onPageShown = onPageShown,
                         )
                     }
             }
         }
     }
 }
+
+/** Whether the reader would show the same: as many pages of the same shapes. */
+private fun List<PageInfo>.looksLike(other: List<PageInfo>): Boolean =
+    size == other.size && indices.all { this[it].copy(name = "") == other[it].copy(name = "") }
 
 @Composable
 private fun Message(
@@ -193,6 +205,7 @@ private fun ReaderScaffold(
     palette: ComicPalette,
     bookmarks: ComicBookmarks?,
     clips: ComicClips?,
+    onPageShown: () -> Unit,
 ) {
     val count = pages.size
     // The page the reader is on (0-based). Survives rotation and a change of mode.
@@ -204,6 +217,8 @@ private fun ReaderScaffold(
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
     val latestPageChanged by rememberUpdatedState(onPageChanged)
     val natural = remember(source) { mutableStateMapOf<Int, IntSize>() }
+    val order = remember(source) { LoadOrder() }
+    val latestShown by rememberUpdatedState(onPageShown)
     val density = LocalDensity.current.density
 
     val moved: (Int) -> Unit = { page ->
@@ -228,10 +243,12 @@ private fun ReaderScaffold(
         val rtl = settings.direction == ReadingDirection.RTL
         val env =
             remember(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline) {
-                ReaderEnv(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline)
+                ReaderEnv(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline, order) {
+                    latestShown()
+                }
             }
-        // A new pager (or list) per mode, direction and pairing, opened on the page the reader is on.
-        key(mode, rtl, settings.coverAlone) {
+        // A new pager (or list) per mode, direction, pairing and number of pages, opened on the page the reader is on.
+        key(mode, rtl, settings.coverAlone, count) {
             ReaderBody(
                 env = env,
                 mode = mode,
@@ -302,10 +319,13 @@ private fun ReaderBody(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-    // Fetch the next pages (and the one before) at the width they will be shown at.
+    // Fetch the next pages (and the one before) at the width they will be shown at, after the one on screen.
     val ledger = remember(env) { PreloadLedger() }
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(env, spreads, current, webtoon) {
+        val onScreen = if (webtoon) listOf(current) else spreads.getOrNull(spreadIndexOf(spreads, current)).orEmpty()
+        snapshotFlow { env.order.here(onScreen) }.first { it }
+        var next: Job? = null
         val plan =
             if (webtoon) {
                 preloadPages(buildSpreads(count, double = false), current)
@@ -315,9 +335,12 @@ private fun ReaderBody(
         for (page in plan) {
             val width = if (webtoon) env.webtoonWidth() else env.widthFor(page, spreads.firstOrNull { page in it }?.size ?: 1)
             if (ledger.markNew(page, width)) {
-                env.imageLoader.enqueue(pageRequest(context, env.model(page, width), width, env.pages[page]))
+                val asked = env.imageLoader.enqueue(pageRequest(context, env.model(page, width), width, env.pages[page]))
+                if (next == null) next = asked.job
             }
         }
+        next?.join()
+        env.order.settled = true
     }
 
     val shownDescription = shownDescription(spreads, current, count, webtoon)

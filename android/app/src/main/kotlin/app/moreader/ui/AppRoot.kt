@@ -1530,6 +1530,7 @@ fun SignedInRoot(
                                                 itemId,
                                                 progress = deps.account?.progress,
                                                 downloads = deps.account?.local,
+                                                known = libraryViewModel.repository,
                                                 bookmarkStore = deps.account?.bookmarks,
                                                 visit = visit,
                                             )

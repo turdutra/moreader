@@ -37,6 +37,12 @@ interface PageSource {
     suspend fun pages(): List<PageInfo>
 
     /**
+     * When [pages] answered from what was known before: the pages as they really are, once that is known. Null when there
+     * is nothing to add, also when it could not be found out. Never throws.
+     */
+    suspend fun confirmed(): List<PageInfo>? = null
+
+    /**
      * The Coil model (a URL string, `Uri` or any data the app's `ImageLoader` understands) for the
      * page with server index [index], at most [maxWidthPx] pixels wide. [maxWidthPx] `<= 0` asks for
      * the original image (fit "original"). The same arguments must give an equal model, so that

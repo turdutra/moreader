@@ -1,5 +1,7 @@
 package app.moreader.feature.comic
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -34,6 +36,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/** How a page slides in after a tap or a key. Compose's own spring takes 390 ms to come to rest, all of them waiting. */
+private val TURN = tween<Float>(durationMillis = 200, easing = LinearOutSlowInEasing)
+
 /**
  * Paged mode: one pager page per spread (and one for the end card). Right-to-left reverses the
  * pager, so swiping right goes forward, and [screenOrder] puts a spread's first page on the right.
@@ -59,10 +64,14 @@ internal fun PagedReader(
     val zoomedPages = remember { mutableStateMapOf<Int, Boolean>() }
     val canSwipe by remember { derivedStateOf { zoomedPages.values.none { it } } }
     val latestMoved by rememberUpdatedState(onMoved)
+    // The pages beside the one on screen are made with it; their images wait for its own.
+    val around by remember(env, spreads) {
+        derivedStateOf { spreads.getOrNull(pagerState.settledPage)?.let(env.order::here) ?: true }
+    }
 
     fun scrollTo(target: Int) {
         scope.launch {
-            if (reducedMotion) pagerState.scrollToPage(target) else pagerState.animateScrollToPage(target)
+            if (reducedMotion) pagerState.scrollToPage(target) else pagerState.animateScrollToPage(target, animationSpec = TURN)
         }
     }
     SideEffect {
@@ -92,6 +101,7 @@ internal fun PagedReader(
                 spread = spread,
                 rtl = rtl,
                 isCurrent = pagerState.settledPage == index,
+                mayLoad = around || index == pagerState.settledPage || index == pagerState.targetPage,
                 onZoomed = { zoomedPages[index] = it },
                 onTap = onTap,
                 onLongPress = onLongPress,
@@ -108,6 +118,7 @@ private fun SpreadPage(
     spread: List<Int>,
     rtl: Boolean,
     isCurrent: Boolean,
+    mayLoad: Boolean,
     onZoomed: (Boolean) -> Unit,
     onTap: (TapAction) -> Unit,
     onLongPress: ((page: Int) -> Unit)?,
@@ -136,7 +147,7 @@ private fun SpreadPage(
             ) { x, width -> onTap(tapAction(x, width, rtl)) },
     ) {
         Box(Modifier.fillMaxSize().zoomLayer(zoom)) {
-            PageSurface(env, screenOrder(spread, rtl), scrollEnabled = !zoom.zoomed)
+            PageSurface(env, screenOrder(spread, rtl), scrollEnabled = !zoom.zoomed, mayLoad = mayLoad)
         }
     }
 }
