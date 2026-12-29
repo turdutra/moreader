@@ -47,7 +47,7 @@ What works now:
   timer, skip buttons).
 - **Comics**: "Read" on a comic opens the reader from `:feature:comic`, with the pages and progress from the server,
   settings remembered per series, and a "Next: Vol. 3" card at the end.
-- **Series**: a Series tab (search, paging) and a series screen with the volumes and chapters in server order, how far
+- **Series**: cards among the books (ADR 0034; with an older server a Series view of its own) and a series screen with the volumes and chapters in server order, how far
   you got in each, and a Continue button (first unfinished). Library cards show "Vol. 2 Ch. 10"; the work detail
   shows reading direction, genres, tags and age rating.
 
@@ -81,7 +81,9 @@ What works now:
 
 ## Journal, clippings and three tabs (ADR 0023)
 
-- **Tabs:** Library, Journal, Downloads. The Library switches between Books, Series and Folders; each view keeps its
+- **Tabs:** Library, Journal, Downloads. The Library switches between Books and Folders (with an older server: Books,
+  Series and Folders). Books shows one card for two or more matching books of a series (`LibraryEntries.kt`, also for
+  what is stored and "On this phone"). Each view keeps its
   own search while the app runs, and the last view comes back after a restart. A series or folder opened from a
   filtered view shows only the matching books.
 - **Filter and Sort** (amendment of 2026-12-22): one filter for all three views (`data/library/LibraryFilter.kt`: sent

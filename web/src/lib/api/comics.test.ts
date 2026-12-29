@@ -1,13 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApi } from './client';
-import {
-	getPages,
-	getSeries,
-	listSeries,
-	pageUrl,
-	seriesCoverWorkId,
-	setReadingDirection
-} from './comics';
+import { getPages, getSeries, pageUrl, seriesCoverWorkId, setReadingDirection } from './comics';
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -56,24 +49,6 @@ describe('GET pages', () => {
 });
 
 describe('series', () => {
-	it('lists series with the filter in the query', async () => {
-		const fetchFn = vi.fn<typeof fetch>(async () =>
-			json({
-				items: [{ id: 1, name: 'Berserk', work_count: 41, finished_count: 0 }],
-				total: 1,
-				limit: 48,
-				offset: 0
-			})
-		);
-		const page = await listSeries(
-			{ q: 'ber', libraryId: 2, limit: 48, offset: 0 },
-			clientWith(fetchFn)
-		);
-		expect(page.total).toBe(1);
-		expect(page.items[0].name).toBe('Berserk');
-		expect(path(fetchFn)).toBe('/api/v1/series?limit=48&offset=0&q=ber&library_id=2');
-	});
-
 	it('gets a series with its works', async () => {
 		const fetchFn = vi.fn<typeof fetch>(async () =>
 			json({ id: 1, name: 'A', work_count: 0, finished_count: 0, works: [] })

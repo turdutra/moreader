@@ -7,7 +7,20 @@ import { withNeedsReview } from '../organise/filter';
 
 export const FORMATS: readonly ItemKind[] = ['epub', 'pdf', 'audio', 'comic', 'mobi', 'fb2'];
 export type StatusChoice = 'unread' | 'reading' | 'finished' | 'abandoned';
-export const STATUSES: readonly StatusChoice[] = ['unread', 'reading', 'finished', 'abandoned'];
+/** In the order they are offered: what is being read is asked for most. */
+export const STATUSES: readonly StatusChoice[] = ['reading', 'unread', 'finished', 'abandoned'];
+
+/** How many genres the Filter dialog lists before "Show all". */
+export const FIRST_GENRES = 8;
+
+/** The genres of most books, and the `kept` ones (ticked) whatever their number. */
+export function firstGenres<T extends { slug: string; count: number }>(
+	rows: readonly T[],
+	kept: readonly string[]
+): T[] {
+	const most = [...rows].sort((a, b) => b.count - a.count);
+	return most.filter((row, i) => i < FIRST_GENRES || kept.includes(row.slug));
+}
 
 export interface LibraryFilters {
 	formats: ItemKind[];

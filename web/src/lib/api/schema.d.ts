@@ -985,6 +985,50 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/library': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The books and series, ordered by title.
+		 * @description As `GET /api/v1/works`, but two or more matching books of one series are one series entry, and
+		 *     each word of `q` may also be in the name of the series. A series sorts among the books by its
+		 *     name (`title`), the author of its first matching book (`author`), its newest matching book
+		 *     (`added`, `published`), your best rating (`rating`) or your latest read (`last_read`);
+		 *     `series` lists the series by name, then the other books by title.
+		 */
+		get: operations['list_library'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/library/ids': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The ids of all the books that match, in the order of the entries, the books of a series
+		 *     together in reading order (at most 10,000).
+		 */
+		get: operations['list_library_ids'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/annotations': {
 		parameters: {
 			query?: never;
@@ -3026,6 +3070,12 @@ export interface components {
 		/** @description Optional features, switched on by the server's configuration. */
 		Features: {
 			/**
+			 * @description `GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one
+			 *     list (ADR 0034). Always sent; optional here because older servers do not have it (absent
+			 *     means false).
+			 */
+			library_entries?: boolean;
+			/**
 			 * @description Books can be mailed to a saved e-reader (`POST /api/v1/files/{id}/send`): the admin set
 			 *     the SMTP environment variables.
 			 */
@@ -3402,6 +3452,16 @@ export interface components {
 		 * @enum {string}
 		 */
 		LibraryAccess: 'all' | 'some';
+		/** @description One card of the Library: exactly one of `work` and `series` is there. */
+		LibraryEntry: {
+			/**
+			 * @description A series of which two or more books match; they are not listed on their own.
+			 *     `matching_count` counts those.
+			 */
+			series?: components['schemas']['SeriesSummary'];
+			/** @description A book: without a series, or the only one of its series that matches. */
+			work?: components['schemas']['WorkSummary'];
+		};
 		/**
 		 * @description The default filter of the Library (ADR 0026). Within a group any value matches, between
 		 *     groups all must. An empty group does not filter. Values that no longer mean anything to you
@@ -3452,6 +3512,24 @@ export interface components {
 		 * @enum {string}
 		 */
 		LibraryKind: 'ebooks' | 'audiobooks' | 'mixed' | 'comics';
+		/** @description One page of the books and series. */
+		LibraryPage: {
+			items: components['schemas']['LibraryEntry'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many entries there are in all, not only on this page.
+			 */
+			total: number;
+			/**
+			 * Format: int64
+			 * @description How many books match in all, those inside series entries included.
+			 */
+			work_total: number;
+		};
 		/** @description A library as any signed-in user may see it: no folder path (that is the admin's business). */
 		LibrarySummary: {
 			/** @description You chose not to see this library (`PUT /api/v1/me/libraries`). */
@@ -4199,6 +4277,8 @@ export interface components {
 			finished_count: number;
 			/** Format: int64 */
 			id: number;
+			/** @description The formats of its works, each once, whether or not they match. Absent from older servers. */
+			kinds?: components['schemas']['ItemKind'][];
 			/**
 			 * Format: int64
 			 * @description How many of them match `kind`, `filter` and `library_id` (all of them without any):
@@ -8648,6 +8728,123 @@ export interface operations {
 			};
 			/** @description No such library */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_library: {
+		parameters: {
+			query?: {
+				/** @description Page size, 1 to 200 (default 50; larger values are lowered to 200). */
+				limit?: number;
+				/** @description How many works to skip (default 0). */
+				offset?: number;
+				/**
+				 * @description Search: every word must appear in the title, subtitle or a credited person's name,
+				 *     ignoring case (letters beyond ASCII are case-folded in names only). Of more than 16
+				 *     different words the longest count.
+				 */
+				q?: string;
+				/** @description Only works that have an item in this library. */
+				library_id?: number;
+				/** @description Only works that have an item in this format. */
+				kind?: components['schemas']['ItemKind'];
+				/**
+				 * @description A filter, as JSON text (URL-encoded): `{"all": [{"kind": "epub"}, {"author": "Le Guin"}]}`.
+				 *     See `POST /api/v1/filters/validate` for the fields; a bad filter is a 400
+				 *     (`invalid_filter`) that says where it is wrong.
+				 */
+				filter?: string;
+				/**
+				 * @description `title` (default), `author` (first author), `added` (newest first), `published` (newest
+				 *     year first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);
+				 *     a `-` in front reverses it (`-title`). Works without the value come last either way, ties
+				 *     are by title; case and accents do not matter.
+				 */
+				sort?: string;
+				/** @description Also list the works you hid (marked `hidden`). Default false. */
+				include_hidden?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['LibraryPage'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_library_ids: {
+		parameters: {
+			query?: {
+				/** @description As on `GET /api/v1/works`. */
+				q?: string;
+				/** @description As on `GET /api/v1/works`. */
+				library_id?: number;
+				/** @description As on `GET /api/v1/works`. */
+				kind?: components['schemas']['ItemKind'];
+				/** @description As on `GET /api/v1/works`. */
+				filter?: string;
+				/** @description As on `GET /api/v1/works`. */
+				sort?: string;
+				/** @description As on `GET /api/v1/works`. */
+				include_hidden?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['IdList'];
+				};
+			};
+			/** @description Bad query parameter (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};

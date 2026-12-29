@@ -20,6 +20,9 @@ object Endpoints {
     val checkInvite = Endpoint("check_invite", "POST", "/api/v1/invite/check")
     val redeemInvite = Endpoint("redeem_invite", "POST", "/api/v1/invite/redeem")
     val listWorks = Endpoint("list_works", "GET", "/api/v1/works", setOf("limit", "offset", "q", "filter", "include_hidden", "sort"))
+    val listLibrary =
+        Endpoint("list_library", "GET", "/api/v1/library", setOf("limit", "offset", "q", "filter", "include_hidden", "sort"))
+    val listLibraryIds = Endpoint("list_library_ids", "GET", "/api/v1/library/ids", setOf("q", "filter", "include_hidden", "sort"))
     val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val similarToSeries = Endpoint("get_similar_to_series", "GET", "/api/v1/series/{id}/similar")
@@ -123,6 +126,8 @@ object Endpoints {
             checkInvite,
             redeemInvite,
             listWorks,
+            listLibrary,
+            listLibraryIds,
             getFacets,
             similarWorks,
             similarToSeries,
@@ -229,6 +234,9 @@ object ApiSchemas {
             "RestoredEntry" to RestoredEntryDto.serializer().descriptor,
             "EmptiedTrash" to EmptiedTrashDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
+            "Features" to FeaturesDto.serializer().descriptor,
+            "LibraryPage" to LibraryPageDto.serializer().descriptor,
+            "LibraryEntry" to LibraryEntryDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,
             "LoginResponse" to LoginResponseDto.serializer().descriptor,
             "InviteCodeRequest" to InviteCodeRequestDto.serializer().descriptor,

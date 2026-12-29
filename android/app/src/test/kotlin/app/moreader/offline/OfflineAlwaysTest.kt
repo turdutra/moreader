@@ -84,7 +84,8 @@ class OfflineAlwaysTest {
     private lateinit var reachability: Reachability
 
     @Before fun setUp() {
-        // Real time: a request that failed before the server was known to be away is made again after a pause (Reachability).
+        // Not a test dispatcher: on its clock, which nobody moves here, the app never asks again after a pause, and a server
+        // that is back before the app knew it was away is announced by nothing else (Reachability.awaitRetry).
         Dispatchers.setMain(Dispatchers.Unconfined)
         fake.json("GET", "/api/v1/info", Json.SERVER_INFO)
         fake.start()

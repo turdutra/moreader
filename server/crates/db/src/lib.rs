@@ -44,6 +44,7 @@ pub mod items;
 pub mod journal;
 pub mod kosync;
 pub mod libraries;
+pub mod library;
 pub mod link;
 pub mod matching;
 pub mod progress;

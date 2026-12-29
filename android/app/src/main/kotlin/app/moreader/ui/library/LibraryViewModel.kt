@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.filter
+import androidx.paging.map
 import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibraryFilters
@@ -12,7 +13,10 @@ import app.moreader.data.library.LibrarySort
 import app.moreader.data.library.SeriesSort
 import app.moreader.data.library.SeriesSortKey
 import app.moreader.data.library.SortKey
+import app.moreader.data.library.entryOrder
 import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.LibraryCard
+import app.moreader.data.model.SeriesEntry
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.LocalBooks.Companion.matching
@@ -24,6 +28,7 @@ import app.moreader.data.sync.LibraryVisibilityRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,9 +48,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private fun shownView(
+    view: LibraryView,
+    entries: Boolean?,
+) = if (view == LibraryView.Series && entries == true) LibraryView.Books else view
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
@@ -66,14 +78,35 @@ class LibraryViewModel(
 ) : ViewModel() {
     private val _view = MutableStateFlow(viewStore.lastView())
 
-    /** Books, series or folders. */
-    val view: StateFlow<LibraryView> = _view
+    /**
+     * Whether books and series are one list (ADR 0034). Null until it is known: the server was never asked, and is being
+     * asked now. An older server keeps the three views.
+     *
+     * Once no server without `features.library_entries` is left to support, this goes, and with it the Series view
+     * ([SeriesListViewModel], its sorting), `LibraryRepository.works` and `matching`'s use for series.
+     */
+    val entries: StateFlow<Boolean?> =
+        (
+            filters
+                ?.entries
+                // Once said, it stays said: a resync drops what is stored and the answer comes again.
+                ?.runningFold(null as Boolean?) { last, now -> now ?: last }
+                ?.transformLatest {
+                    if (it == null) delay(FIRST_ANSWER_MS)
+                    emit(it ?: false)
+                }
+                ?: flowOf(false)
+        ).stateIn(viewModelScope, SharingStarted.Eagerly, if (filters == null) false else null)
+
+    /** Books, series or folders; a saved "Series" is "Books" where the series are among the books. */
+    val view: StateFlow<LibraryView> =
+        combine(_view, entries, ::shownView).stateIn(viewModelScope, SharingStarted.Eagerly, shownView(_view.value, entries.value))
 
     /** Each view remembers its own search while the app runs; the filter is the same in all three. */
     private val queries = MutableStateFlow<Map<LibraryView, String>>(emptyMap())
 
     val query: StateFlow<String> =
-        combine(_view, queries) { view, all -> all[view].orEmpty() }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        combine(view, queries) { view, all -> all[view].orEmpty() }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     private val onPhoneDefault = MutableStateFlow(viewStore.onPhoneByDefault(account))
 
@@ -204,6 +237,9 @@ class LibraryViewModel(
 
     private val bookQuery: Flow<String> = queries.map { it[LibraryView.Books].orEmpty() }.distinctUntilChanged()
 
+    /** The order of the phone's own books and of the cards it puts together itself. */
+    private val phoneOrder: Flow<Pair<LibrarySort, Boolean>> = combine(sort, entries.map { it == true }, ::Pair)
+
     /** Search and filter as the local lists use them: at once, the lists are small and in Room. */
     private val localFilter: Flow<Pair<String, LibraryFilter>> =
         combine(bookQuery.map { it.trim() }, active.filterNotNull(), ::Pair).distinctUntilChanged()
@@ -216,26 +252,46 @@ class LibraryViewModel(
         combine(active.filterNotNull().map { it.onPhone }.distinctUntilChanged(), showHidden, ::Pair)
             .flatMapLatest { (on, hiddenToo) ->
                 if (on && local != null) {
-                    combine(local.onThisPhone(hiddenToo), localFilter, sort) { all, (query, filter), order ->
-                        all.matching(query, filter).sortedBy(order)
+                    combine(local.onThisPhone(hiddenToo), localFilter, phoneOrder) { all, (query, filter), (order, cards) ->
+                        all.matching(query, filter, inSeriesName = cards).sortedBy(order, cards)
                     }
                 } else {
                     flowOf(emptyList())
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** [onThisPhone] as the grid shows it: the same books, a series' put together (ADR 0034). */
+    val onThisPhoneCards: StateFlow<List<LibraryCard>> =
+        combine(onThisPhone, phoneOrder, showHidden) { books, (order, cards), hiddenToo ->
+            if (cards) repository.phoneCards(books, order, hiddenToo) else books
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The books of a series the filter in force leaves, for its page; null: all. */
+    fun matchingOfSeries(seriesId: Long): Flow<Set<Long>?> =
+        active.filterNotNull().distinctUntilChanged().flatMapLatest { filter ->
+            val source = local
+            if (filter.onPhone && source != null) {
+                source.onThisPhone(filter.showHidden).map { books ->
+                    books.matching("", filter).filter { it.series?.id == seriesId }.mapTo(HashSet()) { it.id }
+                }
+            } else {
+                repository.matchingOfSeries(seriesId, filter)
+            }
+        }
+
     /** The phone books mixed into the Books view (not those the server's copy stands for), with the same search and filter. */
     val phoneBooks: StateFlow<List<WorkSummary>> =
         (
             local?.let { source ->
-                combine(source.phoneBooks(), localFilter, sort) { all, (query, filter), order ->
-                    all.matching(query, filter).sortedBy(order)
+                combine(source.phoneBooks(), localFilter, phoneOrder) { all, (query, filter), (order, cards) ->
+                    all.matching(query, filter).sortedBy(order, cards)
                 }
             }
                 ?: flowOf(emptyList())
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun onViewChange(view: LibraryView) {
+        val view = shownView(view, entries.value)
         _view.value = view
         viewStore.remember(view)
     }
@@ -257,6 +313,7 @@ class LibraryViewModel(
         val sent: Int,
         /** The server came back, or the user asked while it was away: load again. */
         val again: Int,
+        val entries: Boolean = false,
     )
 
     private val reachability = repository.reachability
@@ -277,6 +334,8 @@ class LibraryViewModel(
     /** Pull to refresh: sends what waits and pulls the server's changes (silent when offline). */
     fun sync() {
         retryNow()
+        // The server may have been updated since it was last asked what it can do.
+        if (entries.value != true) refreshOptions()
         if (offline.value) asked.value++
         val run = syncNow ?: return
         viewModelScope.launch {
@@ -336,19 +395,55 @@ class LibraryViewModel(
     /** How many screens show the grid now. */
     private val observers = MutableStateFlow(0)
 
-    /** The grid. A new search or filter swaps the whole [PagingData]; typing is debounced. */
-    val works: Flow<PagingData<WorkSummary>> =
+    /** Hidden here, to be left out at once: books, and series with no stored book left to show. */
+    private data class Out(
+        val works: Set<Long>,
+        val series: Set<Long>,
+    )
+
+    private val out: Flow<Out> =
+        hiddenHere
+            .flatMapLatest { works ->
+                if (works.isEmpty() || hidden == null) {
+                    flowOf(Out(works, emptySet()))
+                } else {
+                    // Asked only while something is hidden: these look at every stored book.
+                    combine(hidden.observeSeriesWithHidden(), hidden.observeSeriesWithVisible()) { withHidden, withVisible ->
+                        Out(works, withHidden - withVisible)
+                    }
+                }
+            }.distinctUntilChanged()
+
+    /**
+     * The grid: books, and with [entries] series among them. A new search or filter swaps the whole [PagingData]; typing
+     * is debounced.
+     */
+    val works: Flow<PagingData<LibraryCard>> =
         combine(
             bookQuery.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MS },
             combine(serverFilter, activeSort.filterNotNull(), ::Pair),
             hiddenLibraries,
-            combine(sent, again) { a, b -> a to b },
-        ) { query, (filter, sort), libraries, (sent, again) -> GridKey(query.trim(), filter, sort, libraries, sent, again) }
-            .distinctUntilChanged()
-            .flatMapLatest { repository.works(it.query.ifEmpty { null }, it.filter, it.hiddenLibraries, it.sort) }
-            .cachedIn(viewModelScope)
-            .combine(hiddenHere) { page, out -> if (out.isEmpty()) page else page.filter { it.id !in out } }
-            .onStart { observers.update { it + 1 } }
+            combine(sent, again, entries.filterNotNull()) { a, b, c -> Triple(a, b, c) },
+        ) { query, (filter, sort), libraries, (sent, again, cards) ->
+            GridKey(query.trim(), filter, sort, libraries, sent, again, cards)
+        }.distinctUntilChanged()
+            .flatMapLatest {
+                val query = it.query.ifEmpty { null }
+                if (it.entries) {
+                    repository.entries(query, it.filter, it.hiddenLibraries, it.sort)
+                } else {
+                    repository
+                        .works(query, it.filter, it.hiddenLibraries, it.sort)
+                        .map { page -> page.map<WorkSummary, LibraryCard> { work -> work } }
+                }
+            }.cachedIn(viewModelScope)
+            .combine(out) { page, out ->
+                if (out.works.isEmpty()) {
+                    page
+                } else {
+                    page.filter { it.id !in if (it is SeriesEntry) out.series else out.works }
+                }
+            }.onStart { observers.update { it + 1 } }
             .onCompletion { observers.update { it - 1 } }
 
     /**
@@ -358,7 +453,7 @@ class LibraryViewModel(
     private var matchedFor: LibraryFilter? = null
 
     val matching: StateFlow<MatchingWorks?> =
-        combine(_view, active.filterNotNull(), hiddenLibraries, sent, again) { view, filter, libraries, sent, again ->
+        combine(view, active.filterNotNull(), hiddenLibraries, sent, again) { view, filter, libraries, sent, again ->
             val asked = filter.takeIf { view != LibraryView.Books && it.narrows }
             MatchKey(asked, libraries, sent, again)
         }.distinctUntilChanged()
@@ -414,7 +509,12 @@ class LibraryViewModel(
         checkStoredBooks()
         // Which sorts the server knows, for the menu.
         refreshOptions()
-        viewModelScope.launch { reachability?.recoveries?.drop(1)?.collect { refreshContinue() } }
+        viewModelScope.launch {
+            reachability?.recoveries?.drop(1)?.collect {
+                refreshContinue()
+                if (entries.value != true) refreshOptions()
+            }
+        }
     }
 
     /**
@@ -478,12 +578,18 @@ class LibraryViewModel(
         }
     }
 
-    private fun List<WorkSummary>.sortedBy(sort: LibrarySort): List<WorkSummary> {
-        val order = sort.comparator
+    private fun List<WorkSummary>.sortedBy(
+        sort: LibrarySort,
+        cards: Boolean,
+    ): List<WorkSummary> {
+        val order = if (cards) entryOrder(sort) else sort.comparator
         return sortedWith { a, b -> order.compare(a.sorting, b.sorting) }
     }
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L
+
+        /** How long the first list waits to hear whether series come among the books, when the phone was never told. */
+        const val FIRST_ANSWER_MS = 1_500L
     }
 }

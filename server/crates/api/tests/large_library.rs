@@ -285,6 +285,59 @@ async fn timings() {
             filter(r#"{"match_state":"needs_review"}"#),
         ),
         ("works/ids", "/api/v1/works/ids".to_owned()),
+        ("library, by title", "/api/v1/library?limit=60".to_owned()),
+        (
+            "library, 200 of them",
+            "/api/v1/library?limit=200".to_owned(),
+        ),
+        (
+            "library, far down",
+            format!("/api/v1/library?limit=60&offset={}", deep / 2),
+        ),
+        (
+            "library, by author",
+            "/api/v1/library?limit=60&sort=author".to_owned(),
+        ),
+        (
+            "library, newest",
+            "/api/v1/library?limit=60&sort=added".to_owned(),
+        ),
+        (
+            "library, by year",
+            "/api/v1/library?limit=60&sort=published".to_owned(),
+        ),
+        (
+            "library, by series",
+            "/api/v1/library?limit=60&sort=series".to_owned(),
+        ),
+        (
+            "library, by rating",
+            "/api/v1/library?limit=60&sort=rating".to_owned(),
+        ),
+        (
+            "library, last read",
+            "/api/v1/library?limit=60&sort=last_read".to_owned(),
+        ),
+        (
+            "library, a library",
+            "/api/v1/library?limit=60&library_id=1".to_owned(),
+        ),
+        (
+            "library, q",
+            "/api/v1/library?limit=60&q=winter%2042".to_owned(),
+        ),
+        (
+            "library, q of a series",
+            "/api/v1/library?limit=60&q=s%C3%A9rie%2012".to_owned(),
+        ),
+        (
+            "library, a genre",
+            format!(
+                "/api/v1/library?limit=60&filter={}",
+                encoded(r#"{"genre":"fantasy"}"#)
+            ),
+        ),
+        ("library/ids", "/api/v1/library/ids".to_owned()),
         ("facets", "/api/v1/facets".to_owned()),
         ("genres", "/api/v1/genres".to_owned()),
         ("series", "/api/v1/series?limit=60".to_owned()),

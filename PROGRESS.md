@@ -8,6 +8,18 @@
   neighbours and the thumbnails; a book is no longer parsed twice; screens fade in 150 ms, tabs not at all. How to measure:
   `android/README.md`, "Measuring on a phone". Unit tests pass; the times after it are not measured yet. Log:
   `logs/perf-android-2.md`. For the owner: fetching the first page when a book is looked at; PDFs in parts (a page view of our own).
+- 2026-12-29: books and series in one list, Android (ADR 0034, no migration): with a server that says
+  `features.library_entries` the Library is Books · Folders and series are cards among the books, also offline, on "On
+  this phone" and with books from the phone (`data/library/LibraryEntries.kt`). Selecting counts books. Older servers
+  keep Books · Series · Folders. Series formats need the server's `kinds` (`feature/series-kinds`). Not tried on a
+  phone.
+- 2026-12-29: books and series in one list, web (ADR 0034): the Library is Books · Folders; a series card (a book card
+  with covers stacked behind it) stands among the books, selecting it selects its matching books, and the Series view,
+  its sorting and its texts are gone. `?view=series` and `/series` open Books. Unit tests and the browser smoke test
+  pass. Next: Android.
+- 2026-12-29: books and series in one list, server (ADR 0034, on `feature/library-entries-server`; no migration):
+  `GET /api/v1/library` and `/library/ids`, `features.library_entries`. The old routes are unchanged. 20,000 books,
+  release build: a page 36 to 73 ms, select all 100 ms. Next: web client and Android drop the "Series" tab.
 - 2026-12-29: Android, offline changes (ADR 0015, amendment 4; Arthur said yes to both): one change the server fails on
   holds back only its own kind, and a change is given up only after the server failed on it for 30 days, with a dialog,
   never for its age. While the server is away the whole queue pauses instead of being read every second. Room version 15.
@@ -484,6 +496,8 @@
   passed on a re-run: `ReaderViewModelTest` left view models at work after its end. Fixed.
 - 2026-12-29 (branch `feature/open-reader-directly`): a book in the app's Continue row opens the reader or the player at once, as on the
   web, and the cover on a book's page opens what the main button opens (app and web).
+- 2026-12-29 (branch `feature/filter-order`): the groups of the Filter button go by how often a choice changes, app and web; of the
+  genres the 8 with most books first, the others after "Show all" (ADR 0023, amendment).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

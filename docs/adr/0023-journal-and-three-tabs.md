@@ -42,6 +42,7 @@ Series, Folders, Downloads) and the web menu has Library, Series, Folders, Histo
   values in its navigation), so a link, a reload or the book page always lands on the exact entry.
 
 ### Library: Books · Series · Folders
+(Replaced by "Books · Folders": [ADR 0034](0034-books-and-series-in-one-list.md).)
 - Rows: search (placeholder follows the view) + account button; the segmented view switch; the
   filter chips. The chips row hides while scrolling down and returns when scrolling up.
 - Chips filter **books**; each view applies them to its content: Books shows matching books;
@@ -215,6 +216,9 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - It opens a sheet (dialog on the web) with: Format (several), Genre (several, with counts), Reading status (not
   started, reading, finished, abandoned), Library, Language, "On this phone" (app only), Show hidden, and Needs review
   for those who may identify. Within a group any choice matches, between groups all must.
+  (Amendment of 2026-12-29) The order is by how often a choice changes: On this phone, Reading status (reading first),
+  Format, Genre, Language, Library, then Show hidden and Needs review. Of the genres the 8 with most books and the ticked
+  ones are listed, the others after "Show all". The line of active filters names them in the same order.
 - Buttons: **Apply**, **Make default**, **Clear**. Apply uses the choice until the app or page is closed. Make default
   applies it and saves it to the account, so that opening Library starts with it on every device. "On this phone" is
   the exception: its default stays on that device.

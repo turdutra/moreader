@@ -47,7 +47,7 @@ says which one it expects). It is **not** part of `just test`; CI runs it as the
 
 ## Structure
 
-- `src/routes/`: `/` the Library (ADR 0023: `?view=` Books, Series or Folders, with the Continue
+- `src/routes/`: `/` the Library (ADR 0023 and 0034: `?view=` Books or Folders, series as cards among the books, with the Continue
   row and format chips), `/series/[id]` (series detail, ADR 0012), `/folders/[id]` (the tree of my
   folders, a folder's books, reading lists, smart folders; ADR 0014), `/journal` (timeline, stats,
   reviews; `?read=<id>&edit=1` opens one entry), `/journal/clippings[/<id>]`, `/works/[id]`,

@@ -1,6 +1,6 @@
 <script lang="ts">
-	// "Books · Series · Folders": the three views of the Library (ADR 0023). Each link carries what
-	// that view had last.
+	// "Books · Folders": the views of the Library (ADR 0023 and 0034). Each link carries what that
+	// view had last.
 	import { t } from '../i18n/index.svelte';
 	import type { LibraryView } from '../library/view';
 
@@ -15,7 +15,6 @@
 
 	const views = $derived<{ id: LibraryView; label: string }[]>([
 		{ id: 'books', label: t('web.tabs.books') },
-		{ id: 'series', label: t('common.series') },
 		...(folders ? [{ id: 'folders' as const, label: t('common.folders') }] : [])
 	]);
 </script>

@@ -22,12 +22,12 @@ export function statusName(status: StatusChoice): string {
 export function filterLabels(f: LibraryFilters, libraryName?: (id: number) => string): string[] {
 	const custom = f.custom ? parseFilterText(f.custom).model : null;
 	return [
+		...f.statuses.map(statusName),
 		...f.formats.map(kindName),
 		...f.genres.map(genreName),
 		...f.tags,
-		...f.statuses.map(statusName),
-		...f.libraries.map((id) => libraryName?.(id) ?? `${t('common.library')} #${id}`),
 		...f.languages.map(languageName),
+		...f.libraries.map((id) => libraryName?.(id) ?? `${t('common.library')} #${id}`),
 		...(f.showHidden ? [t('common.showHidden')] : []),
 		...(f.needsReview ? [t('common.needsReview')] : []),
 		...(custom

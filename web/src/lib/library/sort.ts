@@ -1,5 +1,5 @@
-// The Library's sort (ADR 0023, 2026-12-22): a field, reversed with `-`. Each view has its own
-// fields; the folders keep their own order. Pure.
+// The Library's sort (ADR 0023, 2026-12-22): a field, reversed with `-`. The folders keep their own
+// order. Pure.
 import type { MessageKey } from '../i18n/index.svelte';
 
 export const WORK_SORTS = [
@@ -11,12 +11,10 @@ export const WORK_SORTS = [
 	'series',
 	'rating'
 ] as const;
-export const SERIES_SORTS = ['name', 'added', 'last_read'] as const;
-export type SortField = (typeof WORK_SORTS)[number] | (typeof SERIES_SORTS)[number];
+export type SortField = (typeof WORK_SORTS)[number];
 
 export const SORT_NAMES: Record<SortField, MessageKey> = {
 	title: 'common.title',
-	name: 'common.name',
 	author: 'common.author',
 	added: 'web.sort.added',
 	last_read: 'web.sort.lastRead',
@@ -28,7 +26,6 @@ export const SORT_NAMES: Record<SortField, MessageKey> = {
 /** What each field does as it is, and reversed; `down` when it starts with the largest. */
 const DIRECTIONS: Record<SortField, { down: boolean; plain: MessageKey; back: MessageKey }> = {
 	title: { down: false, plain: 'web.sort.az', back: 'web.sort.za' },
-	name: { down: false, plain: 'web.sort.az', back: 'web.sort.za' },
 	author: { down: false, plain: 'web.sort.az', back: 'web.sort.za' },
 	added: { down: true, plain: 'web.sort.newest', back: 'web.sort.oldest' },
 	last_read: { down: true, plain: 'web.sort.latest', back: 'web.sort.earliest' },
@@ -71,7 +68,7 @@ export function directionKey(s: Sort): MessageKey {
 
 /**
  * The sort in force: the address, else what was chosen since the app was opened, else the
- * account's default (books only), else the first field.
+ * account's default, else the first field.
  */
 export function effectiveSort(
 	fields: readonly SortField[],

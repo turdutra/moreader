@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -48,6 +49,9 @@ interface LibraryFilters {
     val savedSort: Flow<LibrarySort>
 
     suspend fun saveSort(sort: LibrarySort)
+
+    /** Whether the server lists books and series together (ADR 0034); null until it has said. Kept for offline. */
+    val entries: Flow<Boolean?> get() = flowOf(false)
 
     suspend fun save(filter: LibraryFilter)
 
@@ -99,7 +103,19 @@ class AccountLibraryFilters(
 
     override suspend fun save(filter: LibraryFilter) = settings.save(SettingsChange(libraryFilter = filter.copy(onPhone = false)))
 
+    override val entries: Flow<Boolean?> =
+        db
+            .journal()
+            .observeCache(serverId, ENTRIES_KEY)
+            .map { it?.json?.toBooleanStrictOrNull() }
+            .distinctUntilChanged()
+
     override suspend fun refresh() {
+        quietly {
+            // Not asked by an older server's app: a server without `features` says false.
+            val has = api.info().features?.libraryEntries == true
+            db.journal().putCache(JournalCacheEntity(serverId, ENTRIES_KEY, has.toString(), clock()))
+        }
         quietly {
             val facets = api.facets()
             db.journal().putCache(JournalCacheEntity(serverId, KEY, ApiJson.encodeToString(FacetsDto.serializer(), facets), clock()))
@@ -131,5 +147,6 @@ class AccountLibraryFilters(
 
     private companion object {
         const val KEY = "facets"
+        const val ENTRIES_KEY = "library_entries"
     }
 }

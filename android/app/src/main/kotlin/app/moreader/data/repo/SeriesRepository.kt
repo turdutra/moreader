@@ -84,6 +84,8 @@ class SeriesRepository(
     val reachability: Reachability? = null,
     /** When a book of each series was last added and read, from what is cached: (added, last read). */
     private val dates: suspend () -> Map<Long, Pair<Long?, Long?>> = { emptyMap() },
+    /** A series as far as its books are stored, for one whose page was never opened (ADR 0034). */
+    private val fromBooks: suspend (Long) -> SeriesDetail? = { null },
     private val onUnauthorized: () -> Unit,
 ) {
     /** Every series stored from earlier visits, filtered by [query] like the server does (by name); null when none. */
@@ -106,7 +108,8 @@ class SeriesRepository(
         return stored.values.associate { series -> series.id to series.works.map { it.id } }
     }
 
-    suspend fun cachedDetail(id: Long): SeriesDetail? = cache?.read(detailKey(id), SeriesDetailDto.serializer())?.let(::detail)
+    suspend fun cachedDetail(id: Long): SeriesDetail? =
+        cache?.read(detailKey(id), SeriesDetailDto.serializer())?.let(::detail) ?: fromBooks(id)
 
     private suspend fun sorted(
         list: List<SeriesSummaryDto>,

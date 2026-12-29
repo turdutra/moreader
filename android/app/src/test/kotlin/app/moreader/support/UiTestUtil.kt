@@ -35,3 +35,9 @@ fun ComposeContentTestRule.await(
         Thread.sleep(25)
     }
 }
+
+/** A plural with its number as the only argument. */
+fun plural(
+    @androidx.annotation.PluralsRes id: Int,
+    count: Int,
+): String = ApplicationProvider.getApplicationContext<Context>().resources.getQuantityString(id, count, count)
