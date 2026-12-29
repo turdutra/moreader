@@ -10,6 +10,13 @@
   0.12 s. After that, and not timed yet: the comics of the Continue row are made ready while the Library is on screen
   (`ContinueAhead`), an EPUB asks for less before it opens, and its pages turn in 180 ms instead of 300. How to measure:
   `android/README.md`, "Measuring on a phone". Log: `logs/perf-android-2.md`. Left: PDFs in parts (a page view of our own).
+- 2026-12-29: the first page and the first bytes, server, on `audit/server-first-page` (ADR 0037, proposed; no migration, the
+  API unchanged): a comic is listed from its directory alone and what that says is kept in the page cache, a 7z or RAR
+  sends each page as soon as it is unpacked, heavy PNG pages become JPEGs also at the same size, pages go before thumbnails, answers are
+  sent at once (`TCP_NODELAY`), a small piece of a book costs one query. On an imitated cold disk: list 2.6 s -> 0.04 s
+  (211 -> 2 places read), first page 2.6 s -> 0.1 to 0.4 s, a range of 4 KB 44 -> 0.9 ms. Not tried: the NAS, real `.cbr` files.
+  Log: `logs/perf-server-2.md`. Proposals: the app need not wait for the list (`pages` of the item is the count);
+  the scan could keep the index of CBT and CBR files, whose first opening still reads one place per page.
 - 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
   and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,
   `sort=shelf`, `features.shelves`. Not run: web checks, `just android-test`, crates other than `db` and `api`.

@@ -466,6 +466,24 @@ impl Access {
         Ok(found)
     }
 
+    /// The file and the folder of its library, if the file exists and the user may see its item
+    /// ([`Self::can_access_file`]): one question instead of three, because a book is read in many
+    /// small pieces, each with a request of its own.
+    pub async fn located_file(&self, db: &Db, file_id: i64) -> Result<Option<LocatedFile>> {
+        let sql = format!(
+            "SELECT f.*, l.root AS library_root FROM item_files f
+             JOIN items i ON i.id = f.item_id JOIN libraries l ON l.id = f.library_id
+             WHERE f.id = ? AND {}",
+            self.item_cond("i")
+        );
+        // At most one row: the id is the key.
+        let mut found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(file_id)
+            .fetch_all(db.pool())
+            .await?;
+        Ok(found.pop())
+    }
+
     /// Does the series exist and does it have at least one work the user may see? (Hidden works
     /// count: hiding is not a security boundary.)
     pub async fn can_access_series(&self, db: &Db, series_id: i64) -> Result<bool> {
@@ -579,6 +597,15 @@ pub async fn for_user(db: &Db, user: &User) -> Result<Access> {
         access_changed_at: user.access_changed_at,
         can_identify: user.can_identify,
     })
+}
+
+/// A file and where it is, see [`Access::located_file`].
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct LocatedFile {
+    #[sqlx(flatten)]
+    pub file: crate::items::ItemFile,
+    /// The folder of its library.
+    pub library_root: String,
 }
 
 /// The access of the user with this id, or `None` if there is no such user.

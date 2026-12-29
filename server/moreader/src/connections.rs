@@ -1,5 +1,11 @@
-//! Connections nobody uses. axum closes none of them by itself, so a phone that changes from Wi-Fi to
+//! How connections behave.
+//!
+//! Those that nobody uses end. axum closes none of them by itself, so a phone that changes from Wi-Fi to
 //! mobile data would leave one behind each time, for as long as the server runs.
+//!
+//! What is written is sent at once (`TCP_NODELAY`, ADR 0037). Otherwise the system holds back every piece
+//! that does not fill a packet until the client has confirmed what came before it: the end of every page
+//! and every small range of a book would wait for one more trip to the phone and back.
 
 use std::io;
 use std::net::SocketAddr;
@@ -20,7 +26,7 @@ use tokio::time::{Instant, Sleep};
 /// read, and a request that works for a while sends nothing meanwhile.
 pub const IDLE: Duration = Duration::from_secs(60 * 60);
 
-/// A listener whose connections end when nothing was read or written for a while.
+/// A listener whose connections send at once, and end when nothing was read or written for a while.
 pub struct ClosingIdle<L> {
     pub listener: L,
     pub idle: Duration,
@@ -32,6 +38,10 @@ impl<L: Listener<Io = TcpStream, Addr = SocketAddr>> Listener for ClosingIdle<L>
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         let (io, address) = self.listener.accept().await;
+        if let Err(error) = io.set_nodelay(true) {
+            // It is only slower.
+            tracing::debug!(%error, "cannot set TCP_NODELAY");
+        }
         (Idle::new(io, self.idle), address)
     }
 
@@ -169,6 +179,19 @@ mod tests {
         let mut buffer = [0; 1024];
         let n = connection.read(&mut buffer).await.unwrap();
         String::from_utf8_lossy(&buffer[..n]).into_owned()
+    }
+
+    #[tokio::test]
+    async fn what_is_written_is_sent_at_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = ClosingIdle {
+            listener,
+            idle: IDLE,
+        };
+        let (client, (served, _)) = tokio::join!(TcpStream::connect(address), listener.accept());
+        client.unwrap();
+        assert!(served.io.nodelay().unwrap());
     }
 
     #[tokio::test]

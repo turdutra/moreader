@@ -9,16 +9,16 @@
 //! Several ranges in one request are not supported: the whole file is sent with 200 (which HTTP
 //! allows). Browsers and players ask for one range at a time.
 
-use std::io::SeekFrom;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
 use crate::error::ApiError;
@@ -283,44 +283,78 @@ pub(crate) fn parse_range(value: &str, len: u64) -> RangeRequest {
     }
 }
 
-/// Answer a GET (HEAD is handled by the router, which drops the body) for an open file.
-///
-/// `If-None-Match`/`If-Modified-Since` give 304. A `Range` gives 206 with `Content-Range`, or 416
-/// if it does not fit; `If-Range` makes the range apply only if the file is unchanged.
-pub(crate) async fn serve_file(
-    mut file: File,
-    request: &HeaderMap,
-    options: &ServeOptions,
-) -> Result<Response, ApiError> {
-    let meta = file.metadata().await.map_err(ApiError::internal)?;
-    let len = meta.len();
-    let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-    let etag = etag_for(len, modified);
-    let last_modified = httpdate::fmt_http_date(modified);
-    let header_str = |name| request.get(name).and_then(|v| v.to_str().ok());
+/// A body of at most this many bytes is read before the answer begins, and leaves together with its
+/// headers. As much as a longer one has in memory at any time.
+const SMALL_BODY: u64 = 64 * 1024;
 
-    // 304?
+/// The next bytes of a file, to be sent.
+enum Content {
+    /// All of them.
+    Read(Bytes),
+    /// More than [`SMALL_BODY`]: read while they are sent.
+    Stream(std::fs::File),
+}
+
+impl Content {
+    /// The `count` bytes from where `file` is. Blocks; an error when the file has fewer.
+    fn of(mut file: std::fs::File, count: u64) -> std::io::Result<Self> {
+        if count > SMALL_BODY {
+            return Ok(Self::Stream(file));
+        }
+        let mut bytes = vec![0; usize::try_from(count).unwrap_or(0)];
+        file.read_exact(&mut bytes)?;
+        Ok(Self::Read(bytes.into()))
+    }
+
+    fn body(self, count: u64) -> Body {
+        match self {
+            Self::Read(bytes) => bytes.into(),
+            Self::Stream(file) => {
+                let file = File::from_std(file).take(count);
+                Body::from_stream(ReaderStream::with_capacity(file, 64 * 1024))
+            }
+        }
+    }
+}
+
+/// The first `length` bytes of an open file as the body of an answer.
+pub(crate) async fn whole_file(file: File, length: u64) -> std::io::Result<Body> {
+    let file = file.into_std().await;
+    let read = move || Content::of(file, length);
+    let content = tokio::task::spawn_blocking(read).await??;
+    Ok(content.body(length))
+}
+
+/// What to answer to a request for an open file, and the bytes that go with it.
+enum Answer {
+    NotModified,
+    Unsatisfiable,
+    Send {
+        content: Content,
+        count: u64,
+        /// `Content-Range`, for a part of the file.
+        range: Option<String>,
+    },
+}
+
+/// Decide about `request` and read what is small. Blocks.
+fn answer(
+    mut file: std::fs::File,
+    request: &HeaderMap,
+    len: u64,
+    modified: SystemTime,
+    etag: &str,
+) -> std::io::Result<Answer> {
+    let header_str = |name| request.get(name).and_then(|v| v.to_str().ok());
     let not_modified = match header_str(header::IF_NONE_MATCH) {
-        Some(value) => none_match(value, &etag),
+        Some(value) => none_match(value, etag),
         None => header_str(header::IF_MODIFIED_SINCE)
             .and_then(|v| httpdate::parse_http_date(v).ok())
             .is_some_and(|since| unix_secs(modified) <= unix_secs(since)),
     };
-
-    let mut response = Response::builder()
-        .header(header::ETAG, &etag)
-        .header(header::LAST_MODIFIED, &last_modified)
-        .header(header::CACHE_CONTROL, options.cache_control)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header("x-content-type-options", "nosniff");
     if not_modified {
-        return response
-            .status(StatusCode::NOT_MODIFIED)
-            .body(Body::empty())
-            .map_err(ApiError::internal);
+        return Ok(Answer::NotModified);
     }
-
-    // Which bytes?
     let if_range_ok = header_str(header::IF_RANGE).is_none_or(|v| {
         v.trim() == etag
             || httpdate::parse_http_date(v).is_ok_and(|date| unix_secs(date) == unix_secs(modified))
@@ -329,17 +363,72 @@ pub(crate) async fn serve_file(
         Some(value) if if_range_ok => parse_range(value, len),
         _ => RangeRequest::Whole,
     };
-    let (status, start, count) = match range {
-        RangeRequest::Whole => (StatusCode::OK, 0, len),
+    let (count, range) = match range {
+        RangeRequest::Whole => (len, None),
         RangeRequest::Part { start, end } => {
-            response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
-            (StatusCode::PARTIAL_CONTENT, start, end - start + 1)
+            file.seek(SeekFrom::Start(start))?;
+            let range = format!("bytes {start}-{end}/{len}");
+            (end - start + 1, Some(range))
         }
-        RangeRequest::Unsatisfiable => return Err(ApiError::range_not_satisfiable(len)),
+        RangeRequest::Unsatisfiable => return Ok(Answer::Unsatisfiable),
     };
+    Ok(Answer::Send {
+        content: Content::of(file, count)?,
+        count,
+        range,
+    })
+}
 
+/// Answer a GET (HEAD is handled by the router, which drops the body) for an open file.
+///
+/// `If-None-Match`/`If-Modified-Since` give 304. A `Range` gives 206 with `Content-Range`, or 416
+/// if it does not fit; `If-Range` makes the range apply only if the file is unchanged.
+pub(crate) async fn serve_file(
+    file: File,
+    request: &HeaderMap,
+    options: &ServeOptions,
+) -> Result<Response, ApiError> {
+    let file = file.into_std().await;
+    let request = request.clone();
+    // One trip to the blocking threads: many requests are for a small piece of a book.
+    let (len, modified, etag, answer) = tokio::task::spawn_blocking(move || {
+        let meta = file.metadata()?;
+        let (len, modified) = (meta.len(), meta.modified().unwrap_or(UNIX_EPOCH));
+        let etag = etag_for(len, modified);
+        let answer = answer(file, &request, len, modified, &etag)?;
+        Ok::<_, std::io::Error>((len, modified, etag, answer))
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
+
+    let mut response = Response::builder()
+        .header(header::ETAG, &etag)
+        .header(header::LAST_MODIFIED, httpdate::fmt_http_date(modified))
+        .header(header::CACHE_CONTROL, options.cache_control)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("x-content-type-options", "nosniff");
+    let (content, count, range) = match answer {
+        Answer::NotModified => {
+            return response
+                .status(StatusCode::NOT_MODIFIED)
+                .body(Body::empty())
+                .map_err(ApiError::internal);
+        }
+        Answer::Unsatisfiable => return Err(ApiError::range_not_satisfiable(len)),
+        Answer::Send {
+            content,
+            count,
+            range,
+        } => (content, count, range),
+    };
+    response = match range {
+        Some(range) => response
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, range),
+        None => response.status(StatusCode::OK),
+    };
     response = response
-        .status(status)
         .header(header::CONTENT_TYPE, options.content_type)
         .header(header::CONTENT_LENGTH, count);
     if let Some(disposition) = &options.disposition
@@ -347,13 +436,9 @@ pub(crate) async fn serve_file(
     {
         response = response.header(header::CONTENT_DISPOSITION, value);
     }
-    if start > 0 {
-        file.seek(SeekFrom::Start(start))
-            .await
-            .map_err(ApiError::internal)?;
-    }
-    let body = Body::from_stream(ReaderStream::with_capacity(file.take(count), 64 * 1024));
-    response.body(body).map_err(ApiError::internal)
+    response
+        .body(content.body(count))
+        .map_err(ApiError::internal)
 }
 
 #[cfg(test)]

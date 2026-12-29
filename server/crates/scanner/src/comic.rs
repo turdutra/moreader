@@ -40,7 +40,7 @@ pub fn read_archive(path: &Path) -> Result<ArchiveRead, String> {
     if archive.pages().is_empty() {
         return Err("the archive has no images".into());
     }
-    let (info, info_error) = match archive.comic_info().map(comicinfo::parse) {
+    let (info, info_error) = match archive.comic_info().as_deref().map(comicinfo::parse) {
         Some(Ok(info)) => (Some(info), None),
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
@@ -120,13 +120,43 @@ pub fn list_folder_images(dir: &Path) -> std::io::Result<Vec<FolderImage>> {
             mtime_ns: crate::model::FileStat::of(&meta).mtime_ns,
         });
         if images.len() > MAX_FOLDER_IMAGES {
-            return Err(std::io::Error::other(format!(
-                "more than {MAX_FOLDER_IMAGES} images in one folder"
-            )));
+            return Err(too_many_images());
         }
     }
     images.sort_by(|a, b| natural_cmp(&a.name, &b.name));
     Ok(images)
+}
+
+/// The names of [`list_folder_images`], in the same order, for who does not need the sizes: it asks
+/// the disk for the folder alone and not for each of its images.
+pub fn folder_page_names(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_page_name(&name) {
+            continue;
+        }
+        let is_file = entry.file_type().is_ok_and(|kind| {
+            kind.is_file()
+                || kind.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file())
+        });
+        if !is_file {
+            continue;
+        }
+        names.push(name);
+        if names.len() > MAX_FOLDER_IMAGES {
+            return Err(too_many_images());
+        }
+    }
+    names.sort_by(|a, b| natural_cmp(a, b));
+    Ok(names)
+}
+
+fn too_many_images() -> std::io::Error {
+    std::io::Error::other(format!(
+        "more than {MAX_FOLDER_IMAGES} images in one folder"
+    ))
 }
 
 /// Fingerprint of a folder of images: `v2:dir:{count}-{hash}`. The hash covers the count, the
@@ -500,6 +530,18 @@ mod tests {
             images.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
             ["1.png", "2.jpg", "10.jpg"]
         );
+        // The names alone are the same list.
+        std::os::unix::fs::symlink(dir.path().join("1.png"), dir.path().join("3.png")).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.path().join("4.png")).unwrap();
+        std::fs::create_dir(dir.path().join("5.png")).unwrap();
+        assert_eq!(
+            folder_page_names(dir.path()).unwrap(),
+            ["1.png", "2.jpg", "3.png", "10.jpg"]
+        );
+        assert_eq!(list_folder_images(dir.path()).unwrap().len(), 4);
+        for name in ["3.png", "4.png"] {
+            std::fs::remove_file(dir.path().join(name)).unwrap();
+        }
         let fp = folder_fingerprint(dir.path(), &images).unwrap();
         assert!(fp.starts_with("v2:dir:3-"), "{fp}");
         // The folder's own name and place do not matter...
