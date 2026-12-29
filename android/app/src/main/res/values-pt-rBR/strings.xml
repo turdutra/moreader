@@ -11,7 +11,7 @@
     <string name="shelf_rename">Renomear estante</string>
     <string name="shelf_delete_title">Excluir %1$s?</string>
     <string name="shelf_delete_question">Excluir “%1$s”? Os livros continuam na biblioteca.</string>
-    <string name="shelf_delete_inner_stay">As estantes dentro dela continuam.</string>
+    <string name="shelf_delete_inner_stay">O que está dentro dela também continua: %1$s.</string>
     <string name="shelf_remove_from">Tirar desta estante</string>
     <string name="shelf_keeps_order">Manter minha ordem (lista de leitura)</string>
     <string name="shelf_gone">Essa estante não existe mais.</string>
@@ -24,6 +24,7 @@
     <string name="needs_server">Precisa de conexão com o servidor.</string>
     <string name="filter_location">Local</string>
     <string name="filter_status_short">Status</string>
+    <string name="saved_filter_shelf_gone">Uma estante de “%1$s” não existe mais; o filtro não foi aplicado.</string>
     <string name="about_save">Salvar</string>
     <string name="sort_my_order">Minha ordem</string>
     <string name="shelf_move_earlier">Mover %1$s para antes</string>

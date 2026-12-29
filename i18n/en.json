@@ -1,7 +1,6 @@
 {
 	"common": {
 		"addToShelfMenu": "Add to shelf…",
-		"deleteShelfInnerStays": "The shelves inside it stay.",
 		"removeFromShelf": "Remove from this shelf",
 		"addShelf": "+ Add",
 		"editShelves": "Edit shelves",
@@ -422,7 +421,7 @@
 		"noShelves": "No shelves yet.",
 		"addToShelf": "Add to shelf",
 		"deleteShelfQuestion": "Delete “{name}”? Its books stay in the library.",
-		"deleteShelfInside": "The shelves inside it are deleted too: {names}.",
+		"deleteShelfInside": "What is inside it stays too: {names}.",
 		"deleteFilterQuestion": "Delete “{name}”? No book changes.",
 		"deleteNamed": "Delete {name}",
 		"renameNamed": "Rename {name}",
@@ -444,7 +443,9 @@
 		"genresAndTags": "Genres and tags",
 		"editGenresAndTags": "Edit genres and tags",
 		"changesForEveryone": "This changes the book for everyone.",
-		"asFound": "As found"
+		"asFound": "As found",
+		"shelfNotDeleted": "Nothing was deleted. {error}",
+		"savedFilterShelfGone": "A shelf in “{name}” is gone, so the filter was not applied."
 	},
 	"web": {
 		"language": {
@@ -1457,7 +1458,7 @@
 			"shelf_rename": "@common.renameShelf",
 			"shelf_delete_title": "@common.deleteShelfTitle",
 			"shelf_delete_question": "@common.deleteShelfQuestion",
-			"shelf_delete_inner_stay": "@common.deleteShelfInnerStays",
+			"shelf_delete_inner_stay": "@common.deleteShelfInside",
 			"shelf_remove_from": "@common.removeFromShelf",
 			"shelf_keeps_order": "@common.keepMyOrder",
 			"shelf_gone": "@common.shelfGone",
@@ -1470,6 +1471,7 @@
 			"needs_server": "@common.needsServer",
 			"filter_location": "@common.location",
 			"filter_status_short": "@common.status",
+			"saved_filter_shelf_gone": "@common.savedFilterShelfGone",
 			"about_save": "@common.save",
 			"sort_my_order": "@common.myOrder",
 			"shelf_move_earlier": "@common.moveEarlier",

@@ -11,7 +11,7 @@
     <string name="shelf_rename">Rename shelf</string>
     <string name="shelf_delete_title">Delete %1$s?</string>
     <string name="shelf_delete_question">Delete “%1$s”? Its books stay in the library.</string>
-    <string name="shelf_delete_inner_stay">The shelves inside it stay.</string>
+    <string name="shelf_delete_inner_stay">What is inside it stays too: %1$s.</string>
     <string name="shelf_remove_from">Remove from this shelf</string>
     <string name="shelf_keeps_order">Keep my order (reading list)</string>
     <string name="shelf_gone">That shelf is gone.</string>
@@ -24,6 +24,7 @@
     <string name="needs_server">Needs a connection to the server.</string>
     <string name="filter_location">Location</string>
     <string name="filter_status_short">Status</string>
+    <string name="saved_filter_shelf_gone">A shelf in “%1$s” is gone, so the filter was not applied.</string>
     <string name="about_save">Save</string>
     <string name="sort_my_order">My order</string>
     <string name="shelf_move_earlier">Move %1$s earlier</string>

@@ -483,8 +483,8 @@ private fun EditShelves(
     }
     shelves.firstOrNull { it.id == deleting }?.let { shelf ->
         val books = stringResource(R.string.shelf_delete_question, shelf.name)
-        val inner = shelves.any { it.parentId == shelf.id }
-        val question = if (inner) "$books ${stringResource(R.string.shelf_delete_inner_stay)}" else books
+        val inner = shelves.filter { it.parentId == shelf.id }.joinToString(", ") { it.name }
+        val question = if (inner.isEmpty()) books else "$books ${stringResource(R.string.shelf_delete_inner_stay, inner)}"
         Confirm(stringResource(R.string.shelf_delete_title, shelf.name), question, { deleting = null }) {
             actions.onDeleteShelf(shelf.id)
             deleting = null

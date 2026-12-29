@@ -22,6 +22,7 @@ import app.moreader.data.library.TagChoice
 import app.moreader.data.library.entryOrder
 import app.moreader.data.library.filterFromRules
 import app.moreader.data.library.onShelves
+import app.moreader.data.library.shelvesNamed
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.LibraryCard
 import app.moreader.data.model.SeriesEntry
@@ -266,6 +267,30 @@ class LibraryViewModel(
 
     /** A saved filter shows as ticks where the sheet can say it, else as its rules under its name. */
     fun applySaved(saved: SavedFilter) {
+        val source = library
+        if (source != null && shelvesNamed(saved.json).isNotEmpty()) {
+            // A filter whose shelf is gone would show more books than it meant: it is not applied, and a line says so.
+            viewModelScope.launch {
+                val known = source.shelves.first().mapTo(HashSet()) { it.id }
+                val created = source.created.first()
+                val gone = source.synced() && shelvesNamed(saved.json).any { (created[it] ?: it) !in known }
+                if (gone) _goneFilter.value = saved.name else apply(saved)
+            }
+        } else {
+            apply(saved)
+        }
+    }
+
+    private val _goneFilter = MutableStateFlow<String?>(null)
+
+    /** The saved filter that was not applied because a shelf it names is gone. */
+    val goneFilter: StateFlow<String?> = _goneFilter
+
+    fun goneFilterShown() {
+        _goneFilter.value = null
+    }
+
+    private fun apply(saved: SavedFilter) {
         val ticks = filterFromRules(saved.json) ?: LibraryFilter(rule = SavedRule(saved.id, saved.name, saved.json))
         applyFilter(ticks.copy(showHidden = filter.value.showHidden, savedFrom = true))
     }

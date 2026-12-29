@@ -1,7 +1,6 @@
 {
 	"common": {
 		"addToShelfMenu": "Adicionar à estante…",
-		"deleteShelfInnerStays": "As estantes dentro dela continuam.",
 		"removeFromShelf": "Tirar desta estante",
 		"addShelf": "+ Adicionar",
 		"editShelves": "Editar estantes",
@@ -422,7 +421,7 @@
 		"noShelves": "Nenhuma estante ainda.",
 		"addToShelf": "Adicionar à estante",
 		"deleteShelfQuestion": "Excluir “{name}”? Os livros continuam na biblioteca.",
-		"deleteShelfInside": "As estantes dentro dela também são excluídas: {names}.",
+		"deleteShelfInside": "O que está dentro dela também continua: {names}.",
 		"deleteFilterQuestion": "Excluir “{name}”? Nenhum livro muda.",
 		"deleteNamed": "Excluir {name}",
 		"renameNamed": "Renomear {name}",
@@ -444,7 +443,9 @@
 		"genresAndTags": "Gêneros e etiquetas",
 		"editGenresAndTags": "Editar gêneros e etiquetas",
 		"changesForEveryone": "Isto muda o livro para todos.",
-		"asFound": "Como encontrado"
+		"asFound": "Como encontrado",
+		"shelfNotDeleted": "Nada foi excluído. {error}",
+		"savedFilterShelfGone": "Uma estante de “{name}” não existe mais; o filtro não foi aplicado."
 	},
 	"web": {
 		"language": {
@@ -1457,7 +1458,7 @@
 			"shelf_rename": "@common.renameShelf",
 			"shelf_delete_title": "@common.deleteShelfTitle",
 			"shelf_delete_question": "@common.deleteShelfQuestion",
-			"shelf_delete_inner_stay": "@common.deleteShelfInnerStays",
+			"shelf_delete_inner_stay": "@common.deleteShelfInside",
 			"shelf_remove_from": "@common.removeFromShelf",
 			"shelf_keeps_order": "@common.keepMyOrder",
 			"shelf_gone": "@common.shelfGone",
@@ -1470,6 +1471,7 @@
 			"needs_server": "@common.needsServer",
 			"filter_location": "@common.location",
 			"filter_status_short": "@common.status",
+			"saved_filter_shelf_gone": "@common.savedFilterShelfGone",
 			"about_save": "@common.save",
 			"sort_my_order": "@common.myOrder",
 			"shelf_move_earlier": "@common.moveEarlier",

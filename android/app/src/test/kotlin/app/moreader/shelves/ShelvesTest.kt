@@ -451,6 +451,24 @@ class ShelvesTest {
             assertNull(vm.shelfOrder.until { it == null })
         }
 
+    @Test fun `a saved filter whose shelf is gone is not applied`() =
+        runBlocking {
+            a.db.personal().upsertSyncState(
+                app.moreader.data.db
+                    .SyncStateEntity(1, 7, 0, 0, lastSyncAt = 1),
+            )
+            val vm = viewModel(shelves = true)
+            vm.shelved.until { it }
+
+            vm.applySaved(
+                app.moreader.data.library
+                    .SavedFilter(8, "Trip books", """{"all":[{"in_collection":[9]}]}"""),
+            )
+
+            assertEquals("Trip books", vm.goneFilter.until { it != null })
+            assertEquals(LibraryFilter.NONE, vm.filter.value)
+        }
+
     // ---- correcting genres and tags ----
 
     @Test fun `a correction sends only what changed, and As found only the unlock`() =

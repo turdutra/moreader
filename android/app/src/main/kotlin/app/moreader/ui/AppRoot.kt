@@ -2375,6 +2375,7 @@ private fun LibraryScaffold(
     val myOrderShelf by viewModel.myOrderShelf.collectAsStateWithLifecycle()
     val shelfOrder by viewModel.shelfOrder.collectAsStateWithLifecycle()
     val foundTags by viewModel.foundTags.collectAsStateWithLifecycle()
+    val goneFilter by viewModel.goneFilter.collectAsStateWithLifecycle()
     val shelfProblem by viewModel.shelfProblem.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
     val seriesSort by viewModel.seriesSort.collectAsStateWithLifecycle()
@@ -2568,6 +2569,13 @@ private fun LibraryScaffold(
                     ),
                 foundTags = foundTags,
                 offline = offline,
+            )
+        }
+        goneFilter?.let { name ->
+            AlertDialog(
+                onDismissRequest = viewModel::goneFilterShown,
+                text = { Text(stringResource(R.string.saved_filter_shelf_gone, name)) },
+                confirmButton = { TextButton(onClick = viewModel::goneFilterShown) { Text(stringResource(R.string.ok)) } },
             )
         }
         shelfProblem?.let { problem ->
