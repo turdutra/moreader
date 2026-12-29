@@ -79,6 +79,8 @@ pub struct AppState {
     mail: Option<Arc<Mail>>,
     /// The LibreTranslate proxy (ADR 0020). `None`: not set up, the route answers 404.
     translator: Option<Arc<Translator>>,
+    /// Held while the files of the library are hashed for KOReader: one job at a time.
+    pub(crate) koreader_hashing: Arc<Semaphore>,
     /// Limits how many dictionary lookups have a database open at once.
     dictionary_gate: Arc<Semaphore>,
     /// What one user may make the server ask the providers, which have quotas shared by
@@ -131,6 +133,7 @@ impl AppState {
             match_trigger: MatchTrigger::new(),
             mail: None,
             translator: None,
+            koreader_hashing: Arc::new(Semaphore::new(1)),
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
             search_limiter: Arc::new(SendLimiter::new(SEARCHES_PER_WINDOW, SEARCH_WINDOW)),
             apply_limiter: Arc::new(SendLimiter::new(APPLIES_PER_WINDOW, SEARCH_WINDOW)),

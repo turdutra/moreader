@@ -3,7 +3,7 @@
 //!
 //! KOReader names a book by a hash of the file (by default the partial MD5, see
 //! `api::koreader`). `item_files.koreader_md5` holds that hash for our files, filled in lazily
-//! by the `api` crate with [`files_to_hash`] and [`set_file_md5`].
+//! by the `api` crate with [`files_to_hash`] and [`set_file_md5s`].
 
 use sqlx::FromRow;
 
@@ -90,29 +90,44 @@ pub struct FileToHash {
     pub path: String,
 }
 
-/// Up to `limit` present EPUB and PDF files that have no KOReader hash yet.
-pub async fn files_to_hash(db: &Db, limit: i64) -> Result<Vec<FileToHash>> {
+/// Up to `limit` present EPUB and PDF files that have no KOReader hash yet, by id, from the one after
+/// `after`. (`''` was stored by older versions for a file that was not there at that moment.)
+pub async fn files_to_hash(db: &Db, after: i64, limit: i64) -> Result<Vec<FileToHash>> {
     let rows = sqlx::query_as(
         "SELECT f.id, f.library_id, f.path
          FROM item_files f JOIN items i ON i.id = f.item_id
-         WHERE f.koreader_md5 IS NULL AND f.missing_since IS NULL
+         WHERE f.id > ? AND (f.koreader_md5 IS NULL OR f.koreader_md5 = '')
+           AND f.missing_since IS NULL
            AND i.missing_since IS NULL AND i.kind IN ('epub', 'pdf')
          ORDER BY f.id LIMIT ?",
     )
+    .bind(after)
     .bind(limit)
     .fetch_all(db.pool())
     .await?;
     Ok(rows)
 }
 
-/// Record the KOReader hash of a file (`""` for a file that cannot be hashed).
-pub async fn set_file_md5(db: &Db, file_id: i64, md5: &str) -> Result<()> {
-    sqlx::query("UPDATE item_files SET koreader_md5 = ? WHERE id = ?")
-        .bind(md5)
-        .bind(file_id)
-        .execute(db.pool())
-        .await?;
+/// Record the KOReader hashes of these files, in one transaction.
+pub async fn set_file_md5s(db: &Db, hashes: &[(i64, String)]) -> Result<()> {
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    for (file_id, md5) in hashes {
+        sqlx::query("UPDATE item_files SET koreader_md5 = ? WHERE id = ?")
+            .bind(md5)
+            .bind(file_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(())
+}
+
+/// Record the KOReader hash of one file.
+pub async fn set_file_md5(db: &Db, file_id: i64, md5: &str) -> Result<()> {
+    set_file_md5s(db, &[(file_id, md5.to_owned())]).await
 }
 
 /// The KOReader hash of a file, `None` if not computed (or not a file).
