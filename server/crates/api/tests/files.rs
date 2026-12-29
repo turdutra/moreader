@@ -135,6 +135,49 @@ async fn a_range_gives_206_with_content_range() {
     }
 }
 
+/// Up to 64 KB is read before the answer begins, more is streamed: nobody can tell the difference.
+#[tokio::test]
+async fn small_and_long_answers_have_the_same_bytes_and_headers() {
+    let lib = Library::new().await;
+    let bytes: Vec<u8> = (0..200_000u32).map(|n| (n * 7 >> 4) as u8).collect();
+    lib.write("long.epub", &bytes);
+    let work = lib.work("Long", "Someone").await;
+    let (_, files) = lib
+        .item(
+            work,
+            db::ItemKind::Epub,
+            "long.epub",
+            &[("long.epub", 200_000)],
+        )
+        .await;
+    let uri = format!("/api/v1/files/{}/content", files[0]);
+    let whole = lib.get(&uri).await;
+    assert_eq!(whole.status, StatusCode::OK);
+    assert!(whole.body == bytes);
+    for (start, length) in [
+        (0usize, 1usize),
+        (199_978, 22),
+        (100, 65_535),
+        (100, 65_536),
+        (100, 65_537),
+        (3, 150_000),
+    ] {
+        let end = start + length - 1;
+        let request = Req::get(&uri)
+            .bearer(&lib.user)
+            .header("range", &format!("bytes={start}-{end}"));
+        let r = lib.app.send(request).await;
+        assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
+        assert!(r.body == bytes[start..=end], "{start} {length}");
+        assert_eq!(r.header("content-length"), length.to_string());
+        assert_eq!(
+            r.header("content-range"),
+            format!("bytes {start}-{end}/200000")
+        );
+        assert_eq!(r.header("etag"), whole.header("etag"));
+    }
+}
+
 #[tokio::test]
 async fn an_impossible_range_gives_416_with_the_size() {
     let s = setup().await;
