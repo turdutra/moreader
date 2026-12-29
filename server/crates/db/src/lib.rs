@@ -322,10 +322,19 @@ impl Db {
     /// (`synchronous = NORMAL`), which is fine for a database that agrees with itself after a power
     /// cut; this is for a row that something outside of the database is about to rely on.
     pub async fn sync_to_disk(&self) -> Result<()> {
-        // A checkpoint syncs the WAL before it copies anything.
-        sqlx::query("PRAGMA wal_checkpoint(PASSIVE)")
-            .execute(&self.pool)
-            .await?;
+        for _ in 0..20 {
+            // It syncs the WAL, copies it into the database and syncs that. Whoever reads an older
+            // state, or does the same just now, keeps it from doing all: then again.
+            let (busy, frames, copied): (i64, i64, i64) =
+                sqlx::query_as("PRAGMA wal_checkpoint(PASSIVE)")
+                    .fetch_one(&self.pool)
+                    .await?;
+            if busy == 0 && frames == copied {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        tracing::warn!("the database is in use: cannot make sure that it is all on the disk");
         Ok(())
     }
 
