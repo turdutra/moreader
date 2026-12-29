@@ -510,6 +510,8 @@
   web, and the cover on a book's page opens what the main button opens (app and web).
 - 2026-12-29 (branch `feature/filter-order`): the groups of the Filter button go by how often a choice changes, app and web; of the
   genres the 8 with most books first, the others after "Show all" (ADR 0023, amendment).
+- 2026-12-29 (branch `feature/continue-recent`): the Continue row lists what was read in the last 14 days, and always the 3 latest (ADR 0023,
+  amendment; decided by the server).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

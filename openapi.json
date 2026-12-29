@@ -2044,7 +2044,7 @@
         "tags": [
           "progress"
         ],
-        "summary": "Items the signed-in user has started and not finished, most recently read first.",
+        "summary": "Items the signed-in user has started and not finished, most recently read first: those read in\nthe last 14 days, and always the 3 latest.",
         "operationId": "list_continue",
         "parameters": [
           {

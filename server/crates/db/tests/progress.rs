@@ -173,10 +173,16 @@ async fn users_do_not_see_each_others_progress() {
             .is_empty()
     );
     assert!(
-        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.bob), false, 10)
-            .await
-            .unwrap()
-            .is_empty()
+        progress::continue_list(
+            &f.db,
+            &db::access::Access::unrestricted(f.bob),
+            false,
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
     // Bob's older write is not stale because of Alice's row.
     stored(
@@ -264,10 +270,16 @@ async fn the_database_rejects_bad_values() {
 async fn continue_lists_started_unfinished_items_most_recent_first() {
     let f = fixture().await;
     assert!(
-        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
-            .await
-            .unwrap()
-            .is_empty()
+        progress::continue_list(
+            &f.db,
+            &db::access::Access::unrestricted(f.alice),
+            false,
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
 
     let mut audio = pos(40.0, 300);
@@ -283,10 +295,15 @@ async fn continue_lists_started_unfinished_items_most_recent_first() {
             .unwrap(),
     );
 
-    let list =
-        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
-            .await
-            .unwrap();
+    let list = progress::continue_list(
+        &f.db,
+        &db::access::Access::unrestricted(f.alice),
+        false,
+        10,
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         list.iter().map(|e| e.progress.item_id).collect::<Vec<_>>(),
         [f.epub, f.audio]
@@ -300,10 +317,16 @@ async fn continue_lists_started_unfinished_items_most_recent_first() {
     assert_eq!(list[1].item_duration_s, Some(7200.0));
 
     assert_eq!(
-        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 1)
-            .await
-            .unwrap()
-            .len(),
+        progress::continue_list(
+            &f.db,
+            &db::access::Access::unrestricted(f.alice),
+            false,
+            1,
+            0
+        )
+        .await
+        .unwrap()
+        .len(),
         1
     );
 
@@ -319,11 +342,76 @@ async fn continue_lists_started_unfinished_items_most_recent_first() {
             .unwrap(),
     );
     assert!(
-        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
-            .await
-            .unwrap()
-            .is_empty()
+        progress::continue_list(
+            &f.db,
+            &db::access::Access::unrestricted(f.alice),
+            false,
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
+}
+
+#[tokio::test]
+async fn continue_lists_what_was_read_lately_and_always_the_three_latest() {
+    const DAY: i64 = 24 * 60 * 60;
+    let f = fixture().await;
+    let now = 1000 * DAY;
+    let reader = db::access::Access::unrestricted(f.alice);
+    let mut items = vec![f.epub, f.audio];
+    for i in 0..4 {
+        let work = works::insert(
+            &f.db,
+            &NewWork {
+                title: format!("Book {i}"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let library = items::get(&f.db, f.epub).await.unwrap().unwrap().library_id;
+        let item = NewItem {
+            library_id: library,
+            work_id: work,
+            kind: ItemKind::Epub,
+            root_path: format!("{i}.epub"),
+            duration_s: None,
+            pages: None,
+            files: Vec::new(),
+        };
+        items.push(items::insert(&f.db, &item).await.unwrap());
+    }
+    // How many days ago each was read, and how many are listed.
+    for (days, listed) in [
+        ([0, 1, 5, 13, 14, 15], 5), // two weeks to the second are still lately
+        ([0, 1, 20, 30, 40, 50], 3),
+        ([30, 40, 50, 60, 70, 80], 3),
+        ([0, 0, 0, 0, 0, 0], 6),
+    ] {
+        sqlx::query("DELETE FROM progress")
+            .execute(f.db.pool())
+            .await
+            .unwrap();
+        for (item, ago) in items.iter().zip(days) {
+            let read = now - ago * DAY;
+            stored(
+                progress::put(&f.db, f.alice, *item, &pos(50.0, read), read)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let list = progress::continue_list(&f.db, &reader, false, 12, now)
+            .await
+            .unwrap();
+        assert_eq!(list.len(), listed, "read {days:?} days ago");
+        let one = progress::continue_list(&f.db, &reader, false, 1, now)
+            .await
+            .unwrap();
+        assert_eq!(one.len(), 1, "never more than asked for");
+    }
 }
 
 #[tokio::test]
@@ -336,10 +424,16 @@ async fn continue_skips_items_that_are_missing() {
     );
     items::mark_item_missing(&f.db, f.epub, 999).await.unwrap();
     assert!(
-        progress::continue_list(&f.db, &db::access::Access::unrestricted(f.alice), false, 10)
-            .await
-            .unwrap()
-            .is_empty()
+        progress::continue_list(
+            &f.db,
+            &db::access::Access::unrestricted(f.alice),
+            false,
+            10,
+            0
+        )
+        .await
+        .unwrap()
+        .is_empty()
     );
 }
 
