@@ -8166,9 +8166,10 @@ export interface operations {
 		parameters: {
 			query?: {
 				/**
-				 * @description Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,
-				 *     when the page is not wider, or when it is too large to scale within the server's memory
-				 *     budget (about 24 megapixels), the original image is sent.
+				 * @description Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). A page that is
+				 *     not wider is sent as the original image, unless that has more than 1 MB and a JPEG of the
+				 *     same size is much smaller. Without `width`, or when the page is too large to scale within
+				 *     the server's memory budget (about 24 megapixels), it is always the original.
 				 */
 				width?: number;
 				/** @description What OPDS-PSE clients call `width`. */
@@ -8185,7 +8186,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description The image: the original (`image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/gif`), or a JPEG scaled to `width` */
+			/** @description The image: the original (`image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/gif`), or a JPEG made for `width` */
 			200: {
 				headers: {
 					[name: string]: unknown;
