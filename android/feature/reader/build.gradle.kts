@@ -168,5 +168,7 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Runs the small script that turns pages.
+    testImplementation(libs.rhino)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

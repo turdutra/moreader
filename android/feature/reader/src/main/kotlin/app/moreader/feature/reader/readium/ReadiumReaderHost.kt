@@ -46,6 +46,7 @@ import app.moreader.marks.timed
 import app.moreader.marks.whenMarked
 import com.github.barteksc.pdfviewer.PDFView
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -249,7 +250,10 @@ private fun epubMount(
             systemDark: () -> Boolean,
             onPosition: (BookPosition) -> Unit,
         ) {
-            wire(navigator, navigator, book, session, scope, fragment, onPosition)
+            wire(navigator, navigator, book, session, scope, fragment, onPosition) {
+                // At once, so that it is there before the turn that comes right behind it.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { navigator.evaluateJavascript(QuickTurns.SCRIPT) }
+            }
             val epub = EpubExtras(navigator, book, session, fragment.viewLifecycleOwner.lifecycleScope)
             selection.attach(navigator, fragment.viewLifecycleOwner.lifecycleScope)
             session.commands = epub.commands(checkNotNull(session.commands))
@@ -334,7 +338,9 @@ private fun <N> wire(
     scope: CoroutineScope,
     fragment: Fragment,
     onPosition: (BookPosition) -> Unit,
+    beforeTurn: () -> Unit = {},
 ) where N : OverflowableNavigator {
+    val turns = PageTurns(navigator, fragment.requireContext(), beforeTurn)
     val owner: LifecycleOwner = fragment.viewLifecycleOwner
     session.toc = book.toc
     session.title = book.title ?: session.title
@@ -346,12 +352,12 @@ private fun <N> wire(
             override fun next() {
                 mark { "book.turn" }
                 session.asked()
-                navigator.goForward(animated = true)
+                turns.next()
             }
 
             override fun previous() {
                 session.asked()
-                navigator.goBackward(animated = true)
+                turns.previous()
             }
 
             override fun goTo(entry: TocEntry) {
