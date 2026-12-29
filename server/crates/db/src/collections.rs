@@ -489,12 +489,16 @@ pub async fn list(
 /// The most smart folders counted by one query (three result columns each; SQLite limits those
 /// and the bound values of a statement).
 const SMART_PER_QUERY: usize = 50;
+/// The most smart folders counted for one list; each filter is tried on every work. The viewer's own
+/// come first, so nobody waits for the shared ones of others.
+const MAX_SMART_COUNTED: usize = 200;
 
 /// Fill in `work_count`, `matching_count` (the works that also match `chips`) and
 /// `finished_count` of `rows`, for the viewer, with the conditions of the works list: hidden
 /// works and libraries are left out unless `include_hidden`. All normal folders take one grouped
 /// query; smart folders share one pass over the works for every [`SMART_PER_QUERY`] of them. A
-/// smart folder whose saved filter is no longer valid keeps `None`.
+/// smart folder whose saved filter is no longer valid keeps `None`, and so do those after the first
+/// [`MAX_SMART_COUNTED`].
 pub async fn count_matches(
     db: &Db,
     access: &Access,
@@ -544,6 +548,7 @@ pub async fn count_matches(
         .iter()
         .enumerate()
         .filter(|(_, r)| r.collection.is_smart())
+        .take(MAX_SMART_COUNTED)
         .filter_map(|(at, r)| {
             Some((
                 at,
