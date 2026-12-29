@@ -102,7 +102,7 @@ class AccountLibraryFilters(
     override suspend fun refresh() {
         quietly {
             val facets = api.facets()
-            db.journal().upsertCache(JournalCacheEntity(serverId, KEY, ApiJson.encodeToString(FacetsDto.serializer(), facets), clock()))
+            db.journal().putCache(JournalCacheEntity(serverId, KEY, ApiJson.encodeToString(FacetsDto.serializer(), facets), clock()))
         }
         quietly { visibility.refresh() }
     }
