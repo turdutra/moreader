@@ -87,7 +87,6 @@ import app.moreader.AccountServices
 import app.moreader.AppContainer
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
-import app.moreader.audio.PlayerUiState
 import app.moreader.audio.ReadAloudController
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.account.SettingsChange
@@ -254,6 +253,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -729,12 +729,19 @@ fun SignedInRoot(
     val twoPane = windowSize.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
-    val player by deps.playback.state.collectAsStateWithLifecycle()
+    // Only whether there is a book: the player's state changes twice a second while it plays, and what is read here
+    // recomposes the whole app.
+    val playerActive by
+        remember(deps) {
+            deps.playback.state
+                .map { it.active }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(deps.playback.state.value.active)
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
-    val showMini = player.active && !fullScreen
+    val showMini = playerActive && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
     // Asked once, before the first download; every screen that can start one goes through it.
     val notificationPrompt = rememberNotificationPrompt()
@@ -899,7 +906,11 @@ fun SignedInRoot(
             onSignOut = { removePhoneBooks ->
                 scope.launch {
                     if (removePhoneBooks) {
-                        if (player.itemId?.let(PhoneIds::isPhone) == true) deps.playback.close()
+                        if (deps.playback.state.value.itemId
+                                ?.let(PhoneIds::isPhone) == true
+                        ) {
+                            deps.playback.close()
+                        }
                         deps.account?.phoneBooks?.deleteAll()
                     }
                     onSignOut()
@@ -1303,7 +1314,6 @@ fun SignedInRoot(
                         PlayerRoute(
                             session,
                             deps,
-                            player,
                             onClose = { navController.popBackStack() },
                             onShowClippings = { openClippings(workId = it) },
                         )
@@ -1461,12 +1471,9 @@ fun SignedInRoot(
                 }
             }
             if (showMini) {
-                MiniPlayer(
-                    state = player,
-                    onToggle = deps.playback::toggle,
+                MiniPlayerRoute(
+                    deps.playback,
                     onOpen = { navController.navigate(ROUTE_PLAYER) { launchSingleTop = true } },
-                    onClose = deps.playback::close,
-                    onRetry = { player.itemId?.let { deps.playback.open(it, play = true) } },
                     modifier = if (showTabs) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                 )
             }
@@ -1876,15 +1883,33 @@ private fun exportViewModel(
         factory = viewModelFactory { initializer { ExportViewModel(account?.exporter) } },
     )
 
+/** The bar of the loaded book. It reads the player's state itself, so that only this follows its position. */
+@Composable
+private fun MiniPlayerRoute(
+    playback: PlaybackPort,
+    onOpen: () -> Unit,
+    modifier: Modifier,
+) {
+    val player by playback.state.collectAsStateWithLifecycle()
+    MiniPlayer(
+        state = player,
+        onToggle = playback::toggle,
+        onOpen = onOpen,
+        onClose = playback::close,
+        onRetry = { player.itemId?.let { playback.open(it, play = true) } },
+        modifier = modifier,
+    )
+}
+
 /** The full player with the bookmarks of the book that is loaded. */
 @Composable
 private fun PlayerRoute(
     session: ActiveSession,
     deps: SignedInDeps,
-    player: PlayerUiState,
     onClose: () -> Unit,
     onShowClippings: (workId: Long?) -> Unit,
 ) {
+    val player by deps.playback.state.collectAsStateWithLifecycle()
     val account = deps.account
     val itemId = player.itemId
     val scope = rememberCoroutineScope()
