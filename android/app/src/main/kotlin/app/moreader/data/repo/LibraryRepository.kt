@@ -55,6 +55,7 @@ import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.net.Reachability
+import app.moreader.data.phone.LocalBooks.Companion.matching
 import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -819,6 +820,20 @@ class LibraryRepository(
 
     private suspend fun cachedMatching(filter: LibraryFilter) =
         withContext(Dispatchers.Default) { MatchingWorks.of(storedKeys(null, filter).map { it.id to it.seriesId }) }
+
+    /** The search and [filter] for [books] on this phone, with what their rows do not say (ADR 0036). */
+    suspend fun matchingOnPhone(
+        books: List<WorkSummary>,
+        query: String,
+        filter: LibraryFilter,
+        inSeriesName: Boolean = false,
+    ): List<WorkSummary> {
+        if (!Membership.needed(filter)) return books.matching(query, filter, inSeriesName)
+        val member = membership(filter)
+        return books
+            .map { book -> book.facts?.let { book.copy(facts = member.add(it, book.id)) } ?: book }
+            .matching(query, filter, inSeriesName)
+    }
 
     /** What [filter] asks that a book's row does not say, as far as the phone knows it (ADR 0036). */
     suspend fun membership(filter: LibraryFilter): Membership =

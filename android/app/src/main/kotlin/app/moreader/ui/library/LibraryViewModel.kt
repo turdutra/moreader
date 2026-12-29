@@ -10,7 +10,6 @@ import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibraryFilters
 import app.moreader.data.library.LibrarySort
-import app.moreader.data.library.Membership
 import app.moreader.data.library.SavedFilter
 import app.moreader.data.library.SavedRule
 import app.moreader.data.library.SeriesSort
@@ -70,6 +69,14 @@ private fun shownView(
     entries: Boolean?,
     shelved: Boolean = false,
 ) = if (shelved || (view == LibraryView.Series && entries == true)) LibraryView.Books else view
+
+/** What changes a list that is filtered by shelves: what is on them, and whether the server knows. */
+data class ShelfState(
+    /** A change of a shelf has not reached the server: the list is the phone's own until then. */
+    val waiting: Boolean = false,
+    /** Shelf and book. */
+    val members: Set<Pair<Long, Long>> = emptySet(),
+)
 
 /** A reading list's books in its order, with what the search and the filter leave ("My order", ADR 0036). */
 data class ShelfOrder(
@@ -166,12 +173,6 @@ class LibraryViewModel(
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** What changes a list that is filtered by shelves: what is on them, and whether the server knows. */
-    private data class ShelfState(
-        val waiting: Boolean = false,
-        val members: Set<Pair<Long, Long>> = emptySet(),
-    )
-
     private val shelfState: Flow<ShelfState> =
         active
             .filterNotNull()
@@ -185,6 +186,9 @@ class LibraryViewModel(
                     combine(source.waiting, source.members(ids), ::ShelfState)
                 }
             }.distinctUntilChanged()
+
+    /** [shelfState] of the list on screen, for what is selected in it. */
+    val shelf: StateFlow<ShelfState> = shelfState.stateIn(viewModelScope, SharingStarted.Eagerly, ShelfState())
 
     /** The filter in force, for all three views. */
     val filter: StateFlow<LibraryFilter> =
@@ -463,26 +467,12 @@ class LibraryViewModel(
                         (order, cards),
                         _,
                         ->
-                        onPhoneMatching(all, query, filter, cards).sortedBy(order, cards)
+                        repository.matchingOnPhone(all, query, filter, cards).sortedBy(order, cards)
                     }
                 } else {
                     flowOf(emptyList())
                 }
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    /** The search and filter for the books on this phone, with what their rows do not say (ADR 0036). */
-    private suspend fun onPhoneMatching(
-        books: List<WorkSummary>,
-        query: String,
-        filter: LibraryFilter,
-        inSeriesName: Boolean = false,
-    ): List<WorkSummary> {
-        if (!Membership.needed(filter)) return books.matching(query, filter, inSeriesName)
-        val member = repository.membership(filter)
-        return books
-            .map { book -> book.facts?.let { book.copy(facts = member.add(it, book.id)) } ?: book }
-            .matching(query, filter, inSeriesName)
-    }
 
     /** [onThisPhone] as the grid shows it: the same books, a series' put together (ADR 0034). */
     val onThisPhoneCards: StateFlow<List<LibraryCard>> =
@@ -496,7 +486,7 @@ class LibraryViewModel(
             val source = local
             if (filter.onPhone && source != null) {
                 source.onThisPhone(filter.showHidden).map { books ->
-                    onPhoneMatching(books, "", filter).filter { it.series?.id == seriesId }.mapTo(HashSet()) { it.id }
+                    repository.matchingOnPhone(books, "", filter).filter { it.series?.id == seriesId }.mapTo(HashSet()) { it.id }
                 }
             } else {
                 repository.matchingOfSeries(seriesId, filter)
@@ -693,7 +683,7 @@ class LibraryViewModel(
 
                     filter.onPhone && local != null -> {
                         local.onThisPhone(filter.showHidden).map { books ->
-                            MatchingWorks.of(onPhoneMatching(books, "", filter).map { it.id to it.series?.id })
+                            MatchingWorks.of(repository.matchingOnPhone(books, "", filter).map { it.id to it.series?.id })
                         }
                     }
 

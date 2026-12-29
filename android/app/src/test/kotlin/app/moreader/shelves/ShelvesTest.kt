@@ -397,6 +397,21 @@ class ShelvesTest {
             assertEquals(setOf(ItemKind.Epub), vm.filter.value.formats)
         }
 
+    @Test fun `when everything is pulled anew the Library stays the one with shelves`() =
+        runBlocking {
+            val vm = viewModel(shelves = true)
+            vm.shelved.until { it }
+            vm.entries.until { it == true }
+
+            // The server asks for that whenever what a user may see was changed.
+            a.db.personal().wipeMirrors(1)
+
+            val filters = a.services().filters!!
+            assertEquals(true, filters.shelved.first())
+            assertEquals("also at the next start, without the server", true, filters.entries.first())
+            assertTrue(vm.shelved.value)
+        }
+
     @Test fun `with shelves the Library is one list and an old stored default counts as Ebook`() =
         runBlocking {
             val vm = viewModel(shelves = true, filter = """{"formats":["epub","pdf"]}""", store = VolatileViewStore(LibraryView.Folders))

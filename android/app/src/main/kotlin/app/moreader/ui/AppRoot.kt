@@ -773,8 +773,6 @@ fun SignedInRoot(
                                     seriesListViewModel.reload()
                                 },
                                 downloads = DownloadRequester(account.downloads, deps.saveScope),
-                                shelvesWaiting =
-                                    ShelfLibrary(account.folders, account.db, account.api, session.serverId, session.user.id).waiting,
                             )
                         }
                     },
@@ -994,7 +992,7 @@ fun SignedInRoot(
         Steering(
             open = { itemId, kind -> openItem(itemId, ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown, "") },
             tab = { name -> navController.openTab(name) },
-            back = { navController.popBackStack() },
+            back = { navController.back() },
             forget = { context, what ->
                 withContext(Dispatchers.IO) {
                     if (what == "pages") {
@@ -1181,7 +1179,7 @@ fun SignedInRoot(
                         val prompt by viewModel.downloadPrompt.collectAsStateWithLifecycle()
                         SeriesDetailScreen(
                             state = state,
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onRetry = viewModel::retry,
                             onOpenVolume = ::openVolume,
                             onGenre = ::filterByGenre,
@@ -1212,7 +1210,7 @@ fun SignedInRoot(
                                 deps.account,
                                 libraryViewModel,
                                 id,
-                                onBack = { navController.popBackStack() },
+                                onBack = { navController.back() },
                                 onListen = ::listen,
                                 onRead = ::read,
                                 onOpenSeries = { navController.navigate("series/$it") },
@@ -1235,7 +1233,7 @@ fun SignedInRoot(
                             deps.account,
                             libraryViewModel,
                             id,
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onListen = ::listen,
                             onRead = ::read,
                             onOpenSeries = { navController.navigate("series/$it") },
@@ -1258,7 +1256,7 @@ fun SignedInRoot(
                                 deps.account?.similarShown?.clear()
                                 if (series) deps.saveScope.launch { libraryViewModel.repository.refreshVolumesBeside(id) }
                             },
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                         )
                     }
                     composable(ROUTE_FOLDER, arguments = detailArguments) { entry ->
@@ -1290,7 +1288,7 @@ fun SignedInRoot(
                         FolderScreen(
                             // The filter of the Folders view filters inside too.
                             state = if (left == null) state else state.copy(works = state.works.filter { it.id in left }),
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onOpenWork = { id -> ifHere(id) { navController.navigate("book/$id") } },
                             onRemove = viewModel::remove,
                             onMove = viewModel::move,
@@ -1349,7 +1347,7 @@ fun SignedInRoot(
                                     workId = args.getLong("work", -1L).takeIf { it >= 0 },
                                     edit = args.getBoolean("edit"),
                                 ),
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
                             onOpenClippings = ::openClippings,
@@ -1384,7 +1382,7 @@ fun SignedInRoot(
                             seriesRepository,
                             workId = args.getLong("work", 0L).takeIf { it != 0L },
                             clippingId = args.getString("clip").orEmpty().ifEmpty { null },
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onOpenClipping = ::openClipping,
                             onOpenBook = { navController.navigate("book/$it") },
                         )
@@ -1433,7 +1431,7 @@ fun SignedInRoot(
                         )
                     }
                     composable(ROUTE_TRASH) {
-                        TrashRoute(session, libraryViewModel, onBack = { navController.popBackStack() })
+                        TrashRoute(session, libraryViewModel, onBack = { navController.back() })
                     }
                     composable(ROUTE_STORAGE) {
                         val account = deps.account ?: return@composable
@@ -1441,7 +1439,7 @@ fun SignedInRoot(
                         StorageRoute(
                             account,
                             viewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onOpenBooks = { navController.navigate(ROUTE_DOWNLOADS) { launchSingleTop = true } },
                         )
                     }
@@ -1451,7 +1449,7 @@ fun SignedInRoot(
                         PhoneBooksRoute(
                             account,
                             viewModel,
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                             onOpen = {
                                 if (PhoneIds.isPhone(it.itemId)) {
                                     openLocal(it.itemId, it.kind, it.title)
@@ -1465,7 +1463,7 @@ fun SignedInRoot(
                         PlayerRoute(
                             session,
                             deps,
-                            onClose = { navController.popBackStack() },
+                            onClose = { navController.back() },
                             onShowClippings = { openClippings(workId = it) },
                         )
                     }
@@ -1482,16 +1480,16 @@ fun SignedInRoot(
                             canHide = libraryViewModel.hasHidden,
                             onSort = libraryViewModel::setDefaultSort,
                             onFilter = libraryViewModel::setDefaultFilter,
-                            onBack = { navController.popBackStack() },
+                            onBack = { navController.back() },
                         )
                     }
                     composable(ROUTE_LIBRARIES) {
                         val account = deps.account ?: return@composable
-                        LibrariesRoute(session, deps, account, onBack = { navController.popBackStack() })
+                        LibrariesRoute(session, deps, account, onBack = { navController.back() })
                     }
                     composable(ROUTE_LANGUAGES) {
                         val languages = deps.languages ?: return@composable
-                        LanguagesRoute(session, deps, languages, onBack = { navController.popBackStack() })
+                        LanguagesRoute(session, deps, languages, onBack = { navController.back() })
                     }
                     composable(
                         ROUTE_READ_BOOK,
@@ -1543,7 +1541,7 @@ fun SignedInRoot(
                             itemId,
                             kind,
                             clip.ifEmpty { null },
-                            onExit = { navController.popBackStack() },
+                            onExit = { navController.back() },
                             onShowClippings = { openClippings(workId = it) },
                         )
                     }
@@ -1603,7 +1601,7 @@ fun SignedInRoot(
                             ComicRoute(
                                 viewModel = viewModel,
                                 imageLoader = deps.pageImageLoader,
-                                onExit = { navController.popBackStack() },
+                                onExit = { navController.back() },
                                 onOpenNext = { next ->
                                     navController.navigate("reader/${next.itemId}") { popUpTo(ROUTE_READER) { inclusive = true } }
                                 },
@@ -1670,6 +1668,14 @@ private fun knownItems(account: AccountServices): List<String> =
         .use { rows ->
             buildList { while (rows.moveToNext()) add("${rows.getLong(0)} kind=${rows.getString(1)} pages=${rows.getInt(2)}") }
         }
+
+/**
+ * One step back, never past the Library: a page can be tapped while it fades out, and a second tap on its arrow would take the
+ * Library away too and leave an empty screen.
+ */
+private fun NavHostController.back() {
+    if (previousBackStackEntry != null) popBackStack()
+}
 
 /** A tab keeps what was on it for when the user comes back. */
 private fun NavHostController.openTab(route: String) {
@@ -2490,7 +2496,8 @@ private fun LibraryScaffold(
             }
         }
     if (selectionViewModel != null) {
-        val search = SelectionSearch(view, query, filter, sort, seriesSort, entries)
+        val onShelves by viewModel.shelf.collectAsStateWithLifecycle()
+        val search = SelectionSearch(view, query, filter, sort, seriesSort, entries, onShelves)
         LaunchedEffect(search) { selectionViewModel.onSearch(search) }
     }
     Scaffold(

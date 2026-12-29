@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,6 +33,8 @@ data class SelectionSearch(
     val seriesSort: SeriesSort = SeriesSort(),
     /** Books and series are one list (ADR 0034): what is selected are books. */
     val entries: Boolean = false,
+    /** What is on the shelves the list is filtered by (ADR 0036): when that changes, so does what matches. */
+    val shelf: ShelfState = ShelfState(),
 )
 
 /** What is asked before an action goes on. */
@@ -79,8 +80,6 @@ class SelectionViewModel(
     private val onChanged: () -> Unit = {},
     /** "Download all" of a shelf (ADR 0036): the flow of a book, series or folder. Null: nothing can be kept here. */
     val downloads: DownloadRequester? = null,
-    /** Whether a change of a shelf has not reached the server, whose lists are behind until then. */
-    private val shelvesWaiting: Flow<Boolean> = flowOf(false),
 ) : ViewModel() {
     private var search = SelectionSearch()
 
@@ -194,7 +193,7 @@ class SelectionViewModel(
         viewModelScope.launch {
             val ids =
                 attempt(report = { !stale() && seriesId in toToggle }) {
-                    repository.seriesBooks(asked.query.trim().ifEmpty { null }, asked.filter, seriesId)
+                    repository.seriesBooks(asked.query.trim().ifEmpty { null }, asked.filter, seriesId, asked.shelf.waiting)
                 }
             if (stale()) return@launch
             askingSeries -= seriesId
@@ -259,9 +258,9 @@ class SelectionViewModel(
         return when (asked.view) {
             LibraryView.Books -> {
                 if (asked.entries) {
-                    repository.entryBookIds(query, asked.filter, asked.sort)
+                    repository.entryBookIds(query, asked.filter, asked.sort, asked.shelf.waiting)
                 } else {
-                    repository.bookIds(query, asked.filter, asked.sort)
+                    repository.bookIds(query, asked.filter, asked.sort, asked.shelf.waiting)
                 }
             }
 
@@ -378,12 +377,7 @@ class SelectionViewModel(
                     if (query == null && !asked.filter.copy(shelves = emptySet()).narrows) {
                         repository.shownOf(members, asked.filter)
                     } else {
-                        val shown =
-                            if (shelvesWaiting.first()) {
-                                repository.storedBooks(query, asked.filter, asked.sort)
-                            } else {
-                                ask(asked)
-                            }.toHashSet()
+                        val shown = ask(asked).toHashSet()
                         members.filter { it in shown }
                     }
                 } ?: return@launch
