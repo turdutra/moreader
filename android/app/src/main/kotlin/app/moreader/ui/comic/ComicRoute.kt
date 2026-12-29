@@ -76,6 +76,7 @@ fun ComicRoute(
                     title = comic.title,
                     bookmarks = bookmarks,
                     clips = clips,
+                    onPageShown = viewModel::onPageShown,
                 )
             }
         }

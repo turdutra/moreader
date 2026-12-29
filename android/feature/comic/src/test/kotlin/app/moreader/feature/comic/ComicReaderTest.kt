@@ -3,10 +3,13 @@ package app.moreader.feature.comic
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,9 +33,12 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
+import coil3.decode.DataSource
 import coil3.intercept.Interceptor
+import coil3.request.SuccessResult
 import coil3.test.FakeImageLoaderEngine
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -223,6 +229,160 @@ class ComicReaderTest {
     fun anEmptyComicSaysSo() {
         show(source = FakeSource(count = 0))
         rule.onNodeWithText("This comic has no pages.").assertIsDisplayed()
+    }
+
+    // --- what is loaded first --------------------------------------------------------------------
+
+    /** Images that arrive when the test says so. */
+    private class HeldImages(context: Context) {
+        val asked = CopyOnWriteArrayList<String>()
+        private val held = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+        val loader: ImageLoader =
+            ImageLoader.Builder(context)
+                .components {
+                    add(
+                        Interceptor { chain ->
+                            val what = chain.request.data.toString()
+                            asked.add(what)
+                            held.getOrPut(what) { CompletableDeferred() }.await()
+                            SuccessResult(ColorImage(0xFF336699.toInt()), chain.request, DataSource.NETWORK)
+                        },
+                    )
+                }
+                .build()
+
+        fun arrive(what: String) {
+            held.getOrPut(what) { CompletableDeferred() }.complete(Unit)
+        }
+    }
+
+    private fun showHeld(images: HeldImages, start: Int) {
+        rule.setContent {
+            ComicReader(FakeSource(), ComicSettings(), start, { _, _ -> }, {}, {}, null, null, images.loader)
+        }
+        rule.waitForIdle()
+    }
+
+    private val HeldImages.pages get() = asked.filter { "w=200" !in it }.map { it.substringAfter("page/").substringBefore("?").toInt() }
+    private val HeldImages.thumbnails get() = asked.filter { "w=200" in it }
+
+    private fun HeldImages.arrivePage(page: Int) {
+        arrive(asked.first { it.startsWith("page/$page?") && "w=200" !in it })
+        settle()
+    }
+
+    @Test
+    fun thePageOnScreenIsLoadedBeforeTheOnesAroundItAndTheThumbnailsLast() {
+        val images = HeldImages(context)
+        showHeld(images, start = 3)
+        settle()
+        assertEquals("only the page that is looked at", setOf(2), images.pages.toSet())
+        assertEquals("no thumbnail yet", emptyList<String>(), images.thumbnails)
+
+        images.arrivePage(2)
+        rule.waitUntil(5_000) { images.pages.toSet() == setOf(1, 2, 3, 4, 5) }
+        assertEquals("the next page first", emptyList<String>(), images.thumbnails)
+
+        images.arrivePage(3)
+        rule.waitUntil(5_000) { images.thumbnails.isNotEmpty() }
+    }
+
+    @Test
+    fun aPageThatCannotBeHadDoesNotHoldBackTheOthers() {
+        val failing =
+            ImageLoader.Builder(context)
+                .components {
+                    add(
+                        Interceptor { chain ->
+                            requested.add(chain.request.data.toString())
+                            if ("page/2?" in chain.request.data.toString()) error("the server cannot read it")
+                            chain.proceed()
+                        },
+                    )
+                    add(FakeImageLoaderEngine.Builder().default(ColorImage(0xFF336699.toInt())).build())
+                }
+                .build()
+        rule.setContent { ComicReader(FakeSource(), ComicSettings(), 3, { _, _ -> }, {}, {}, null, null, failing) }
+        rule.waitForIdle()
+        settle()
+        assertTrue(requested.any { it.startsWith("page/3?") })
+        assertTrue(requested.any { "w=200" in it })
+    }
+
+    @Test
+    fun whatIsFetchedAheadIsWhatTheReaderAsksFor() {
+        val looks =
+            listOf(
+                ComicSettings(),
+                ComicSettings(fit = PageFit.HEIGHT),
+                ComicSettings(fit = PageFit.ORIGINAL),
+                ComicSettings(layout = PageLayout.DOUBLE),
+                ComicSettings(layout = PageLayout.DOUBLE, coverAlone = false),
+                ComicSettings(direction = ReadingDirection.WEBTOON),
+            )
+        var look by mutableStateOf(-1)
+        val source = FakeSource(dims = { null })
+        lateinit var window: ComicWindow
+        rule.setContent {
+            val size = LocalWindowInfo.current.containerSize
+            val density = LocalDensity.current.density
+            window = ComicWindow(size.width / density, size.height / density, density)
+            key(look) {
+                looks.getOrNull(look)?.let { ComicReader(source, it, 4, { _, _ -> }, {}, {}, null, null, imageLoader) }
+            }
+        }
+        rule.waitForIdle()
+        for (at in looks.indices) {
+            requested.clear()
+            look = at
+            settle()
+            val ahead = firstImages(source, looks[at], PAGES, 4, window, 3)
+            assertTrue("${looks[at]}: $ahead of $requested", requested.containsAll(ahead))
+        }
+        assertEquals("not beyond the last page", 1, firstImages(source, ComicSettings(), PAGES, PAGES, window, 3).size)
+    }
+
+    /** Pages known by their number at first, then as the server lists them. */
+    private class CountedSource(counted: Int, private val real: Int) : PageSource {
+        val confirmed = CompletableDeferred<Unit>()
+        private val first = List(counted) { PageInfo(it, "") }
+
+        override suspend fun pages() = first
+
+        override suspend fun confirmed(): List<PageInfo> {
+            confirmed.await()
+            return List(real) { PageInfo(it, "page-$it.jpg") }
+        }
+
+        override fun imageRequest(index: Int, maxWidthPx: Int): Any = "page/$index?w=$maxWidthPx"
+    }
+
+    @Test
+    fun theRealPageListReplacesTheCountedOneWhereTheReaderIs() {
+        val source = CountedSource(counted = 4, real = 6)
+        show(source = source, start = 3)
+        assertShowing("Page 3 of 4")
+        tapPager(0.9f)
+        assertShowing("Page 4 of 4")
+        source.confirmed.complete(Unit)
+        settle()
+        assertShowing("Page 4 of 6")
+        tapPager(0.9f)
+        assertShowing("Page 5 of 6")
+        assertEquals(listOf(4 to 4, 5 to 6), changes.toList())
+    }
+
+    @Test
+    fun aListThatSaysNothingNewChangesNothing() {
+        val source = CountedSource(counted = 6, real = 6)
+        show(source = source, start = 3)
+        val before = requested.size
+        source.confirmed.complete(Unit)
+        settle()
+        assertShowing("Page 3 of 6")
+        assertEquals("nothing is loaded again", before, requested.size)
+        assertTrue(changes.isEmpty())
     }
 
     // --- tap zones and swipes --------------------------------------------------------------------

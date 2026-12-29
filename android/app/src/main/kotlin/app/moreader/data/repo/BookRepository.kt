@@ -15,7 +15,9 @@ import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -38,6 +40,8 @@ data class LocalBook(
     val file: File,
     val format: BookFormat,
     val sourceName: String,
+    /** Not all of it is here yet: [file] is where it will be. Whoever got it closes it. */
+    val arriving: ArrivingBook? = null,
 )
 
 /** The item has no file on disk right now (all of them are missing on the server). */
@@ -78,11 +82,20 @@ class BookRepository(
     private val progress: ProgressStore? = null,
     /** Whether the login this is for is still signed in: a download that ends after it is not kept. */
     private val signedIn: () -> Boolean = { true },
+    /** The files the page of a book has just been told of. */
+    private val recentFiles: RecentFiles? = null,
 ) {
     private companion object {
         /** By cache folder and item: shared by every repository, as they share the files. */
         val preparing = ConcurrentHashMap<String, Mutex>()
+
+        /** The books that are being read while they are on their way, by the same key. */
+        val arriving = ConcurrentHashMap<String, ArrivingBook>()
+
+        const val ARRIVING = ".arriving.part"
     }
+
+    private fun key(itemId: Long) = "${booksDir.path}/$itemId"
 
     /**
      * The local copy of the item's book, downloading or refreshing it first. [onProgress] reports
@@ -94,8 +107,95 @@ class BookRepository(
         onProgress: (bytes: Long, total: Long) -> Unit = { _, _ -> },
     ): LocalBook {
         // One at a time per item: two callers writing the same partial file would leave a broken book in the cache.
-        return preparing.getOrPut("${booksDir.path}/$itemId") { Mutex() }.withLock { prepareLocked(itemId, kind, onProgress) }
+        return preparing.getOrPut(key(itemId)) { Mutex() }.withLock {
+            // It is on its way to a reader already. If it does not get there, it is fetched as if it had not been.
+            arriving[key(itemId)]?.let { runCatchingIo { it.awaitAll() } }
+            prepareLocked(itemId, kind, onProgress)
+        }
     }
+
+    private suspend fun runCatchingIo(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (_: IOException) {
+            // The caller goes on without.
+        }
+    }
+
+    /**
+     * An EPUB that is not on this phone, to be read while it is on its way ([ArrivingBook]); [scope] is the reader's. Null
+     * for any other book: it has to be fetched as a whole ([prepare]). @throws IOException @throws ApiException
+     */
+    suspend fun arrive(
+        itemId: Long,
+        kind: ItemKind,
+        scope: CoroutineScope,
+    ): LocalBook? {
+        val format = kind.toBookFormat()
+        if (format != BookFormat.Epub || PhoneIds.isPhone(itemId)) return null
+        val listed = recentFiles?.get(itemId)?.also { recentFiles.forget(itemId) } ?: guarded { api.itemFiles(itemId) }
+        val file = listed.firstOrNull { !it.missing } ?: throw NoReadableFileException()
+        if (file.size <= 0) return null
+        val target = cacheFile(itemId, file)
+        // A name of its own: one that was left a moment ago may still be tidying up behind it.
+        val part = File("${target.path}.${System.nanoTime()}$ARRIVING")
+        val book =
+            withContext(Dispatchers.IO) {
+                // Left behind by a process that ended: with holes nobody knows of any more.
+                val used = arriving.keys.map { it.substringAfterLast('/') + "-" }
+                booksDir.listFiles { f -> f.name.endsWith(ARRIVING) && used.none(f.name::startsWith) }?.forEach { it.delete() }
+                ArrivingBook(api.transfers(), api.fileUrl(file.id), part, file.size, scope, finish = {
+                    done,
+                    etag,
+                    ->
+                    keep(done, target, etag)
+                })
+            }
+        arriving[key(itemId)] = book
+        scope.coroutineContext.job.invokeOnCompletion { arriving.remove(key(itemId), book) }
+        return LocalBook(target, format, sourceNameOf(file), book)
+    }
+
+    /** [LocalBook.arriving] is not needed any more: the book was left, or is fetched another way. */
+    fun leave(
+        itemId: Long,
+        book: ArrivingBook,
+    ) {
+        arriving.remove(key(itemId), book)
+        book.close()
+    }
+
+    /** The server's no to a book that is open: the session is over, or the book is not this user's any more. */
+    suspend fun refused(
+        itemId: Long,
+        why: ApiException,
+    ) {
+        if (why.isUnauthorized) onUnauthorized()
+        if (why.status == 404 || why.status == 403) forget(itemId)
+    }
+
+    /** A book that has arrived becomes one of the cache. */
+    private suspend fun keep(
+        part: File,
+        target: File,
+        etag: String,
+    ): File =
+        withContext(Dispatchers.IO) {
+            if (!signedIn()) {
+                // Signing out has cleared the cache already: the next user must not be served this account's book.
+                part.delete()
+                throw NoReadableFileException()
+            }
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            File(target.path + ".etag").writeText(etag)
+            target.setLastModified(System.currentTimeMillis())
+            trim(keep = target)
+            BookCache.changed()
+            target
+        }
 
     /** The copy of the book already on this phone (downloaded, or cached from an earlier read), or null. */
     suspend fun localCopy(
@@ -117,6 +217,17 @@ class BookRepository(
         downloads?.bookFile(itemId)?.let { return LocalBook(it.file, format, it.sourceName) }
         // A book from the phone (ADR 0024) is only on the phone.
         if (PhoneIds.isPhone(itemId)) throw NoReadableFileException()
+        val told = recentFiles?.get(itemId)?.firstOrNull { !it.missing }
+        if (told != null) {
+            // Only for one opening: what is checked again later is asked for again.
+            recentFiles.forget(itemId)
+            try {
+                return fetch(itemId, format, told, onProgress)
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                // Another file by now: the server says which.
+            }
+        }
         val file =
             try {
                 guarded { api.itemFiles(itemId) }.firstOrNull { !it.missing } ?: throw NoReadableFileException()
@@ -125,6 +236,16 @@ class BookRepository(
                 // The server is unreachable: a copy from an earlier read is better than nothing.
                 return cachedCopy(itemId, format) ?: throw e
             }
+        return fetch(itemId, format, file, onProgress)
+    }
+
+    /** The copy of [file] in the cache, downloaded unless it is there and still what the server has. */
+    private suspend fun fetch(
+        itemId: Long,
+        format: BookFormat,
+        file: FileDto,
+        onProgress: (bytes: Long, total: Long) -> Unit,
+    ): LocalBook {
         val target = cacheFile(itemId, file)
         val etagFile = File(target.path + ".etag")
         val known = if (target.isFile && target.length() == file.size) etagFile.takeIf { it.isFile }?.readText()?.trim() else null

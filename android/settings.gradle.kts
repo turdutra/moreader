@@ -35,3 +35,4 @@ rootProject.name = "moreader-android"
 include(":app")
 include(":feature:comic")
 include(":feature:reader")
+include(":marks")

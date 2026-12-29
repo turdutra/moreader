@@ -3,10 +3,12 @@ package app.moreader.net
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.NetworkFacts
 import app.moreader.data.net.NetworkPolicy
+import app.moreader.data.net.savesDataOrPower
 import app.moreader.support.FakeNetworks
 import app.moreader.support.FakeNetworks.Companion.BARE_VPN
 import app.moreader.support.FakeNetworks.Companion.CELLULAR
@@ -59,6 +61,37 @@ class NetworkPolicyTest {
         assertFalse("nor one without internet", allows(BARE_VPN, WIFI.copy(internet = false), CELLULAR))
         assertFalse("nothing to go by and metered", allows(BARE_VPN))
         assertTrue("nothing to go by and unmetered", allows(BARE_VPN.copy(notMetered = true)))
+    }
+
+    @Test fun `what nobody asked for goes only over a network that costs nothing`() {
+        fun free(
+            active: NetworkFacts?,
+            vararg all: NetworkFacts,
+        ) = NetworkPolicy(FakeNetworks(active, all.toList())).unmetered()
+        assertTrue("Wi-Fi", free(WIFI, WIFI))
+        assertFalse("another phone's hotspot", free(METERED_WIFI, METERED_WIFI))
+        assertFalse("mobile data", free(CELLULAR, CELLULAR))
+        assertFalse("no network", free(null))
+        assertTrue("Tailscale that says what is under it", free(VPN_OVER_WIFI.copy(notMetered = true)))
+        assertTrue("and one that does not", free(VPN_OVER_WIFI, VPN_OVER_WIFI, WIFI))
+        assertTrue("mobile data is up beside it, and not used", free(VPN_OVER_WIFI, WIFI, CELLULAR))
+        assertFalse("over a hotspot", free(VPN_OVER_WIFI, METERED_WIFI))
+        assertFalse("over mobile data", free(VPN_OVER_CELLULAR, CELLULAR, WIFI))
+        assertTrue("a VPN that says nothing", free(BARE_VPN, WIFI))
+        assertFalse("nor which of two it is", free(BARE_VPN, WIFI, CELLULAR))
+        assertFalse("nothing to go by", free(BARE_VPN))
+    }
+
+    @Test fun `data saver and battery saver are heard of`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val network = shadowOf(context.getSystemService(ConnectivityManager::class.java))
+        network.setRestrictBackgroundStatus(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
+        assertFalse(context.savesDataOrPower())
+        network.setRestrictBackgroundStatus(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED)
+        assertTrue("also when this app may", context.savesDataOrPower())
+        network.setRestrictBackgroundStatus(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(true)
+        assertTrue(context.savesDataOrPower())
     }
 
     @Test fun `with Wi-Fi only off any network will do`() {

@@ -60,6 +60,23 @@ class NetworkPolicy(
         }
     }
 
+    /**
+     * Whether what goes over the network costs nothing, for what nobody asked for: stricter than [allows], a Wi-Fi network that
+     * says it is metered (another phone's hotspot) is. A VPN that does not say is asked about the networks under it.
+     */
+    fun unmetered(): Boolean {
+        val active = networks.active() ?: return false
+        if (active.notMetered) return true
+        if (NetworkCapabilities.TRANSPORT_VPN !in active.transports) return false
+        val named = active.transports - NetworkCapabilities.TRANSPORT_VPN
+        val under =
+            networks.all().filter {
+                NetworkCapabilities.TRANSPORT_VPN !in it.transports && it.internet && it.validated &&
+                    (named.isEmpty() || it.transports.any(named::contains))
+            }
+        return under.isNotEmpty() && under.all { it.notMetered }
+    }
+
     fun changes(): Flow<Unit> = networks.changes()
 
     private fun NetworkFacts.isLocal() =

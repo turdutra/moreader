@@ -1,7 +1,12 @@
 package app.moreader
 
 import android.content.Context
+import coil3.annotation.ExperimentalCoilApi
 import coil3.memory.MemoryCache
+import coil3.network.DeDupeConcurrentRequestStrategy
+import coil3.network.NetworkFetcher
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import okhttp3.Call
 
 /**
  * The memory the two image loaders may hold decoded bitmaps in. Coil gives every loader its own cache of
@@ -19,3 +24,14 @@ object ImageMemory {
 
     fun covers(context: Context): MemoryCache = MemoryCache.Builder().maxSizePercent(context, COVERS_PERCENT).build()
 }
+
+/**
+ * Loads images with the app's client. The same image asked for twice at once is fetched once: a comic's next page is
+ * fetched ahead and laid out beside the one on screen at the same moment, and Coil by itself would download it twice.
+ */
+@OptIn(ExperimentalCoilApi::class)
+fun imagesFrom(client: () -> Call.Factory): NetworkFetcher.Factory =
+    OkHttpNetworkFetcherFactory(
+        callFactory = client,
+        concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() },
+    )

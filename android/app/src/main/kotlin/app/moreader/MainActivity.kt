@@ -20,6 +20,7 @@ import app.moreader.data.net.InviteLink
 import app.moreader.data.phone.contentSources
 import app.moreader.feature.reader.SafeFragmentFactory
 import app.moreader.i18n.AppLocales
+import app.moreader.marks.mark
 import app.moreader.ui.AppRoot
 import app.moreader.ui.theme.MoreaderTheme
 import app.moreader.update.UpdateHost
@@ -39,6 +40,7 @@ class MainActivity : FragmentActivity() {
         supportFragmentManager.fragmentFactory = SafeFragmentFactory()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        mark { "activity.create" }
         withoutRoutes(intent)
         val container = (application as MoreaderApplication).container
         // Not again after a rotation: the screens keep what they took from the intent.
@@ -48,7 +50,7 @@ class MainActivity : FragmentActivity() {
         }
         lifecycleScope.launch { AppLocales.recreate.collect { recreate() } }
         // At most once a day, and quiet unless there is a newer version.
-        container.updates.checkAutomatically()
+        if (BuildConfig.UPDATES) container.updates.checkAutomatically()
         setContent {
             val appearance by container.appearance.state.collectAsStateWithLifecycle()
             val dark = appearance.isDark(isSystemInDarkTheme())

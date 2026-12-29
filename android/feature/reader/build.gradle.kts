@@ -24,6 +24,11 @@ android {
         minSdk = 26
     }
 
+    buildTypes {
+        // For the test app (android/README.md, "Measuring on a phone"): the release build with timing marks.
+        create("perf") { initWith(getByName("release")) }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -129,6 +134,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(project(":marks"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)
@@ -149,6 +155,7 @@ dependencies {
     implementation(libs.readium.navigator)
     implementation(libs.readium.adapter.pdfium.document)
     implementation(libs.readium.adapter.pdfium.navigator)
+    compileOnly(libs.pdf.viewer)
     // Read aloud (ADR 0020): Readium's TTS navigator on the Android voices.
     api(libs.readium.navigator.media.tts)
     // The player a speech engine presents to the media session.
@@ -161,5 +168,7 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Runs the small script that turns pages.
+    testImplementation(libs.rhino)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

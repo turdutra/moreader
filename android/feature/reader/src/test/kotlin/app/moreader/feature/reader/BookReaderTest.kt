@@ -18,6 +18,7 @@ import app.moreader.feature.reader.prefs.ReaderFont
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderTheme
 import app.moreader.feature.reader.prefs.ReadingFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -160,6 +161,64 @@ class BookReaderTest {
         rule.waitUntil(10_000) { webViews().let { now -> now.isNotEmpty() && now.none { it in before } } }
         assertTrue("no error", !rule.onAllNodesWithTagSafe(ReaderTags.ERROR))
         rule.onNodeWithTag(ReaderTags.TOP_BAR).assertIsDisplayed()
+    }
+
+    @Test fun `a book is opened once, also when its screen is drawn again with other settings`() {
+        rule.setContent {
+            BookReader(
+                // As the app's screen does: described anew each time.
+                book = ReaderBook(epub, BookFormat.Epub, "Mini Book"),
+                start = null,
+                prefs = prefs,
+                onPrefsChange = { prefs = it },
+                onPosition = { positions += it },
+                onFlush = { flushes++ },
+                onExit = { exits++ },
+            )
+        }
+        rule.waitUntil(10_000) { webViews().isNotEmpty() }
+        val before = webViews()
+        prefs = prefs.copy(theme = ReaderTheme.Sepia)
+        rule.waitForIdle()
+        rule.waitUntil(10_000) { webViews().isNotEmpty() }
+        assertEquals("the same web views", before, webViews())
+    }
+
+    @Test fun `a page in a part of the book that has not come says so, and why`() {
+        val waits = MutableStateFlow(0)
+        val away = MutableStateFlow(false)
+        var shown = false
+        val arriving =
+            object : ArrivingFile {
+                override val size = epub.length()
+                override val waiting = waits
+                override val trouble = away
+
+                override suspend fun <T> withFile(block: suspend (File) -> T): T = block(epub)
+
+                override fun request(spans: List<Span>) = Unit
+
+                override suspend fun await(span: Span) = Unit
+
+                override suspend fun awaitAll() = Unit
+
+                override fun shown() {
+                    shown = true
+                }
+            }
+        show(ReaderBook(File(folder.root, "not here yet.epub"), BookFormat.Epub, "Mini Book", arriving = arriving))
+        rule.waitUntil(10_000) { webViews().isNotEmpty() }
+        rule.onNodeWithTag(ReaderTags.ON_ITS_WAY).assertDoesNotExist()
+        waits.value = 2
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagSafe(ReaderTags.ON_ITS_WAY) }
+        rule.onNodeWithText(text(R.string.reader_rest_coming)).assertIsDisplayed()
+        away.value = true
+        rule.onNodeWithText(text(R.string.reader_rest_unreachable)).assertIsDisplayed()
+        waits.value = 0
+        rule.waitUntil(5_000) { !rule.onAllNodesWithTagSafe(ReaderTags.ON_ITS_WAY) }
+        assertTrue("no error", !rule.onAllNodesWithTagSafe(ReaderTags.ERROR))
+        // Robolectric's web view shows nothing, so nobody may think that a page is there.
+        assertEquals(false, shown)
     }
 
     @Test fun `a book that ends its web views again and again is given up with a reason`() {

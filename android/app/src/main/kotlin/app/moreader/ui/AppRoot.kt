@@ -10,6 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +81,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -86,6 +93,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
 import app.moreader.AccountServices
 import app.moreader.AppContainer
+import app.moreader.BuildConfig
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
 import app.moreader.audio.ReadAloudController
@@ -117,6 +125,7 @@ import app.moreader.data.outbox.GivenUp
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SelectionRepository
@@ -135,6 +144,11 @@ import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.i18n.AppLanguage
 import app.moreader.i18n.AppLocales
+import app.moreader.marks.Steering
+import app.moreader.marks.mark
+import app.moreader.marks.markChange
+import app.moreader.marks.markResumed
+import app.moreader.marks.steer
 import app.moreader.ui.annotations.ExportDialog
 import app.moreader.ui.annotations.ExportViewModel
 import app.moreader.ui.annotations.ItemNotes
@@ -199,6 +213,7 @@ import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
 import app.moreader.ui.library.ActiveFilterLine
 import app.moreader.ui.library.CardSelection
+import app.moreader.ui.library.ContinueAheadEffect
 import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibrarySettingsScreen
@@ -241,6 +256,7 @@ import app.moreader.ui.player.MiniPlayer
 import app.moreader.ui.player.MomentActions
 import app.moreader.ui.player.PlayerActions
 import app.moreader.ui.player.PlayerScreen
+import app.moreader.ui.reader.ReaderLoad
 import app.moreader.ui.reader.ReaderScreen
 import app.moreader.ui.reader.ReaderViewModel
 import app.moreader.ui.series.SeriesDetailScreen
@@ -327,7 +343,7 @@ fun AppRoot(container: AppContainer) {
                             pictureCache = container.pictureCache,
                             phoneImporter = container.phoneImporter,
                             appearance = container.appearance,
-                            checkForUpdates = { container.updates.checkManually() },
+                            checkForUpdates = if (BuildConfig.UPDATES) ({ container.updates.checkManually() }) else null,
                             updateWaiting = container.updates.waiting,
                             crashes = container.crashes,
                         )
@@ -551,6 +567,13 @@ fun defaultDeviceName(): String {
 }
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
+
+/** How long after a book was opened the marks of other devices are asked for. */
+private const val MARKS_AFTER_MS = 1_500L
+
+/** How long one screen fades into the next. */
+private const val SCREEN_FADE_MS = 150
+
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_MENU = "menu"
@@ -768,10 +791,12 @@ fun SignedInRoot(
     val playerActive by remember(player) { derivedStateOf { player.value.active } }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    markChange({ "screen" }) { route }
+    markResumed({ "screen.settled $route" }) { backStack?.lifecycle }
     LaunchedEffect(route) {
         if (route != null) withContext(Dispatchers.IO) { deps.crashes?.visited(route) }
     }
-    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
+    val showTabs = route in TABS
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = playerActive && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
@@ -801,6 +826,8 @@ fun SignedInRoot(
     LaunchedEffect(route) {
         if (route != null && route != ROUTE_READER) deps.pageImageLoader.memoryCache?.clear()
     }
+
+    ContinueAheadEffect(deps.account?.ahead, shown = route == ROUTE_LIBRARY, libraryViewModel)
 
     // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
     val hiddenSent by remember(deps) { deps.account?.hidden?.sent ?: MutableStateFlow(0) }.collectAsStateWithLifecycle()
@@ -859,7 +886,10 @@ fun SignedInRoot(
         navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
     }
 
-    fun readComic(itemId: Long) = navController.navigate("reader/$itemId") { launchSingleTop = true }
+    fun readComic(itemId: Long) {
+        mark { "open.tap item=$itemId kind=comic" }
+        navController.navigate("reader/$itemId") { launchSingleTop = true }
+    }
 
     /** Read: a comic opens the page reader, an ebook the Readium / foliate reader (which needs the title for its bar). */
     fun read(
@@ -867,8 +897,14 @@ fun SignedInRoot(
         title: String,
     ) {
         when {
-            item.kind == ItemKind.Comic -> readComic(item.id)
-            item.kind.toBookFormat() != null -> navController.navigate(readBookRoute(item, title)) { launchSingleTop = true }
+            item.kind == ItemKind.Comic -> {
+                readComic(item.id)
+            }
+
+            item.kind.toBookFormat() != null -> {
+                mark { "open.tap item=${item.id} kind=${item.kind.wire}" }
+                navController.navigate(readBookRoute(item, title)) { launchSingleTop = true }
+            }
         }
     }
 
@@ -931,6 +967,7 @@ fun SignedInRoot(
             }
 
             itemKind.toBookFormat() != null -> {
+                mark { "open.tap item=$itemId kind=${itemKind.wire}" }
                 navController.navigate("read-book/$itemId/${itemKind.wire}?title=${android.net.Uri.encode(title)}") {
                     launchSingleTop = true
                 }
@@ -950,6 +987,26 @@ fun SignedInRoot(
         title: String,
     ) {
         openItem(itemId, ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown, title)
+    }
+
+    // The test app is steered by tools/perf.py; in every other build this is nothing.
+    steer {
+        Steering(
+            open = { itemId, kind -> openItem(itemId, ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown, "") },
+            tab = { name -> navController.openTab(name) },
+            back = { navController.popBackStack() },
+            forget = { context, what ->
+                withContext(Dispatchers.IO) {
+                    if (what == "pages") {
+                        deps.pageImageLoader.memoryCache?.clear()
+                        deps.pageImageLoader.diskCache?.clear()
+                    } else if (what == "books") {
+                        BookCache.clear(context.cacheDir)
+                    }
+                }
+            },
+            items = { deps.account?.let { account -> withContext(Dispatchers.IO) { knownItems(account) } }.orEmpty() },
+        )
     }
 
     /** The Continue row: where the user was, without the book's page in between. */
@@ -1018,7 +1075,14 @@ fun SignedInRoot(
             val behindBar = showMini || showTabs
             val insets = if (behindBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier
             Box(Modifier.weight(1f).then(insets)) {
-                NavHost(navController, startDestination = ROUTE_LIBRARY) {
+                NavHost(
+                    navController,
+                    startDestination = ROUTE_LIBRARY,
+                    // The library's own fade takes 700 ms, longer than it takes to open a book. ("Remove animations" of
+                    // the phone makes it none.) A tab is just there, as a tab should be.
+                    enterTransition = { if (betweenTabs()) EnterTransition.None else fadeIn(tween(SCREEN_FADE_MS)) },
+                    exitTransition = { if (betweenTabs()) ExitTransition.None else fadeOut(tween(SCREEN_FADE_MS)) },
+                ) {
                     composable(ROUTE_LIBRARY) {
                         // "+" in the top row of the Library.
                         val addBooks = deps.phoneImporter?.let { rememberBookPicker(it) }
@@ -1519,6 +1583,7 @@ fun SignedInRoot(
                                                 itemId,
                                                 progress = deps.account?.progress,
                                                 downloads = deps.account?.local,
+                                                known = libraryViewModel.repository,
                                                 bookmarkStore = deps.account?.bookmarks,
                                                 visit = visit,
                                             )
@@ -1583,6 +1648,11 @@ fun SignedInRoot(
     }
 }
 
+private val TABS = setOf(ROUTE_LIBRARY, ROUTE_JOURNAL, ROUTE_MENU)
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenTabs() =
+    initialState.destination.route in TABS && targetState.destination.route in TABS
+
 /** A series or folder, with the chip of the Library view it was opened from, which filters inside it too. */
 private val detailArguments =
     listOf(
@@ -1593,8 +1663,17 @@ private val detailArguments =
         },
     )
 
+/** For tools/perf.py: the items whose books were opened on this phone, by id. */
+private fun knownItems(account: AccountServices): List<String> =
+    account.db.openHelper.readableDatabase
+        .query("SELECT id, kind, pages FROM items WHERE serverId = ? ORDER BY id", arrayOf(account.session.serverId))
+        .use { rows ->
+            buildList { while (rows.moveToNext()) add("${rows.getLong(0)} kind=${rows.getString(1)} pages=${rows.getInt(2)}") }
+        }
+
 /** A tab keeps what was on it for when the user comes back. */
 private fun NavHostController.openTab(route: String) {
+    mark { "tab.tap $route" }
     navigate(route) {
         popUpTo(ROUTE_LIBRARY) {
             inclusive = false
@@ -1914,8 +1993,12 @@ private fun BookReaderRoute(
             }
         }
     val spot = mine.firstOrNull { it.id == openedAt }
-    // What other devices marked since the last pull.
-    LaunchedEffect(itemId) { deps.syncNow() }
+    // What other devices marked since the last pull. The book comes first: it is on the same line.
+    LaunchedEffect(itemId) {
+        viewModel.load.first { it is ReaderLoad.Ready }
+        delay(MARKS_AFTER_MS)
+        deps.syncNow()
+    }
     ReaderScreen(
         viewModel,
         onExit = onExit,

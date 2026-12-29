@@ -1,16 +1,22 @@
 package app.moreader.ui.comic
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.audio.ProgressBodies
 import app.moreader.audio.ProgressSaver
 import app.moreader.comic.ApiPageSource
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.comic.KnownComic
+import app.moreader.comic.KnownComics
 import app.moreader.comic.LocalPageSource
+import app.moreader.data.api.ApiException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.download.DownloadManifest
 import app.moreader.data.download.LocalDownloads
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesOrder
@@ -21,17 +27,25 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.PageSource
+import app.moreader.marks.mark
+import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -78,7 +92,8 @@ sealed interface ComicLoadState {
 
 /**
  * Opens a comic: the item and its work (title, series, reading direction), the saved page, the
- * series' remembered reader settings and the volume that follows. Progress goes to the server
+ * series' remembered reader settings and the volume that follows. What this phone keeps of it shows at once and the
+ * server is asked afterwards (ADR 0035). Progress goes to the server
  * through a [ProgressSaver] on [saveScope], which outlives this screen so the last page is stored
  * even when the reader closes at once; a 409 (another device is further) leaves the server's row alone.
  */
@@ -93,6 +108,8 @@ class ComicViewModel(
     private val progress: ProgressStore? = null,
     /** Comics downloaded for offline reading: opened from there. */
     private val downloads: LocalDownloads? = null,
+    /** What is kept of comics whose books were looked at here; null: the server is always waited for. */
+    private val known: KnownComics? = null,
     /** Page bookmarks, offline first; null: the reader has none. */
     private val bookmarkStore: BookmarkRepository? = null,
     /**
@@ -147,6 +164,12 @@ class ComicViewModel(
     private var moved = false
     private var watching: Job? = null
 
+    /** A page is on screen: the comic can be read, whatever a request meets now. */
+    private val pageShown = MutableStateFlow(false)
+
+    /** What is asked of the server beside the opening, or after it. */
+    private var asks = questions()
+
     /** Set when the comic opened from the device: its stored place, to ask the server about afterwards. */
     private var opened: StoredPlace? = null
 
@@ -163,15 +186,28 @@ class ComicViewModel(
 
     fun load() {
         _state.value = ComicLoadState.Loading
+        // What an earlier try is still told says nothing about this one.
+        asks.cancel()
+        asks = questions()
+        pageShown.value = false
+        opened = null
+        seriesToAsk = null
+        mark { "comic.load item=$itemId" }
         viewModelScope.launch {
             try {
                 val comic = open()
+                mark { "comic.ready item=$itemId page=${comic.startPage} local=${opened != null}" }
                 openedPage = comic.startPage
                 shownPage = comic.startPage
                 moved = false
                 _state.value = ComicLoadState.Ready(comic)
                 opened?.let { refreshLocal(it.row) }
-                seriesToAsk?.let { (seriesId, workId) -> viewModelScope.launch { refreshNext(seriesId, workId) } }
+                seriesToAsk?.let { (seriesId, workId) ->
+                    asks.launch {
+                        afterThePage()
+                        refreshNext(seriesId, workId)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -208,45 +244,192 @@ class ComicViewModel(
         val dir = downloads?.directory(itemId)
         val manifest = if (dir != null) downloads?.manifest(itemId)?.takeIf { it.kind == "comic" && it.pages.isNotEmpty() } else null
         if (manifest != null && dir != null) return openLocal(manifest, dir, spot)
-        return openRemote(spot)
+        // Without the server there are no pages to show: then it is asked first, and the screen says that it is away.
+        val here = if (series.reachability?.online?.value == false) null else known?.find(itemId)
+        return here?.let { openKnown(it, spot) } ?: openRemote(spot)
+    }
+
+    /**
+     * From what this phone keeps of a comic that was looked at and read here before: its page is asked for at once, not
+     * after three or four answers. As with a downloaded comic the server is asked meanwhile, and a later place of another
+     * device is offered. Null when the phone does not know enough: no place (the server may have one), or one beyond the
+     * pages that were counted.
+     */
+    private suspend fun openKnown(
+        comic: KnownComic,
+        spot: Int?,
+    ): ComicReady? {
+        val pages = comic.pages ?: return null
+        val local = progress?.local(itemId) ?: return null
+        val page = spot ?: startPage(local)
+        if (page > pages) return null
+        val row = timed({ "comic.begin" }) { progress.startReading(itemId) }
+        if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
+        val seriesDetail = comic.seriesId?.let { series.cachedDetail(it) }
+        val key = ComicSettingsStore.key(comic.seriesId, comic.workId)
+        settingsKey = key
+        val own = timed({ "comic.settings" }) { settingsStore.load(key) }
+        val direction = comic.readingDirection ?: seriesDetail?.readingDirection
+        opened = StoredPlace(row)
+        seriesToAsk = comic.seriesId?.let { it to comic.workId }
+        val source = ApiPageSource(api, itemId).apply { expect(pages, page) }
+        closeWhenAway()
+        askList(source)
+        askWork(direction, follow = own == null)
+        return ComicReady(
+            title = comic.title,
+            source = source,
+            settings = own ?: ComicSettingsStore.initial(direction),
+            startPage = page,
+            next = seriesDetail?.let { nextOf(it, comic.workId) },
+        )
+    }
+
+    /**
+     * What the page on screen does not need waits for it: to list the pages the server opens the archive, as it does for
+     * the page itself, and everything shares one line. Not for ever: the page may be slow, or not to be had.
+     */
+    private suspend fun afterThePage() {
+        withTimeoutOrNull(PAGE_FIRST_MS) { pageShown.first { it } }
+    }
+
+    /** For one opening: trying again ends what the one before still asks. */
+    private fun questions() = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job))
+
+    /** Asks for the page list; the reader takes it from [source] when it is there. */
+    private fun askList(source: ApiPageSource) {
+        asks.launch {
+            afterThePage()
+            try {
+                source.list()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                refused(e)
+            }
+        }
+    }
+
+    /** The question about the place tells first that the server is away: with nothing to see the comic closes and says so. */
+    private fun closeWhenAway() {
+        val server = series.reachability ?: return
+        asks.launch {
+            combine(server.online, pageShown) { online, shown -> !online || shown }.first { it }
+            if (!pageShown.value) close(LoadError.Offline)
+        }
+    }
+
+    private fun close(why: LoadError) = _state.update { if (it is ComicLoadState.Ready) ComicLoadState.Failed(why) else it }
+
+    /**
+     * What the server says about the book now, kept for the next time. To [follow]: nobody has chosen how to read the
+     * series, so a direction other than [was] is taken over, unless a page is on screen already.
+     */
+    private fun askWork(
+        was: ReadingDirection?,
+        follow: Boolean,
+    ) {
+        asks.launch {
+            afterThePage()
+            val work =
+                try {
+                    askedWork()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    refused(e)
+                    return@launch
+                }
+            keep(work)
+            val now = work.readingDirection ?: return@launch
+            if (!follow || now == was || moved || pageShown.value) return@launch
+            _state.update {
+                if (it is ComicLoadState.Ready) ComicLoadState.Ready(it.comic.copy(settings = ComicSettingsStore.initial(now))) else it
+            }
+        }
+    }
+
+    /** The book of this item. What the phone knows of it saves a question, unless the item is in another book by now. */
+    private suspend fun askedWork(): WorkDetailDto {
+        val stored = known?.workOf(itemId)
+        if (stored != null) {
+            val work =
+                try {
+                    api.work(stored)
+                } catch (e: ApiException) {
+                    if (e.status != 404) throw e
+                    null
+                }
+            if (work != null && work.items.any { it.id == itemId }) return work
+        }
+        return api.work(api.item(itemId).workId)
+    }
+
+    /** For the next opening; that it cannot be kept (a full phone) is no reason not to read. */
+    private suspend fun keep(work: WorkDetailDto) {
+        try {
+            known?.keep(work)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("ComicViewModel", "the book is not kept", e)
+        }
+    }
+
+    /**
+     * A comic that is open already meets an answer that it should not be: it is not this user's any more, its file is
+     * gone, or it is none. Then it closes. Anything else the page says itself, if it cannot be had; whether the server is
+     * away is for [closeWhenAway] to tell, as one that is only slow is waited for.
+     */
+    private fun refused(why: Exception) {
+        if (why is ApiException && why.status in setOf(401, 403, 404, 422)) close(why.toLoadError())
+    }
+
+    /** The reader has a page on screen. */
+    fun onPageShown() {
+        pageShown.value = true
     }
 
     /** What needs no other answer first is asked for together: every wait in a row is one more before the first page. */
     private suspend fun openRemote(spot: Int?): ComicReady =
         coroutineScope {
             val source = ApiPageSource(api, itemId)
-            viewModelScope.launch {
-                try {
-                    source.pages()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // The reader asks again, and says so when it fails.
+            val saved =
+                async {
+                    timed({ "comic.position" }) { savedPosition() }.also { timed({ "comic.begin" }) { progress?.startReading(itemId) } }
                 }
-            }
-            val saved = async { savedPosition().also { progress?.startReading(itemId) } }
-            val work = api.work(api.item(itemId).workId)
+            val work = timed({ "comic.work" }) { askedWork() }
+            viewModelScope.launch { keep(work) }
             val row = saved.await()
             if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
-            // As stored from an earlier visit; what the server says now follows once the comic is open.
-            val stored = work.series?.let { series.cachedDetail(it.id) }
-            seriesToAsk = stored?.let { it.id to work.id }
-            val seriesDetail =
-                stored ?: work.series?.let {
-                    runCatching { series.detail(it.id) }
-                        .onFailure { e ->
-                            if (e is CancellationException) throw e
-                        }.getOrNull()
-                }
             val key = ComicSettingsStore.key(work.series?.id, work.id)
             settingsKey = key
-            val settings =
-                settingsStore.load(key) ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection)
+            val own = timed({ "comic.settings" }) { settingsStore.load(key) }
+            // As stored from an earlier visit; what the server says now follows once the comic is open. It is only waited
+            // for when nothing else says how the comic is read.
+            val stored = work.series?.let { series.cachedDetail(it.id) }
+            val seriesDetail =
+                if (stored == null && own == null && work.readingDirection == null) {
+                    work.series?.let {
+                        runCatching { timed({ "comic.series" }) { series.detail(it.id) } }
+                            .onFailure { e ->
+                                if (e is CancellationException) throw e
+                            }.getOrNull()
+                    }
+                } else {
+                    seriesToAsk = work.series?.let { it.id to work.id }
+                    stored
+                }
+            val page = spot ?: startPage(row)
+            // With the number of pages the list can wait; without, the reader asks for it and says so when it fails.
+            val item = work.items.firstOrNull { it.id == itemId }
+            source.expect(item?.pages?.toInt(), page)
+            askList(source)
             ComicReady(
                 title = work.title,
                 source = source,
-                settings = settings,
-                startPage = spot ?: startPage(row),
+                settings = own ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection),
+                startPage = page,
                 next = seriesDetail?.let { nextOf(it, work.id) },
             )
         }
@@ -344,6 +527,8 @@ class ComicViewModel(
             openedPage = offer.page
             shownPage = offer.page
             moved = false
+            // Their page can be beyond what was counted here before.
+            (ready.comic.source as? ApiPageSource)?.reach(offer.page)
             _state.value = ComicLoadState.Ready(ready.comic.copy(startPage = offer.page, jumps = ready.comic.jumps + 1))
             saveScope.launch { progress?.answer(theirs, jump = true) }
         } else {
@@ -389,6 +574,9 @@ class ComicViewModel(
 
     companion object {
         private const val RETRY_MS = 15_000L
+
+        /** How long what can wait does wait for the first page. */
+        private const val PAGE_FIRST_MS = 3_000L
 
         /** The page to open at: the saved one, or the first when there is none or the comic was finished. */
         fun startPage(saved: ProgressInfoDto?): Int {

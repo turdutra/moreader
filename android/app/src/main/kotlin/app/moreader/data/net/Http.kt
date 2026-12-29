@@ -1,12 +1,16 @@
 package app.moreader.data.net
 
+import app.moreader.marks.marked
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
+import java.net.InetAddress
+import java.net.Socket
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 /**
  * The hosts the user confirmed for plain `http://`. See docs in android/README.md ("Cleartext and
@@ -85,6 +89,48 @@ data class HttpTimeouts(
     val callMs: Long = 8_000,
 )
 
+private const val REQUESTS_AT_ONCE = 12
+
+/** Few enough that a page of covers does not take the whole line from what was tapped. */
+private const val IMAGES_AT_ONCE = 6
+
+/**
+ * Sockets that send at once what they are given (`TCP_NODELAY`; OkHttp leaves the system's default). Otherwise a small
+ * request waits until the server has acknowledged the one before it: a whole round trip, 185 ms on the way to a server at
+ * home, for every request that goes out right behind another one and for the first one on each new connection.
+ */
+internal object PromptSockets : SocketFactory() {
+    private val system: SocketFactory = getDefault()
+
+    private fun Socket.prompt() = apply { tcpNoDelay = true }
+
+    override fun createSocket(): Socket = system.createSocket().prompt()
+
+    override fun createSocket(
+        host: String,
+        port: Int,
+    ): Socket = system.createSocket(host, port).prompt()
+
+    override fun createSocket(
+        host: String,
+        port: Int,
+        localHost: InetAddress,
+        localPort: Int,
+    ): Socket = system.createSocket(host, port, localHost, localPort).prompt()
+
+    override fun createSocket(
+        host: InetAddress,
+        port: Int,
+    ): Socket = system.createSocket(host, port).prompt()
+
+    override fun createSocket(
+        address: InetAddress,
+        port: Int,
+        localAddress: InetAddress,
+        localPort: Int,
+    ): Socket = system.createSocket(address, port, localAddress, localPort).prompt()
+}
+
 object HttpClientFactory {
     /**
      * The one client for all network traffic (API, covers, later downloads and streaming).
@@ -97,6 +143,7 @@ object HttpClientFactory {
         userAgent: String,
         timeouts: HttpTimeouts = HttpTimeouts(),
         dns: okhttp3.Dns = BoundedDns(),
+        line: LineUse? = null,
         reachability: () -> Reachability? = { null },
     ): OkHttpClient =
         OkHttpClient
@@ -108,13 +155,22 @@ object HttpClientFactory {
             .writeTimeout(timeouts.readMs, TimeUnit.MILLISECONDS)
             .callTimeout(timeouts.callMs, TimeUnit.MILLISECONDS)
             .dns(dns)
-            // Covers that hang must not queue the few API calls behind them.
-            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
+            .socketFactory(PromptSockets)
+            // The few API calls never wait for each other; images have places of their own ([forImages]).
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = REQUESTS_AT_ONCE })
             .addInterceptor(CleartextGuardInterceptor(policy))
             .addInterceptor(AuthInterceptor(auth, userAgent))
             .addInterceptor(ServerAnswersInterceptor(auth, reachability))
+            .marked(line)
             .build()
 }
+
+/**
+ * The same client for the pictures of one kind (covers, comic pages): they queue among themselves and never hold back a
+ * request a screen waits for.
+ */
+fun OkHttpClient.forImages(): OkHttpClient =
+    newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = IMAGES_AT_ONCE }).build()
 
 /**
  * The same client (guard, bearer token, connection pool) with patient timeouts, for downloads, streams and other

@@ -79,7 +79,7 @@ fun ReaderScreen(
         is ReaderLoad.Ready -> {
             val start = remember(state) { viewModel.resumeAt(state.start) }
             BookReader(
-                book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName),
+                book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName, state.book.arriving),
                 start = start,
                 onUserTurn = viewModel::userTurned,
                 returnTo = returnTo,

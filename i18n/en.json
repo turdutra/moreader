@@ -2275,6 +2275,8 @@
 			"reader_contents_empty": "This book has no table of contents.",
 			"reader_settings": "Reading settings",
 			"reader_loading": "Opening the book…",
+			"reader_rest_coming": "This part of the book is on its way…",
+			"reader_rest_unreachable": "The server cannot be reached. This part of the book comes when it is back.",
 			"reader_position": "Position in the book",
 			"reader_page_label": "Page {page}",
 			"reader_percent": "{percent:d}%",

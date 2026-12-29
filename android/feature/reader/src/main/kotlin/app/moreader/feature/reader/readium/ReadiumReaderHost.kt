@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -39,7 +40,15 @@ import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.tapAction
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.guardWebViews
+import app.moreader.marks.mark
+import app.moreader.marks.markDrawn
+import app.moreader.marks.timed
+import app.moreader.marks.whenMarked
+import com.github.barteksc.pdfviewer.PDFView
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
 import org.readium.r2.navigator.OverflowableNavigator
@@ -65,6 +74,8 @@ internal tailrec fun Context.findFragmentActivity(): FragmentActivity? =
 
 private const val FRAGMENT_TAG = "moreader.readium.navigator"
 
+private const val TURN_SETTLES_MS = 100L
+
 /**
  * Hosts Readium's EPUB or PDF navigator fragment in Compose. The fragment is created from Readium's
  * own factory and added by hand (not through the activity's fragment factory), so a rotation or
@@ -79,6 +90,8 @@ internal fun ReadiumReaderHost(
     session: ReaderSession,
     onPosition: (BookPosition) -> Unit,
     modifier: Modifier = Modifier,
+    /** A chapter is on its page: the one that is read, or one beside it. */
+    onPageLoaded: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -90,6 +103,7 @@ internal fun ReadiumReaderHost(
     val latestPrefs by rememberUpdatedState(prefs)
     val latestDark by rememberUpdatedState(systemDark)
     val latestOnPosition by rememberUpdatedState(onPosition)
+    val latestPageLoaded by rememberUpdatedState(onPageLoaded)
     val scope = rememberCoroutineScope()
     val containerId = remember { View.generateViewId() }
     val build = remember { session.build }
@@ -112,9 +126,11 @@ internal fun ReadiumReaderHost(
         DisposableEffect(book, view) {
             val m =
                 try {
-                    when (book.format) {
-                        BookFormat.Pdf -> pdfMount(book, ready.locator, latestPrefs, session)
-                        else -> epubMount(book, ready.locator, latestPrefs, latestDark, session)
+                    timed({ "book.mount" }) {
+                        when (book.format) {
+                            BookFormat.Pdf -> pdfMount(book, ready.locator, latestPrefs, session)
+                            else -> epubMount(book, ready.locator, latestPrefs, latestDark, session) { latestPageLoaded() }
+                        }
                     }
                 } catch (e: IllegalArgumentException) {
                     // Readium refuses a publication its navigator cannot show (a "PDF" with several parts,
@@ -136,6 +152,7 @@ internal fun ReadiumReaderHost(
                         // The chapters are fragments inside the navigator, each with web views of its own.
                         guardWebViews(v) { session.rendererGone(build) }
                         if (f !== m.fragment) return
+                        mark { "book.view" }
                         m.onViewCreated(
                             f,
                             scope,
@@ -198,6 +215,7 @@ private fun epubMount(
     prefs: ReaderPrefs,
     systemDark: Boolean,
     session: ReaderSession,
+    onPageLoaded: () -> Unit,
 ): Mount {
     val factory = EpubNavigatorFactory(book.publication)
     val listener =
@@ -212,6 +230,13 @@ private fun epubMount(
             initialLocator = locator,
             initialPreferences = prefs.toEpubPreferences(systemDark),
             listener = listener,
+            paginationListener =
+                object : EpubNavigatorFragment.PaginationListener {
+                    override fun onPageLoaded() {
+                        markDrawn { "book.drawn" }
+                        onPageLoaded()
+                    }
+                },
             // Our own panel instead of Android's copy/share toolbar.
             configuration = EpubNavigatorFragment.Configuration { selectionActionModeCallback = selection },
         )
@@ -225,11 +250,22 @@ private fun epubMount(
             systemDark: () -> Boolean,
             onPosition: (BookPosition) -> Unit,
         ) {
-            wire(navigator, navigator, book, session, scope, fragment, onPosition)
+            wire(navigator, navigator, book, session, scope, fragment, onPosition) {
+                // At once, so that it is there before the turn that comes right behind it.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { navigator.evaluateJavascript(QuickTurns.SCRIPT) }
+            }
             val epub = EpubExtras(navigator, book, session, fragment.viewLifecycleOwner.lifecycleScope)
             selection.attach(navigator, fragment.viewLifecycleOwner.lifecycleScope)
             session.commands = epub.commands(checkNotNull(session.commands))
             navigator.addDecorationListener(EpubExtras.MARKS, epub)
+            fragment.viewLifecycleOwner.lifecycleScope.launch {
+                snapshotFlow { session.asks }.collectLatest {
+                    // Which chapter is the one on screen is settled a moment after the turn. A script runs once it is there.
+                    delay(TURN_SETTLES_MS)
+                    navigator.evaluateJavascript("0")
+                    session.pageAsked = false
+                }
+            }
             session.language = book.publication.metadata.languages
                 .firstOrNull()
             submit(prefs(), systemDark())
@@ -250,7 +286,19 @@ private fun pdfMount(
     prefs: ReaderPrefs,
     session: ReaderSession,
 ): Mount {
-    val factory = PdfNavigatorFactory(book.publication, PdfiumEngineProvider())
+    val marks =
+        whenMarked {
+            object : PdfiumEngineProvider.Listener {
+                override fun onConfigurePdfView(configurator: PDFView.Configurator) {
+                    var first = true
+                    configurator.onDraw { _, _, _, _ ->
+                        if (first) markDrawn { "book.drawn" }
+                        first = false
+                    }
+                }
+            }
+        }
+    val factory = PdfNavigatorFactory(book.publication, PdfiumEngineProvider(listener = marks))
     val fragmentFactory = factory.createFragmentFactory(initialLocator = locator, initialPreferences = prefs.toPdfPreferences())
     val fragment =
         fragmentFactory.instantiate(
@@ -290,7 +338,9 @@ private fun <N> wire(
     scope: CoroutineScope,
     fragment: Fragment,
     onPosition: (BookPosition) -> Unit,
+    beforeTurn: () -> Unit = {},
 ) where N : OverflowableNavigator {
+    val turns = PageTurns(navigator, fragment.requireContext(), beforeTurn)
     val owner: LifecycleOwner = fragment.viewLifecycleOwner
     session.toc = book.toc
     session.title = book.title ?: session.title
@@ -300,22 +350,28 @@ private fun <N> wire(
     session.commands =
         object : ReaderCommands {
             override fun next() {
-                navigator.goForward(animated = true)
+                mark { "book.turn" }
+                session.asked()
+                turns.next()
             }
 
             override fun previous() {
-                navigator.goBackward(animated = true)
+                session.asked()
+                turns.previous()
             }
 
             override fun goTo(entry: TocEntry) {
+                session.asked()
                 book.linkOf(entry)?.let { navigator.go(it, animated = false) }
             }
 
             override fun goToFraction(fraction: Float) {
+                session.asked()
                 scope.launch { book.publication.locateProgression(fraction.toDouble().coerceIn(0.0, 1.0))?.let { navigator.go(it) } }
             }
 
             override fun goTo(position: BookPosition) {
+                session.asked()
                 scope.launch { position.toReadiumLocator(book.publication, book.format)?.let { navigator.go(it) } }
             }
         }
@@ -344,6 +400,7 @@ private fun <N> wire(
             val position = locator.toBookPosition(book.format, book.positionCount)
             session.fraction = (position.totalProgression ?: 0.0).toFloat()
             session.position = position
+            markDrawn { "book.at ${((position.totalProgression ?: 0.0) * 100_000).toInt()} page=${position.position}" }
             session.chapter = locator.title?.takeIf { it.isNotBlank() }
             if (book.format == BookFormat.Pdf) {
                 val page = locator.locations.position ?: 1

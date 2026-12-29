@@ -35,6 +35,7 @@ import app.moreader.feature.reader.speech.AndroidVoicebox
 import app.moreader.feature.reader.speech.SentenceSource
 import app.moreader.feature.reader.speech.SentenceSpeech
 import app.moreader.feature.reader.speech.SpokenSentence
+import app.moreader.marks.markDrawn
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
@@ -125,6 +126,7 @@ internal fun FoliateReaderHost(
                                 session.fixedLayout = event.fixedLayout
                                 session.language = event.language
                                 session.loading = false
+                                markDrawn { "book.drawn" }
                                 opened = true
                                 session.speech = {
                                     speech[0]?.close()

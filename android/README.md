@@ -28,7 +28,8 @@ What works now:
   its cover, title, authors, year and source and is applied after a confirmation, or the book is marked as having no
   match. Online only; the menu entry is disabled offline.
 - Reading: every EPUB, PDF, MOBI/AZW3 and FB2 file opens in the app. The book is downloaded with the app's own HTTP client into the cache (re-checked with the server's
-  ETag on each open; the last six stay, and signing out removes them all) and opened from there. EPUB and PDF use the Readium toolkit, MOBI/AZW3/FB2
+  ETag on each open; the last six stay, and signing out removes them all) and opened from there; an EPUB already while the
+  rest of it is on its way (ADR 0035). EPUB and PDF use the Readium toolkit, MOBI/AZW3/FB2
   use foliate-js (the web client's engine) in a locked-down WebView. One screen for all of them: table of
   contents, progress slider, tap zones (outer quarters turn the page, the middle shows the bars) and swipe, and
   a settings sheet (paper/sepia/night/auto theme in the brand colours, text size, font including a
@@ -249,11 +250,58 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
   what needs no other answer asked for together.
 - **The start does little.** The HTTP client (TLS, certificates) is made in the background; ML Kit starts with the first
   translation, the list of series is asked for when it is shown.
+- **The server is far away.** A question and its answer take 200 ms over a tailnet (ADR 0035). What needs no other answer is
+  asked for together; what the phone knows is shown before the server is asked; the page on screen has the line to itself
+  before the pages around it and the thumbnails. `ComicOpeningTest` and `BookOpeningTest` count the round trips. Every socket
+  sends at once (`PromptSockets`): without it a request right behind another one waits a round trip before it goes out.
+- **An EPUB is read while it arrives.** `ArrivingBook` fetches the parts somebody waits for, then the rest. Its file has holes
+  until it is whole: whatever reads it goes through `ArrivingFile.await`, whatever needs all of it through `awaitAll`.
+  What everything else waits for is kept small: TCP begins with some 12 KB and doubles that with every round trip.
+- **What is read at the moment is ready.** `ContinueAhead` fetches the next pages of the comics in the Continue row while the
+  Library is on screen, within narrow limits (ADR 0035). Whatever it asks for must be exactly what the reader will ask for
+  (`firstImages`), and it must never save, send or mark anything.
+- **A book is opened once.** `ReaderBook` is a value: a screen that describes the same book again (a setting changed, a
+  question came up) must not have it parsed and laid out from the start.
+- **A page turns in about 200 ms.** In an EPUB `QuickTurns` puts its slide around two functions of Readium's page script. After an
+  update of Readium look at `QuickTurnsTest`.
 - **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
   and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
   side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
   when the phone is next idle and charging; without one it compiles only what was used until then. The rules are written
   by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
+
+## Measuring on a phone
+
+The test app is what is released, under another name, beside the real one:
+
+```sh
+cd android && ./gradlew --no-daemon :app:assemblePerf   # app/build/outputs/apk/perf/app-arm64-v8a-perf.apk
+adb -s <phone> install -r app-arm64-v8a-perf.apk
+```
+
+`app.moreader.perf`, "moreader test", is signed with the debug key of the machine, offers no updates, takes no links or
+files from other apps, and has its own data: sign in as a user for tests, because opening and turning pages moves places.
+No workflow builds it. It writes timing marks to the log (`adb logcat -s moreader.marks`): every request with its queue,
+connection, wait and transfer, the steps of opening a book, page turns, tabs, and when each is drawn. Requests are told by
+path and ids; no titles, addresses, names or tokens. The marks are in `:marks`; in the other build types they are inline functions with
+empty bodies (`src/unmarked`), so they cost nothing there.
+
+`tools/perf.py` drives it and prints medians and worst cases (`--help`):
+
+```sh
+tools/perf.py --serial <phone> --items                       # ids of the books whose page was opened in the test app
+tools/perf.py --serial <phone> --comic 12 --epub 34 --pdf 56 --compile speed-profile --out /tmp/after
+```
+
+It acts on the test app only and changes no setting. The phone must be awake and unlocked. Nothing else should keep the
+server's machine busy: builds beside a session show up as slow answers. Books that are not on the phone vary most from run
+to run (the line does): give them 5 runs or more; page turns, tabs and scrolling are steady after 2.
+
+Medians on a phone whose server is 185 ms away (Android 17, over a tailnet, 2026-12-29; `--compile verify`), to compare with: a
+comic read before opens in 0.19 s with its pages on the phone and in 1.3 s without, an EPUB from the server in 1.4 to 2.0 s
+(0.45 s from the phone), a tab is there in 0.12 s, a comic's page in 0.22 s after the tap. Readium reports the place in an EPUB
+100 ms after its page has stopped, and `turn epub` counts to that. `comic-ahead` opens a comic of the Continue row after the
+app has made it ready, on a network that allows it.
 
 ## Standing firm
 
@@ -473,12 +521,16 @@ app/src/main/kotlin/app/moreader/
   crash/                 crash reports kept on the phone: exceptions, and what Android noted about earlier runs
   audio/                 timeline, sleep timer, listening and progress logic, PlaybackManager + PlaybackService (Media3),
                          ReadAloudController + SessionRouter (whose turn the media session is)
-  comic/                 PageSource over the API or over a downloaded comic's files, per-series reader settings
+  comic/                 PageSource over the API or over a downloaded comic's files, what is known of a comic before the
+                         server answers (KnownComics), per-series reader settings
+  ahead/                 makes the books of the Continue row ready while the Library is on screen (ADR 0035)
   AccountServices.kt     everything of one login that works offline (built by AppContainer.account())
   data/model/            what the UI shows (separate from wire and database types)
   ui/                    AppRoot (loading / onboarding / signed in, tabs, mini player, phone and tablet), onboarding,
                          library, detail, series, player, reader (ebook download screen + ViewModel), comic route,
                          common components, theme (Color.kt holds every colour)
+marks/                   timing marks of the test app; nothing in every other build ("Measuring on a phone")
+tools/perf.py            drives the test app on a phone over adb and prints the times
 feature/comic/           the comic and manga reader (its own README)
 feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebView for MOBI/AZW3/FB2
                          (its own README; the security model is in docs/adr/0013-android-readers.md)
@@ -636,6 +688,9 @@ missing keep rule shows as a crash in Readium, Media3 or a serializer on first u
 and its notification, the lock-screen and Bluetooth/headset controls, audio focus and the unplugged-headphones pause,
 the sleep timer fade as heard, the notification permission prompt, the comic reader on real pages and gestures (the
 module has its own tests), image loading through Coil, and Android Auto (not declared).
+
+**Not tested without a device (arriving books):** Readium's web views waiting for parts that have not come (how many wait
+at once, what the page shows meanwhile), Android's own zip reader on a file with holes, and all of it on a poor line.
 
 **Not tested without a device (reader):** how EPUB and PDF actually look and turn pages (Readium's WebView,
 PDFium rendering, swipes and taps, text selection), the foliate-js reader in a real WebView (layout, scrolling,

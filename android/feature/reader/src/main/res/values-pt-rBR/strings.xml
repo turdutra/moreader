@@ -6,6 +6,8 @@
     <string name="reader_contents_empty">Este livro não tem sumário.</string>
     <string name="reader_settings">Ajustes de leitura</string>
     <string name="reader_loading">Abrindo o livro…</string>
+    <string name="reader_rest_coming">Esta parte do livro está a caminho…</string>
+    <string name="reader_rest_unreachable">Não é possível acessar o servidor. Esta parte do livro chega quando ele voltar.</string>
     <string name="reader_position">Posição no livro</string>
     <string name="reader_page_label">Página %1$s</string>
     <string name="reader_percent">%1$d%%</string>

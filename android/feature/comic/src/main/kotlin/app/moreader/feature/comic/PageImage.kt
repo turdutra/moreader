@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -22,6 +23,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.moreader.marks.mark
+import app.moreader.marks.markDrawn
 import coil3.ImageLoader
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
@@ -50,7 +53,10 @@ internal fun pageRequest(
         .scale(Scale.FIT)
         .build()
 
-/** One image with a spinner while it loads and a retry button when it fails. */
+/**
+ * One image with a spinner while it loads and a retry button when it fails. It is not asked for before [mayLoad]; once it
+ * was, that no longer matters.
+ */
 @Composable
 internal fun PageImage(
     model: Any,
@@ -62,7 +68,16 @@ internal fun PageImage(
     modifier: Modifier = Modifier,
     alignment: Alignment = Alignment.Center,
     onLoaded: ((width: Int, height: Int) -> Unit)? = null,
+    /** The image is there ([shown]) or cannot be had: nothing is on its way any more. */
+    onArrived: (shown: Boolean) -> Unit = {},
+    mayLoad: Boolean = true,
 ) {
+    var started by remember(model) { mutableStateOf(false) }
+    if (mayLoad) started = true
+    if (!started) {
+        Spinner(palette, modifier)
+        return
+    }
     val context = LocalContext.current
     var attempt by remember(model, widthPx) { mutableIntStateOf(0) }
     key(attempt) {
@@ -76,15 +91,15 @@ internal fun PageImage(
             contentScale = contentScale,
             onSuccess = { state ->
                 val image = state.result.image
+                mark { "comic.image page=${page?.index?.plus(1)} width=$widthPx from=${state.result.dataSource} ${image.width}x${image.height}" }
+                markDrawn { "comic.drawn page=${page?.index?.plus(1)} width=$widthPx" }
                 if (onLoaded != null && image.width > 0 && image.height > 0) {
                     onLoaded(image.width, image.height)
                 }
+                onArrived(true)
             },
-            loading = {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp)
-                }
-            },
+            onError = { onArrived(false) },
+            loading = { Spinner(palette, Modifier.fillMaxSize()) },
             error = {
                 Column(
                     Modifier.fillMaxSize().padding(8.dp),
@@ -100,5 +115,12 @@ internal fun PageImage(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun Spinner(palette: ComicPalette, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp)
     }
 }

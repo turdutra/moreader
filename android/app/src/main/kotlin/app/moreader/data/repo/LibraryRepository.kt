@@ -4,6 +4,8 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
+import app.moreader.comic.KnownComic
+import app.moreader.comic.KnownComics
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
@@ -45,6 +47,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.LibraryCard
 import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesEntry
 import app.moreader.data.model.SeriesVolume
@@ -96,7 +99,8 @@ class LibraryRepository(
     private val downloads: DownloadManager? = null,
     /** Books kept from reading them online: they open without the server too. */
     private val booksDir: File? = null,
-) {
+    private val recentFiles: RecentFiles? = null,
+) : KnownComics {
     private val dao = db.library()
     private val personal = db.personal()
     private val mappers = Mappers(session.serverId, api, json)
@@ -983,6 +987,26 @@ class LibraryRepository(
         )
     }
 
+    // ---- comics that open from what is stored (ADR 0035) ----
+
+    override suspend fun find(itemId: Long): KnownComic? {
+        val item = dao.item(session.serverId, itemId)?.takeIf { it.kind == ItemKind.Comic.wire && !it.missing } ?: return null
+        val work = dao.work(session.serverId, item.workId) ?: return null
+        val detail = dao.detail(session.serverId, item.workId) ?: return null
+        return KnownComic(
+            workId = work.id,
+            title = work.title,
+            seriesId = work.seriesId,
+            readingDirection = ReadingDirection.entries.firstOrNull { it.wire == detail.readingDirection },
+            pages = item.pages?.takeIf { it > 0 },
+        )
+    }
+
+    override suspend fun workOf(itemId: Long): Long? =
+        dao.item(session.serverId, itemId)?.workId ?: dao.continueWork(session.serverId, itemId)
+
+    override suspend fun keep(work: WorkDetailDto) = save(work)
+
     // ---- deleting and the trash (ADR 0030): online only, nothing is queued ----
 
     /** Moves the files of these items to the trash. @throws java.io.IOException @throws ApiException */
@@ -1086,7 +1110,7 @@ class LibraryRepository(
         }
 
     /** The files of an item (names and sizes), from the server. @throws java.io.IOException @throws ApiException */
-    suspend fun files(itemId: Long): List<FileDto> = guardedValue { api.itemFiles(itemId) }
+    suspend fun files(itemId: Long): List<FileDto> = guardedValue { api.itemFiles(itemId).also { recentFiles?.put(itemId, it) } }
 
     private suspend fun <T> guardedValue(block: suspend () -> T): T =
         try {

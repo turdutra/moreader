@@ -230,6 +230,19 @@ abstract class LibraryDao {
         id: Long,
     ): ItemEntity?
 
+    @Query("SELECT * FROM work_details WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun detail(
+        serverId: Long,
+        workId: Long,
+    ): WorkDetailEntity?
+
+    /** The book of an item of the Continue row. */
+    @Query("SELECT workId FROM continue_entries WHERE serverId = :serverId AND itemId = :itemId")
+    abstract suspend fun continueWork(
+        serverId: Long,
+        itemId: Long,
+    ): Long?
+
     @Query("SELECT * FROM works WHERE serverId = :serverId AND id IN (:ids)")
     abstract fun observeWorksByIds(
         serverId: Long,

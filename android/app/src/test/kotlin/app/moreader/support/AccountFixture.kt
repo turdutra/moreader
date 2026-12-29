@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
+import app.moreader.ahead.ContinueAhead
 import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.account.AccountSettingsStore
 import app.moreader.data.account.DeviceSettings
@@ -235,7 +236,10 @@ class AccountFixture(
 }
 
 /** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */
-fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
+fun AccountFixture.services(
+    phone: PhoneBooks? = null,
+    ahead: ContinueAhead? = null,
+): AccountServices =
     run {
         val accountSettings =
             AccountSettingsRepository(
@@ -297,5 +301,6 @@ fun AccountFixture.services(phone: PhoneBooks? = null): AccountServices =
                 },
             settings = accountSettings,
             filters = AccountLibraryFilters(accountSettings, api, db, serverId, libraries, admin = false),
+            ahead = ahead,
         )
     }
