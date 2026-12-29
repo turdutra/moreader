@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -33,9 +34,13 @@ import java.nio.ByteOrder
  * before all of it is there.
  */
 internal object ZipIndex {
-    /** The end record, and the longest comment that may follow it. */
     private const val END_BYTES = 22
-    const val TAIL_BYTES = END_BYTES + 0xFFFF
+
+    /** The end record and the directory of a book of up to some 200 files. */
+    const val TAIL_BYTES = 16L * 1024
+
+    /** The end record with the longest comment that may follow it. */
+    private const val LONGEST_TAIL_BYTES = END_BYTES + 0xFFFFL
 
     private const val END_MAGIC = 0x06054b50
     private const val ENTRY_MAGIC = 0x02014b50
@@ -54,12 +59,17 @@ internal object ZipIndex {
     private suspend fun directory(arriving: ArrivingFile): Map<String, Span>? =
         withContext(Dispatchers.IO) {
             val size = arriving.size
-            val tailFrom = maxOf(0, size - TAIL_BYTES)
-            arriving.await(Span(tailFrom, size))
+            arriving.await(tail(arriving))
             arriving.withFile { RandomAccessFile(it, "r") }.use { file ->
-                val tail = file.bytes(tailFrom, size)
-                val at = endOf(tail) ?: return@use null
-                val end = tailFrom + at
+                var tail = file.bytes(tail(arriving).from, size)
+                var at = endOf(tail)
+                if (at == null) {
+                    val longest = tail(arriving, LONGEST_TAIL_BYTES)
+                    arriving.await(longest)
+                    tail = file.bytes(longest.from, size)
+                    at = endOf(tail) ?: return@use null
+                }
+                val end = size - tail.limit() + at
                 val count = tail.getShort(at + 10).toInt() and 0xFFFF
                 val length = tail.getInt(at + 12).toLong() and 0xFFFFFFFFL
                 val offset = tail.getInt(at + 16).toLong() and 0xFFFFFFFFL
@@ -69,6 +79,11 @@ internal object ZipIndex {
                 entries(file.bytes(offset, end), count, directory = offset)
             }
         }
+
+    fun tail(
+        arriving: ArrivingFile,
+        bytes: Long = TAIL_BYTES,
+    ) = Span(maxOf(0, arriving.size - bytes), arriving.size)
 
     private fun RandomAccessFile.bytes(
         from: Long,
@@ -112,8 +127,14 @@ internal object ZipIndex {
 
 /** What an EPUB is surely opened with, asked for at once: one after the other it would be as many round trips. */
 object EpubAhead {
-    /** `mimetype` and `container.xml` come first in an EPUB, often with the package file. */
-    private const val HEAD_BYTES = 64L * 1024
+    /**
+     * `mimetype` and `container.xml`, often with the package file. Together with the tail no more than a server sends in its
+     * first two bursts: TCP begins with some 12 KB and doubles that with every round trip, so 128 KB here took two more.
+     */
+    private const val HEAD_BYTES = 16L * 1024
+
+    /** Where a book that was not read yet opens: its cover and title page are near the beginning. */
+    private const val COVER_BYTES = 64L * 1024
 
     /** Style sheets, contents and fonts: more than this is not what one page needs. */
     private const val MOST_BYTES = 1536L * 1024
@@ -121,7 +142,10 @@ object EpubAhead {
     private val NAVIGATION = Regex("nav|toc|contents")
     private val FONTS = listOf(".ttf", ".otf", ".woff", ".woff2")
 
-    internal fun head(arriving: ArrivingFile) = Span(0, minOf(HEAD_BYTES, arriving.size))
+    internal fun head(
+        arriving: ArrivingFile,
+        bytes: Long = HEAD_BYTES,
+    ) = Span(0, minOf(bytes, arriving.size))
 
     /**
      * Returns when it is known where everything is, with what the first page needs on its way. [first] is the file in the
@@ -130,10 +154,16 @@ object EpubAhead {
     suspend fun prepare(
         arriving: ArrivingFile,
         first: suspend () -> String?,
-    ) {
-        arriving.request(listOf(head(arriving), Span(maxOf(0, arriving.size - ZipIndex.TAIL_BYTES), arriving.size)))
-        val index = ZipIndex.read(arriving) ?: return // whoever opens it waits for all of it
-        arriving.request(wanted(index, first()))
+    ) = coroutineScope {
+        arriving.request(listOf(head(arriving), ZipIndex.tail(arriving)))
+        // With many files the directory has a second part: what is known by then is asked for beside it, not after it.
+        val directory = async { ZipIndex.read(arriving) }
+        arriving.await(ZipIndex.tail(arriving))
+        val opensAt = first()
+        if (opensAt == null) arriving.request(listOf(head(arriving, COVER_BYTES)))
+        // Without one, whoever opens it waits for all of it.
+        directory.await()?.let { arriving.request(wanted(it, opensAt)) }
+        Unit
     }
 
     internal fun wanted(

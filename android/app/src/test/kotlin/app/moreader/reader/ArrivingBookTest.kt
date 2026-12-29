@@ -121,6 +121,15 @@ class ArrivingBookTest {
             assertArrayEquals("still read after it has moved", part(middle), book.read(middle))
         }
 
+    @Test fun `the rest of a small book does not overtake what the page waits for either`() =
+        test {
+            ranges.bytes = bytes.copyOf(700_000)
+            val book = book(size = 700_000)
+            book.read(Span(0, 40_000))
+            delay(300)
+            assertEquals("the line is free for what is asked for next", listOf("bytes=0-39999"), ranges.asked.toList())
+        }
+
     @Test fun `many readers at once get what they asked for`() =
         test {
             val book = book()

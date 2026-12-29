@@ -148,8 +148,6 @@ class ArrivingBook(
                 together(spans.mapNotNull(::inside).flatMap { have.gaps(it, coming) }).also { coming += it }
             }
         for (span in taken) fetch(span, first = true)
-        // A small book is nearly here when its first page is.
-        if (size <= SMALL_BYTES) go.value = true
     }
 
     override suspend fun await(span: Span) {
@@ -413,7 +411,6 @@ class ArrivingBook(
         const val REST_AT_ONCE = 2
         const val CHUNK_BYTES = 2L * 1024 * 1024
 
-        const val SMALL_BYTES = 1024L * 1024
         const val WORTH_A_REQUEST = 32L * 1024
         const val REST_ANYWAY_MS = 10_000L
     }

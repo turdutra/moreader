@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -246,6 +247,23 @@ class ComicOpeningTest {
         vm.onPageShown()
         assertEquals("the list came after all", 180, runBlocking { comic.source.confirmed() }!!.size)
         assertEquals(1, asked.get())
+    }
+
+    @Test fun `the reader that waits for the real list does not have it asked for before the page`() {
+        account()
+        lookedAt()
+        readTo(37)
+        afresh()
+
+        val vm = open()
+        val comic = ready(vm)
+        // What the reader does as soon as it has the counted pages.
+        val real = scope.async { comic.source.confirmed() }
+        waves.await(PLACE)
+        runBlocking { delay(300) }
+        assertNull("the server opens the archive for the page alone", waves.of(PAGES))
+        vm.onPageShown()
+        assertEquals(180, runBlocking { withTimeout(10_000) { real.await() } }?.size)
     }
 
     @Test fun `another device's later place is offered, not lost and not jumped to`() {

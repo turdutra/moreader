@@ -96,6 +96,7 @@ class ArrivingArchiveTest {
     private fun epub(
         stored: Boolean = false,
         comment: String = "",
+        more: Int = 0,
     ): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
@@ -127,6 +128,7 @@ class ArrivingArchiveTest {
                     ).toByteArray(),
                 )
             }
+            for (i in 1..more) add("OEBPS/notes/a note with quite a long name $i.txt", "$i".toByteArray())
             add("OEBPS/style.css", "p { margin: 0 }".toByteArray())
             add(
                 "OEBPS/content.opf",
@@ -168,7 +170,9 @@ class ArrivingArchiveTest {
     @Test fun `the directory says where each entry is, header and all`() =
         runBlocking {
             val mini = TestFiles.resource("fixtures/mini.epub").readBytes()
-            for (bytes in listOf(epub(), epub(stored = true), epub(comment = "made by hand"), mini)) {
+            // Neither fits into the piece that is asked for first.
+            val longer = listOf(epub(comment = "x".repeat(50_000)), epub(more = 400))
+            for (bytes in listOf(epub(), epub(stored = true), epub(comment = "made by hand"), mini) + longer) {
                 val index = ZipIndex.read(Patchy(bytes))!!
                 ZipFile(here(bytes)).use { zip ->
                     val entries = zip.entries().toList()
@@ -232,12 +236,23 @@ class ArrivingArchiveTest {
             val parts = Patchy(epub())
             EpubAhead.prepare(parts) { "OEBPS/text/chapter 7.xhtml" }
             val index = ZipIndex.read(parts)!!
+            // TCP begins slowly: what everything else waits for is little.
+            assertTrue("first: ${parts.asked.take(2)}", parts.asked.take(2).sumOf { it.length } <= 32 * 1024)
             val wanted = parts.asked.drop(2)
             assertEquals(index["OEBPS/text/chapter 7.xhtml"], wanted.first())
             for (name in listOf("META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/style.css")) {
                 assertTrue(name, index[name] in wanted)
             }
             assertEquals("nothing else", 5, wanted.size)
+        }
+
+    @Test fun `a book that was not read yet has its beginning asked for, beside the rest of a long directory`() =
+        runBlocking {
+            val parts = Patchy(epub(more = 400))
+            EpubAhead.prepare(parts) { null }
+            assertEquals(Span(0, 64 * 1024), parts.asked[2])
+            val index = ZipIndex.read(Patchy(epub(more = 400)))!!
+            assertTrue(index["OEBPS/content.opf"] in parts.asked)
         }
 
     @Test fun `closing the book lets go of a page that waits for a part`() =

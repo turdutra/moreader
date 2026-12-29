@@ -130,7 +130,7 @@ class BookOpeningTest {
         assertEquals("the beginning and the end", 2, ranges.asked.size.coerceAtMost(2))
         runBlocking { withTimeout(10_000) { while (ranges.asked.size < 3) delay(10) } }
         assertEquals("the chapter, and no picture", 3, ranges.asked.size)
-        assertTrue("sent ${ranges.sent.get()}", ranges.sent.get() < 200_000)
+        assertTrue("sent ${ranges.sent.get()}", ranges.sent.get() < 60_000)
         assertEquals("not in the cache yet", emptyList<Long>(), BookCache.items(booksDir).toList())
 
         parts.shown()
