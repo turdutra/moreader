@@ -1,7 +1,6 @@
-// The list of folders is a view of the Library now (ADR 0023): `/?view=folders`. A folder's own
-// page stays at `/folders/<id>`.
+// The list of folders is gone (ADR 0036): shelves are in the Library's Filter button.
 import { redirect } from '@sveltejs/kit';
 
 export function load() {
-	redirect(307, '/?view=folders');
+	redirect(307, '/');
 }

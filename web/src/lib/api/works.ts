@@ -72,15 +72,16 @@ export function fileContentUrl(fileId: number, download = false): string {
 
 export type Facets = components['schemas']['Facets'];
 
-/** The genres, formats and languages of the books a search and filter leave, with counts. */
+/** The genres, formats, languages, tags and shelves of the books a search and filter leave, with counts. */
 export function getFacets(
-	query: Pick<WorkQuery, 'q' | 'filter' | 'includeHidden' | 'signal'>,
+	query: Pick<WorkQuery, 'q' | 'filter' | 'includeHidden' | 'signal'> & { tagQ?: string },
 	client: Api = api
 ): Promise<Facets> {
 	const params = {
 		q: query.q || undefined,
 		filter: query.filter || undefined,
-		include_hidden: query.includeHidden ? true : undefined
+		include_hidden: query.includeHidden ? true : undefined,
+		tag_q: query.tagQ || undefined
 	};
 	return call(client.GET('/api/v1/facets', { params: { query: params }, signal: query.signal }));
 }

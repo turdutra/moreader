@@ -1,12 +1,12 @@
 <script lang="ts">
-	// "Add to folder": pick one of my (normal) folders, or make a new one, and put the works in it.
+	// "Add to shelf": pick one of my shelves, or make a new one, and put the works on it.
 	import { onMount } from 'svelte';
-	import { createCollection, type CollectionInfo } from '../api/organise';
+	import { createCollection } from '../api/organise';
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import { addMany, sum } from '../library/actions';
+	import { shelvesOf } from '../library/shelves';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
-	import { buildTree, workFolderChoices } from '../organise/tree';
 	import Modal from './Modal.svelte';
 
 	interface Props {
@@ -14,13 +14,13 @@
 		/** Said in the heading: a book's title, or "3 books". */
 		what: string;
 		onclose: () => void;
-		/** The works are in the folder: a sentence for the page to show. */
-		ondone: (message: string, folder: CollectionInfo | { id: number; name: string }) => void;
+		/** The works are on the shelf: a sentence for the page to show. */
+		ondone: (message: string) => void;
 		/**
 		 * More than 500 works and a later request failed: these went in, and the sentence says so.
 		 */
 		onpartial?: (done: number[], message: string) => void;
-		/** Folders that already hold the work (single work): marked in the list. */
+		/** Shelves that already hold the work (single work): marked in the list. */
 		containing?: number[];
 	}
 
@@ -34,24 +34,23 @@
 
 	onMount(() => void loadFolders());
 
-	const choices = $derived(workFolderChoices(buildTree(folders.list)));
+	const choices = $derived(shelvesOf(folders.list));
 	const ready = $derived(choice === NEW ? newName.trim() !== '' : choice !== '');
 
 	/** The sentence for the page after the works went in. */
-	function addedMessage(added: number, already: number, folder: string): string {
+	function addedMessage(added: number, already: number, shelf: string): string {
 		if (added === 0)
 			return t(
 				workIds.length === 1
-					? 'web.folderDialog.addedAlreadyOne'
-					: 'web.folderDialog.addedAlreadyMany',
-				{ what, folder }
+					? 'web.shelfDialog.addedAlreadyOne'
+					: 'web.shelfDialog.addedAlreadyMany',
+				{ what, shelf }
 			);
-		if (added === 1 && workIds.length === 1)
-			return t('web.folderDialog.addedOne', { what, folder });
+		if (added === 1 && workIds.length === 1) return t('web.shelfDialog.addedOne', { what, shelf });
 		const books = t('common.books', { count: added });
 		return already > 0
-			? t('web.folderDialog.addedManySome', { books, folder, count: already })
-			: t('web.folderDialog.addedMany', { books, folder });
+			? t('web.shelfDialog.addedManySome', { books, shelf, count: already })
+			: t('web.shelfDialog.addedMany', { books, shelf });
 	}
 
 	async function submit(event: SubmitEvent) {
@@ -68,7 +67,7 @@
 				const id = Number(choice);
 				target = {
 					id,
-					name: choices.find((c) => c.id === id)?.name ?? t('web.folderDialog.theFolder')
+					name: choices.find((c) => c.id === id)?.name ?? t('web.shelfDialog.theShelf')
 				};
 			}
 			const result = await addMany(target.id, workIds);
@@ -88,7 +87,7 @@
 			}
 			const added = sum(result.results);
 			const already = workIds.length - result.gone.length - added;
-			ondone(addedMessage(added, already, target.name), target);
+			ondone(addedMessage(added, already, target.name));
 			onclose();
 		} catch (e) {
 			error = errorMessage(e);
@@ -98,34 +97,34 @@
 	}
 </script>
 
-<Modal title={t('web.folderDialog.addTitle', { what })} {onclose}>
+<Modal title={t('web.shelfDialog.addTitle', { what })} {onclose}>
 	<form onsubmit={submit}>
 		{#if folders.loading && !folders.loaded}
-			<p class="muted" role="status">{t('common.loadingFolders')}</p>
+			<p class="muted" role="status">{t('common.loading')}</p>
 		{:else if folders.error}
 			<p class="alert" role="alert">{folders.error}</p>
 		{/if}
 
 		<fieldset>
-			<legend class="visually-hidden">{t('common.folder')}</legend>
-			{#each choices as folder (folder.id)}
-				<label class="opt" style:padding-left="{(folder.depth - 1) * 1.1}rem">
-					<input type="radio" name="folder" value={String(folder.id)} bind:group={choice} />
-					<span>{folder.name}</span>
-					{#if containing.includes(folder.id)}<span class="muted small">
-							{t('web.folderDialog.alreadyIn')}
+			<legend class="visually-hidden">{t('common.shelf')}</legend>
+			{#each choices as shelf (shelf.id)}
+				<label class="opt">
+					<input type="radio" name="shelf" value={String(shelf.id)} bind:group={choice} />
+					<span>{shelf.name}</span>
+					{#if containing.includes(shelf.id)}<span class="muted small">
+							{t('web.shelfDialog.alreadyOn')}
 						</span>{/if}
 				</label>
 			{/each}
 			<label class="opt">
-				<input type="radio" name="folder" value={NEW} bind:group={choice} />
-				<span>{t('web.folderDialog.newOption')}</span>
+				<input type="radio" name="shelf" value={NEW} bind:group={choice} />
+				<span>{t('common.newShelfOption')}</span>
 			</label>
 		</fieldset>
 
 		{#if choice === NEW}
 			<label class="field">
-				{t('web.folderDialog.newName')}
+				{t('common.newShelfName')}
 				<input bind:value={newName} maxlength="200" required />
 			</label>
 		{/if}

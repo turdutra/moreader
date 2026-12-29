@@ -1,10 +1,11 @@
 <script lang="ts">
-	// The Library's filters carried into a series or folder page: what narrows it, with a way to
-	// drop it. A smart folder's own rules are shown apart, locked.
+	// The Library's filters carried into a series page: what narrows it, with a way to drop it.
 	import { resolve } from '$app/paths';
 	import { t } from '../../i18n/index.svelte';
 	import { isEmpty, type LibraryFilters } from '../../library/filters';
 	import { filterLabels } from '../../library/labels';
+	import { shelfName } from '../../library/shelves';
+	import { folders, loadFolders } from '../../organise/folders.svelte';
 
 	interface Props {
 		filters: LibraryFilters;
@@ -15,7 +16,13 @@
 
 	let { filters, clearHref, onclear }: Props = $props();
 
-	const parts = $derived(isEmpty(filters) ? [] : filterLabels(filters));
+	$effect(() => {
+		if (filters.shelves.length > 0) void loadFolders();
+	});
+
+	const parts = $derived(
+		isEmpty(filters) ? [] : filterLabels(filters, undefined, (id) => shelfName(folders.list, id))
+	);
 </script>
 
 {#if parts.length > 0}

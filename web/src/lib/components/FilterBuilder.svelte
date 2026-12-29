@@ -17,18 +17,20 @@
 	import { onMount, untrack } from 'svelte';
 	import type { LibrarySummary } from '../api/libraries';
 	import { validateFilter } from '../api/organise';
+	import type { ItemKind } from '../api/works';
 	import { errorMessage } from '../format';
+	import { FORMATS, formatsOfKinds, kindsOfFormats, type FormatChoice } from '../library/filters';
 	import { t, type MessageKey } from '../i18n/index.svelte';
+	import { pathName } from '../library/shelves';
 	import { folders, loadFolders } from '../organise/folders.svelte';
 	import {
 		FIELDS,
-		KINDS,
 		MAX_TEXT,
 		READ_STATUSES,
 		TEXT_FIELDS,
 		emptyModel,
 		fieldLabel,
-		kindName,
+		formatName,
 		locateIssue,
 		newCondition,
 		parseFilter,
@@ -74,7 +76,11 @@
 
 	onMount(() => void loadFolders());
 
-	const pickableFolders = $derived(folders.list.filter((f) => f.kind === 'folder'));
+	const pickableFolders = $derived(
+		folders.list
+			.filter((f) => f.kind === 'folder')
+			.map((f) => ({ id: f.id, name: pathName(f, folders.list), mine: f.mine, owner: f.owner }))
+	);
 
 	/** The JSON the current view stands for: from the rows, or the text (null if it is not JSON). */
 	const json = $derived.by((): unknown | null => {
@@ -178,6 +184,12 @@
 	function toggle<T>(list: T[], value: T, on: boolean): T[] {
 		const rest = list.filter((v) => v !== value);
 		return on ? [...list, value] : rest;
+	}
+
+	/** Ebook ticks or unticks every ebook format at once. */
+	function setFormat(values: ItemKind[], format: FormatChoice, on: boolean): ItemKind[] {
+		const formats = toggle(formatsOfKinds(values), format, on);
+		return kindsOfFormats(formats);
 	}
 
 	function changeField(index: number, event: Event) {
@@ -293,18 +305,18 @@
 						{#if c.field === 'kind'}
 							<fieldset class="checks">
 								<legend class="visually-hidden">{t('web.builder.formats')}</legend>
-								{#each KINDS as k (k.value)}
+								{#each FORMATS as format (format)}
 									<label>
 										<input
 											type="checkbox"
-											checked={c.values.includes(k.value)}
+											checked={formatsOfKinds(c.values).includes(format)}
 											onchange={(e) =>
 												set(i, {
 													...c,
-													values: toggle(c.values, k.value, e.currentTarget.checked)
+													values: setFormat(c.values, format, e.currentTarget.checked)
 												})}
 										/>
-										{kindName(k.value)}
+										{formatName(format)}
 									</label>
 								{/each}
 							</fieldset>

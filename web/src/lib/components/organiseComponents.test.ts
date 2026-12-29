@@ -1,9 +1,8 @@
 // Component tests for ADR 0014: render on the server side, check the HTML.
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
-import type { CollectionInfo, OrganisedWork } from '../api/organise';
+import type { OrganisedWork } from '../api/organise';
 import FilterBuilder from './FilterBuilder.svelte';
-import FolderTree from './FolderTree.svelte';
 import ConfirmHideDialog from './library/ConfirmHideDialog.svelte';
 import WorkCard from './WorkCard.svelte';
 
@@ -51,21 +50,6 @@ describe('WorkCard', () => {
 	});
 });
 
-const folder = (id: number, name: string, extra: Partial<CollectionInfo> = {}): CollectionInfo => ({
-	id,
-	parent_id: null,
-	name,
-	kind: 'folder',
-	ordered: false,
-	visibility: 'private',
-	position: 0,
-	mine: true,
-	owner: 'arthur',
-	created_at: 0,
-	updated_at: 0,
-	...extra
-});
-
 describe('ConfirmHideDialog', () => {
 	it('asks with the number of books', () => {
 		const html = render(ConfirmHideDialog, {
@@ -73,43 +57,6 @@ describe('ConfirmHideDialog', () => {
 		}).body;
 		expect(html).toContain('Hide 37 books from your library?');
 		expect(html).toContain('Show hidden');
-	});
-});
-
-describe('FolderTree', () => {
-	const list = [
-		folder(1, 'Fiction'),
-		folder(2, 'Fantasy', { parent_id: 1 }),
-		folder(3, 'Reading order', { ordered: true }),
-		folder(4, 'Bob’s picks', { mine: false, owner: 'bob', visibility: 'shared' })
-	];
-
-	it('is an ARIA tree with levels, positions and one tab stop', () => {
-		const html = render(FolderTree, { props: { folders: list, selectedId: null } }).body;
-		expect(html).toContain('role="tree"');
-		expect(html).toContain('aria-label="Folders"');
-		expect(html.match(/role="treeitem"/g)).toHaveLength(3); // Fantasy is closed
-		expect(html).toContain('aria-level="1"');
-		expect(html).toContain('aria-setsize="3"');
-		expect(html).toContain('aria-expanded="false"');
-		expect(html.match(/tabindex="0"/g)).toHaveLength(1);
-	});
-
-	it('opens the way to the selected folder', () => {
-		const html = render(FolderTree, { props: { folders: list, selectedId: 2 } }).body;
-		expect(html.match(/role="treeitem"/g)).toHaveLength(4);
-		expect(html).toContain('aria-level="2"');
-		expect(html).toContain('aria-selected="true"');
-	});
-
-	it('marks lists and shared folders', () => {
-		const html = render(FolderTree, { props: { folders: list, selectedId: null } }).body;
-		expect(html).toContain('>list<');
-		expect(html).toContain('shared by bob');
-	});
-
-	it('says so when there is nothing', () => {
-		expect(render(FolderTree, { props: { folders: [] } }).body).toContain('No folders yet');
 	});
 });
 

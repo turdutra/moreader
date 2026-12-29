@@ -11,7 +11,8 @@ use std::path::Path;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use db::{items, libraries};
+use db::access::LocatedFile;
+use db::items;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -169,10 +170,8 @@ pub(crate) async fn serve_item_file(
     download: bool,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
-    crate::access::require_file(state, access, file_id).await?;
-    let file = items::get_file(&state.db, file_id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("No such file."))?;
+    let located = access.located_file(&state.db, file_id).await?;
+    let LocatedFile { file, library_root } = located.ok_or_else(crate::access::no_such_file)?;
     let missing = || {
         ApiError::new(
             StatusCode::NOT_FOUND,
@@ -183,10 +182,7 @@ pub(crate) async fn serve_item_file(
     if file.missing_since.is_some() {
         return Err(missing());
     }
-    let library = libraries::get(&state.db, file.library_id)
-        .await?
-        .ok_or_else(|| ApiError::internal("a file belongs to a library that does not exist"))?;
-    let opened = open_in_root(Path::new(&library.root), &file.path)
+    let opened = open_in_root(Path::new(&library_root), &file.path)
         .await
         .map_err(|e| match e {
             ResolveError::Missing => missing(),

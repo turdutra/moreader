@@ -6,9 +6,12 @@
 	import { ageRatings } from '../../api/organise';
 	import { t } from '../../i18n/index.svelte';
 	import { defaultFilters, defaultSort, makeDefault } from '../../library/applied.svelte';
-	import { facetChoices, reviewCount } from '../../library/facets';
+	import { facetChoices, findTags, NO_CHOICES, reviewCount } from '../../library/facets';
 	import { emptyFilters, type LibraryFilters } from '../../library/filters';
 	import { filterLabels } from '../../library/labels';
+	import { usesOf } from '../../library/remember';
+	import { shelfName } from '../../library/shelves';
+	import { folders, loadFolders } from '../../organise/folders.svelte';
 	import {
 		directionKey,
 		effectiveSort,
@@ -29,6 +32,7 @@
 
 	let libraries = $state<LibrarySummary[]>([]);
 	onMount(() => {
+		void loadFolders();
 		listLibrarySummaries().then(
 			(list) => (libraries = list),
 			() => {}
@@ -36,8 +40,7 @@
 	});
 
 	let open = $state(false);
-	let genres = $state<{ slug: string; count: number }[]>([]);
-	let languages = $state<string[]>([]);
+	let choices = $state.raw(NO_CHOICES);
 	let toReview = $state<number | null>(null);
 	let asked = 0;
 
@@ -54,7 +57,7 @@
 		const mine = ++asked;
 		try {
 			const found = await facetChoices(chosen, '', null);
-			if (mine === asked) ({ genres, languages } = found);
+			if (mine === asked) choices = found;
 		} catch {
 			// The dialog still has what is chosen.
 		}
@@ -79,9 +82,11 @@
 	<p data-testid="default-filter">
 		<strong>{t('web.librarySettings.defaultFilter')}</strong>:
 		{filter
-			? filterLabels(filter, (id) => libraries.find((l) => l.id === id)?.name ?? `#${id}`).join(
-					', '
-				)
+			? filterLabels(
+					filter,
+					(id) => libraries.find((l) => l.id === id)?.name ?? `#${id}`,
+					(id) => shelfName(folders.list, id)
+				).join(', ')
 			: t('web.librarySettings.none')}
 	</p>
 	<div class="row">
@@ -105,8 +110,11 @@
 		defaultOnly
 		initial={filter ?? emptyFilters()}
 		{libraries}
-		{genres}
-		{languages}
+		{choices}
+		folders={folders.list}
+		shelfUses={usesOf('shelf')}
+		genreUses={usesOf('genre')}
+		findTags={(chosen, text) => findTags(chosen, '', null, text)}
 		ageRatings={ageRatings(session.info)}
 		{toReview}
 		onchange={(chosen) => void count(chosen)}

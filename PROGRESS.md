@@ -7,6 +7,21 @@
   tests of the areas touched and ktlint pass; the full suite and Android lint are left to CI; not run on a device. Open:
   book lists carry no tags, so a tag never filtered by cannot be fully answered offline (the server would have to send
   `tags` with each book). "Download all" of a folder has no place with shelves. Next: web client.
+- 2026-12-29: shelves, web client (ADR 0036, on `feature/shelves-web`): the Library is one list, the Folders view and
+  tree are gone, the Filter dialog is one list (saved filters, shelves, status, format as Ebook/Audiobook/Comic, genre,
+  tags, language, location), a book's page has shelves and correctable genres and tags, "My order" for a reading list,
+  old folder addresses redirect. Choices the ADR leaves open: whether a shelf keeps an order is set where it is renamed
+  ("Edit shelves"); folder descriptions and sharing are no longer shown (the data stays); deleting a folder that has
+  others inside moves them to the top first, so that it never deletes another shelf; a saved filter naming a gone
+  shelf is not applied. Unit tests and the browser test (40 steps) pass. Not run: `just test`,
+  `just android-test`. Next: Android.
+- 2026-12-29: the first page and the first bytes, server, on `audit/server-first-page` (ADR 0037, proposed; no migration, the
+  API unchanged): a comic is listed from its directory alone and what that says is kept in the page cache, a 7z or RAR
+  sends each page as soon as it is unpacked, heavy PNG pages become JPEGs also at the same size, pages go before thumbnails, answers are
+  sent at once (`TCP_NODELAY`), a small piece of a book costs one query. On an imitated cold disk: list 2.6 s -> 0.04 s
+  (211 -> 2 places read), first page 2.6 s -> 0.1 to 0.4 s, a range of 4 KB 44 -> 0.9 ms. Not tried: the NAS, real `.cbr` files.
+  Log: `logs/perf-server-2.md`. Proposals: the app need not wait for the list (`pages` of the item is the count);
+  the scan could keep the index of CBT and CBR files, whose first opening still reads one place per page.
 - 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
   and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,
   `sort=shelf`, `features.shelves`. Not run: web checks, `just android-test`, crates other than `db` and `api`.
@@ -501,6 +516,8 @@
   web, and the cover on a book's page opens what the main button opens (app and web).
 - 2026-12-29 (branch `feature/filter-order`): the groups of the Filter button go by how often a choice changes, app and web; of the
   genres the 8 with most books first, the others after "Show all" (ADR 0023, amendment).
+- 2026-12-29 (branch `feature/continue-recent`): the Continue row lists what was read in the last 14 days, and always the 3 latest (ADR 0023,
+  amendment; decided by the server).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
