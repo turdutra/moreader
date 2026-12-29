@@ -433,11 +433,12 @@ abstract class OutboxDao {
     @Query("DELETE FROM outbox WHERE id = :id")
     abstract suspend fun delete(id: Long)
 
-    @Query("UPDATE outbox SET attempts = :attempts, next_attempt_at = :nextAttemptAt WHERE id = :id")
+    @Query("UPDATE outbox SET attempts = :attempts, next_attempt_at = :nextAttemptAt, first_failed_at = :firstFailedAt WHERE id = :id")
     abstract suspend fun reschedule(
         id: Long,
         attempts: Int,
         nextAttemptAt: Long,
+        firstFailedAt: Long?,
     )
 
     @Query("SELECT COUNT(*) FROM outbox WHERE server_id = :serverId")
@@ -445,13 +446,6 @@ abstract class OutboxDao {
 
     @Query("SELECT COUNT(*) FROM outbox")
     abstract suspend fun countAll(): Int
-
-    /** When the earliest waiting row of this login may be sent, or null with nothing waiting. */
-    @Query("SELECT MIN(next_attempt_at) FROM outbox WHERE server_id = :serverId AND user_id = :userId")
-    abstract suspend fun earliestAttempt(
-        serverId: Long,
-        userId: Long,
-    ): Long?
 
     /** Keeps the newest [keep] rows of [kind] (a phone offline for weeks must not grow the table without end). */
     @Query(
@@ -473,10 +467,6 @@ abstract class OutboxDao {
         dedupeKey: String,
         payloadJson: String,
     )
-
-    // 4: a position waits as long as it takes (it may be held for the user's answer); the rest is given up.
-    @Query("DELETE FROM outbox WHERE created_at < :before AND kind != 'progress_put'")
-    abstract suspend fun deleteOlderThan(before: Long)
 
     /** Sign-out and a revoked session: what was not sent is not sent with another account's token later. */
     @Query("DELETE FROM outbox")
@@ -917,8 +907,8 @@ abstract class PersonalDao {
     @Query("DELETE FROM journal_works WHERE serverId = :serverId")
     abstract suspend fun deleteJournalWorks(serverId: Long)
 
-    /** What was cached from the server; what the user is typing (the drafts) stays. */
-    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%'")
+    /** What was cached from the server; what the user is typing (the drafts) and has not been told yet ("given_up") stays. */
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%' AND `key` != 'given_up'")
     abstract suspend fun deleteJournalCache(serverId: Long)
 
     @Query("DELETE FROM clippings WHERE deleted = 1 AND updatedAt < :before")

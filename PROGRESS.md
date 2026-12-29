@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-29: Android, offline changes (ADR 0015, amendment 4; Arthur said yes to both): one change the server fails on
+  holds back only its own kind, and a change is given up only after the server failed on it for 30 days, with a dialog,
+  never for its age. While the server is away the whole queue pauses instead of being read every second. Room version 15.
+  Unit tests; not run on a device.
 - 2026-12-29: Android safety and stability audit, on `audit/android-safety` (Arthur: "sometimes the app crashes"): the reader
   survives Android taking back the process that draws web views, and builds the page again where it was; a change and
   what tells the server are stored together or not at all; a later position on this phone never gives way to an earlier
@@ -8,8 +12,7 @@
   the app cannot read no longer end it (they go to the crash reports or show a message); signing out finishes what was
   cut short; downloads and phone books that lost files or their database are repaired. Rules to keep: `android/README.md`,
   "Standing firm". No schema change, no new decision. Unit tests and ktlint pass; Android lint and the release build
-  are left to CI; not run on a device. Next, for Arthur to decide: whether one change the server keeps failing on may hold back the others (ADR 0015),
-  and ids made on the phone for reads and folders (server).
+  are left to CI; not run on a device. Next, for Arthur to decide: ids made on the phone for reads and folders (server).
 - 2026-12-29: safety and stability of the server, on `audit/server-safety` (ADR 0033; no migration): a full disk no
   longer stops reading and a refused write is said, a library that is not mounted stays as it is, texts of files and
   searches are bounded, jobs start again after a panic, one server per config folder, stops within 10 seconds, KOReader
@@ -467,6 +470,9 @@
   needed for similar books of a series. Not tried: a real phone, the real Hardcover API.
 
 - 2026-12-24: v0.2.2 prepared from PR #48: less idle memory. No migration, no change in the app.
+- 2026-12-29: v0.3.0 prepared: deleting books (#49), crash reports (#47), faster (#55, #56), safer and steadier (#57, #59),
+  offline changes that do not hold each other back. Migrations 0023 and 0024 (an older server cannot open the database afterwards).
+  Not tried: a real phone, the NAS, Arthur's library.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

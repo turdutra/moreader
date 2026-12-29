@@ -428,12 +428,12 @@ app/src/main/kotlin/app/moreader/
   data/net/              ServerUrl (validation), CleartextPolicy + interceptors, HttpClientFactory
   data/auth/             TokenStore (DataStore), SecretCipher (AES-GCM key in the Android Keystore)
   data/journal/          the Journal: timeline rules, clippings (Room + outbox), what is fetched and cached, crop math
-  data/db/               Room (version 10): servers, sessions, works, work_details, items, continue_entries, outbox, and the
+  data/db/               Room (version 15): servers, sessions, works, work_details, items, continue_entries, outbox, and the
                          mirrors progress, reads, reviews, collections, collection_works, hidden_works, annotations,
                          sync_state, downloads, hidden_libraries, libraries
   data/repo/             SessionManager, LibraryRepository, WorksPagingSource (network, cache fallback), SeriesRepository,
                          BookRepository + BookCache (books opened once; downloaded ones come first)
-  data/outbox/           Outbox (Room, ordered, retry with backoff, replace-by-key, temp-id remapping) + OutboxRunner (sender)
+  data/outbox/           Outbox (Room, lanes, retry with backoff, replace-by-key, temp-id remapping), GivenUp + OutboxRunner (sender)
   data/lang/             dictionaries (download, LocalDictionary), Translator, the popup's state machine
   translate/             ML Kit behind Translator
   data/export/           the Markdown export of highlights and bookmarks
@@ -482,8 +482,9 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
   stored in Room (`kind`, `payload_json`, `created_at`, `attempts`, `next_attempt_at`, and the login it belongs to),
   so it survives the process dying and an offline phone. `OutboxRunner` sends what is due in the background, retries a
   failure with a doubling backoff (15 s up to 15 min), and tries again at once when a network becomes available.
-  Rows go out only with the token of the login that queued them, are kept at most a month and 10,000 per kind, and are
-  deleted when the login ends. The first kind is `listening` (below); positions and the rest of phase 7 come next.
+  A row the server fails on holds back only its own lane (`OutboxGroup`, `Lanes`); while the server is away the whole queue
+  pauses. Rows go out only with the token of the login that queued them, at most 10,000 per kind, and are deleted when the
+  login ends. A row the server fails on for 30 days is given up, and `GivenUpNotice` says so (ADR 0015, amendment 4).
 - **Theme:** Material 3 with a custom light and dark scheme, dynamic colour off. All colours are in
   `ui/theme/Color.kt`; swap them when `docs/brand/BRAND.md` lands.
 - **Icon:** `tools/make_icons.py` builds the adaptive icon layers from `docs/brand/logo-transparent.png`

@@ -407,6 +407,24 @@ class SyncRepositoryTest {
             assertNotNull(a.db.personal().hidden(1, 7))
         }
 
+    @Test fun `a deletion the server has not taken is not forgotten, however old`() =
+        runBlocking {
+            a.now = 100L * 24 * 3600 * 1000
+            a.seconds = 10
+            a.hidden.hide(6)
+            a.hidden.unhide(6)
+            fake.json("DELETE", "/api/v1/me/hidden/6", """{"error":"internal","message":"x"}""", 500)
+            fake.json("GET", "/api/v1/me/changes", changes(1))
+            fake.json("GET", "/api/v1/progress", progress(1))
+            a.sync.sync()
+            assertNotNull(a.db.personal().hidden(1, 6))
+
+            fake.json("DELETE", "/api/v1/me/hidden/6", "{}")
+            a.sync.sync()
+            a.sync.sync()
+            assertNull(a.db.personal().hidden(1, 6))
+        }
+
     private fun workEntity(id: Long) =
         app.moreader.data.db.WorkEntity(
             1,

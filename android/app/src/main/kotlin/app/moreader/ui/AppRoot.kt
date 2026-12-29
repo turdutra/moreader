@@ -111,6 +111,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
 import app.moreader.data.model.WorkItem
+import app.moreader.data.outbox.GivenUp
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
@@ -145,6 +146,7 @@ import app.moreader.ui.clippings.refusalText
 import app.moreader.ui.clippings.rememberSaveSheet
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
+import app.moreader.ui.common.GivenUpNotice
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.LocalOnPhoneOnly
 import app.moreader.ui.common.LocalSeriesOnPhoneOnly
@@ -768,6 +770,11 @@ fun SignedInRoot(
         delay(STARTUP_CLEANUP_DELAY_MS)
         account.downloads.removePending()
         account.phoneBooks?.removePending()
+    }
+
+    // Not over a book or the player: it can wait until the user is back at a tab.
+    deps.account?.takeIf { showTabs }?.let { account ->
+        GivenUpNotice(remember(account) { GivenUp(account.db.journal()) }, account.session.serverId)
     }
 
     // Leaving the Library ends the selection.

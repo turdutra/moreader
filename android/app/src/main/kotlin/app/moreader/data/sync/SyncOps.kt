@@ -46,7 +46,7 @@ object OutboxKinds {
     const val ANNOTATION_UPDATE = "annotation_update"
     const val ANNOTATION_DELETE = "annotation_delete"
 
-    // The Journal (ADR 0023). Clippings are their own lane of the queue ([Outbox.CLIPPING_KINDS]).
+    // The Journal (ADR 0023). Clippings are their own lane of the queue ([app.moreader.data.outbox.OutboxGroup]).
     const val CLIPPING_CREATE = "clipping_create"
     const val CLIPPING_UPDATE = "clipping_update"
     const val CLIPPING_DELETE = "clipping_delete"

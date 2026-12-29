@@ -169,6 +169,8 @@ data class OutboxEntity(
      * counts (a position, a review, a folder's order); null for rows that all must go out (listening time).
      */
     @ColumnInfo(name = "dedupe_key") val dedupeKey: String? = null,
+    /** Database version 15: when the server first answered that it could not take this row (Unix milliseconds). */
+    @ColumnInfo(name = "first_failed_at") val firstFailedAt: Long? = null,
 )
 
 // ---- Database version 4 (phase 7): what the UI needs offline, mirrored from the server (ADR 0015). ----

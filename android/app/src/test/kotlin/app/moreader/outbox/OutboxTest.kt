@@ -163,23 +163,14 @@ class OutboxTest {
             assertEquals(listOf("p3", "p4", "p5"), seen)
         }
 
-    @Test fun `rows older than a month are forgotten`() =
+    @Test fun `a row is sent however long the phone was offline`() =
         runBlocking {
             val box = outbox()
             box.enqueue(1, 7, "test", "old")
-            now += Outbox.MAX_AGE_MS + 1
+            now += 100L * 24 * 60 * 60 * 1000
             box.enqueue(1, 7, "test", "new")
             box.drain(target())
-            assertEquals(listOf("new"), seen)
-        }
-
-    @Test fun `a position is never forgotten for its age`() =
-        runBlocking {
-            val box = outbox()
-            box.enqueue(1, 7, "progress_put", "page 80")
-            now += Outbox.MAX_AGE_MS + 1
-            box.drain(target())
-            assertEquals(1, db.outbox().countAll())
+            assertEquals(listOf("old", "new"), seen)
         }
 
     @Test fun `clear forgets everything`() =
