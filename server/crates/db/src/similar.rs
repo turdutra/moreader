@@ -411,7 +411,7 @@ pub struct Shelf {
 pub async fn shelves(db: &Db, access: &Access) -> Result<Vec<Shelf>> {
     let sql = format!(
         "SELECT w.id, w.title, w.series_id, s.name AS series_name, w.series_index, w.genres, w.tags
-         FROM works w LEFT JOIN series s ON s.id = w.series_id WHERE {}",
+         FROM works w INDEXED BY works_shelf LEFT JOIN series s ON s.id = w.series_id WHERE {}",
         shown_sql(access)
     );
     let mut works: Vec<Shelf> = sqlx::query_as(sqlx::AssertSqlSafe(sql))

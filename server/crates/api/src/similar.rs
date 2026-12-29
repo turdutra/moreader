@@ -11,7 +11,9 @@ use db::comics::Target;
 use db::similar::{Book, Shelf};
 use domain::link::{BookKey, fold, lookup_keys};
 use domain::manga;
-use domain::similar::{Limits, ReadUpTo, Seed, Shelved, is_next_volume, neighbours, recommend};
+use domain::similar::{
+    Limits, ReadUpTo, Seed, Shelved, TraitNames, is_next_volume, neighbours, recommend,
+};
 use metadata::providers::anilist::Recommendation;
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -242,8 +244,14 @@ async fn comics_of<'a>(
     let ids = db::comics::comic_ids(db).await?;
     let comics: Vec<&Shelf> = shelves.iter().filter(|s| ids.contains(&s.id)).collect();
     let mut by_title: HashMap<String, Vec<&Shelf>> = HashMap::new();
+    let mut keys: HashMap<i64, String> = HashMap::new();
     for shelf in &comics {
-        by_title.entry(series_key(shelf)).or_default().push(shelf);
+        // The volumes of a series have one key.
+        let key = match shelf.series_id {
+            Some(id) => keys.entry(id).or_insert_with(|| series_key(shelf)).clone(),
+            None => series_key(shelf),
+        };
+        by_title.entry(key).or_default().push(shelf);
     }
     for volumes in by_title.values_mut() {
         volumes.sort_by(|a, b| {
@@ -323,8 +331,15 @@ async fn similar_comics(
 ) -> Result<SimilarBooks, ApiError> {
     let matcher = state.matcher().ok_or_else(access::no_such_work)?;
     let known = matcher.comic_similar(target, unix_now()).await?;
-    let shelves = db::similar::shelves(&state.db, access).await?;
-    let comics = comics_of(&state.db, access.user_id, &shelves).await?;
+    let loaded;
+    let shelves = match whole {
+        Some(whole) => &whole.shelves,
+        None => {
+            loaded = db::similar::shelves(&state.db, access).await?;
+            &loaded
+        }
+    };
+    let comics = comics_of(&state.db, access.user_id, shelves).await?;
     let own = db::comics::works(&state.db, target).await?;
     let own_key = db::comics::title_of(&state.db, target)
         .await?
@@ -378,12 +393,8 @@ async fn similar_comics(
             });
         }
     }
-    let catalog: Vec<Shelved> = shelves
-        .iter()
-        .filter(|s| comics.ids.contains(&s.id))
-        .map(shelved)
-        .collect();
-    let ids = library_guess(state, id, whole, catalog).await?;
+    let comics = shelves.iter().filter(|s| comics.ids.contains(&s.id));
+    let ids = library_guess(state, id, whole, comics).await?;
     let mut works = work_items(state, access, &ids).await?;
     Ok(SimilarBooks {
         status: status(known.pending),
@@ -396,19 +407,15 @@ async fn similar_comics(
     })
 }
 
-/// The library as the ranking compares it.
-fn shelved(shelf: &Shelf) -> Shelved {
+/// The library as the ranking compares it. Books that are compared need the same `names`.
+fn shelved(names: &mut TraitNames, shelf: &Shelf) -> Shelved {
     let list = |json: &str| serde_json::from_str::<Vec<String>>(json).unwrap_or_default();
     Shelved {
         id: shelf.id,
         series: shelf.series_id,
         index: shelf.series_index,
         authors: shelf.authors.clone(),
-        traits: list(&shelf.genres)
-            .iter()
-            .chain(&list(&shelf.tags))
-            .map(|t| t.to_lowercase())
-            .collect(),
+        traits: names.traits(list(&shelf.genres).iter().chain(&list(&shelf.tags))),
     }
 }
 
@@ -516,28 +523,15 @@ pub(crate) async fn similar_to_series(
     let rows = db::series::works(db, access, id, true).await?;
     let first = rows.first().ok_or_else(no_such)?.work.id;
     let shelves = db::similar::shelves(db, access).await?;
-    let mut volumes: Vec<Shelved> = shelves
-        .iter()
-        .filter(|s| s.series_id == Some(id))
-        .map(shelved)
-        .collect();
-    if volumes.is_empty() {
-        volumes.push(own_shelf(db, first).await?);
-    }
-    let mut this = Shelved::default();
-    for volume in volumes {
-        this.authors.extend(volume.authors);
-        this.traits.extend(volume.traits);
-    }
     let whole = Whole {
         works: rows.iter().map(|w| w.work.id).collect(),
         id,
         name: fold(&series.name),
-        this,
         series_of: shelves
             .iter()
             .filter_map(|s| Some((s.id, s.series_id?)))
             .collect(),
+        shelves,
     };
     Ok(Json(similar_to(&state, access, first, Some(&whole)).await?))
 }
@@ -548,27 +542,48 @@ struct Whole {
     works: HashSet<i64>,
     /// Folded.
     name: String,
-    /// What its volumes are about and by whom, together.
-    this: Shelved,
+    /// The books that may be offered.
+    shelves: Vec<Shelf>,
     /// The series of each work that may be offered.
     series_of: HashMap<i64, i64>,
 }
 
-/// What the library itself has like the work `id`, or like the series.
+/// What the library itself (`shelves`, the ones to choose from) has like the work `id`, or like
+/// the series.
 async fn library_guess(
     state: &AppState,
     id: i64,
     whole: Option<&Whole>,
-    catalog: Vec<Shelved>,
+    shelves: impl IntoIterator<Item = &Shelf>,
 ) -> Result<Vec<i64>, ApiError> {
+    let mut names = TraitNames::default();
+    let catalog: Vec<Shelved> = shelves
+        .into_iter()
+        .map(|s| shelved(&mut names, s))
+        .collect();
     let Some(whole) = whole else {
         // The book itself may be hidden, and so not among them.
         let this = match catalog.iter().find(|s| s.id == id) {
             Some(s) => s.clone(),
-            None => own_shelf(&state.db, id).await?,
+            None => shelved(&mut names, &own_shelf(&state.db, id).await?),
         };
         return Ok(neighbours(&this, &catalog, MAX_LIBRARY));
     };
+    // What its volumes are about and by whom, together.
+    let mut volumes: Vec<Shelved> = whole
+        .shelves
+        .iter()
+        .filter(|s| s.series_id == Some(whole.id))
+        .map(|s| shelved(&mut names, s))
+        .collect();
+    if volumes.is_empty() {
+        volumes.push(shelved(&mut names, &own_shelf(&state.db, id).await?));
+    }
+    let mut this = Shelved::default();
+    for volume in volumes {
+        this.authors.extend(volume.authors);
+        this.traits.extend(&volume.traits);
+    }
     // Every other series is there by its first volume.
     let mut firsts: HashMap<i64, Shelved> = HashMap::new();
     let mut others = Vec::new();
@@ -588,7 +603,7 @@ async fn library_guess(
         }
     }
     others.extend(firsts.into_values());
-    Ok(neighbours(&whole.this, &others, MAX_LIBRARY))
+    Ok(neighbours(&this, &others, MAX_LIBRARY))
 }
 
 /// Books like the work `id`; with `whole`, like the series it stands for.
@@ -620,9 +635,15 @@ async fn similar_to(
         }
     }
     let Some((books, found)) = listed else {
-        let shelves = db::similar::shelves(&state.db, access).await?;
-        let catalog: Vec<Shelved> = shelves.iter().map(shelved).collect();
-        let ids = library_guess(state, id, whole, catalog).await?;
+        let loaded;
+        let shelves = match whole {
+            Some(whole) => &whole.shelves,
+            None => {
+                loaded = db::similar::shelves(&state.db, access).await?;
+                &loaded
+            }
+        };
+        let ids = library_guess(state, id, whole, shelves).await?;
         let mut works = work_items(state, access, &ids).await?;
         return Ok(SimilarBooks {
             status: status(known.pending),
@@ -693,11 +714,11 @@ fn of_library(work: WorkSummary) -> SimilarBook {
 }
 
 /// The comparison data of a work the user may open but that is not offered to them (hidden).
-async fn own_shelf(db: &db::Db, id: i64) -> Result<Shelved, ApiError> {
+async fn own_shelf(db: &db::Db, id: i64) -> Result<Shelf, ApiError> {
     let found = db::works::get(db, id)
         .await?
         .ok_or_else(access::no_such_work)?;
-    Ok(shelved(&Shelf {
+    Ok(Shelf {
         id,
         title: String::new(),
         series_id: found.work.series_id,
@@ -711,7 +732,7 @@ async fn own_shelf(db: &db::Db, id: i64) -> Result<Shelved, ApiError> {
             .filter(|c| c.role == db::ContributorRole::Author)
             .map(|c| c.author_id)
             .collect(),
-    }))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -743,7 +764,8 @@ pub(crate) async fn recommendations(
         }));
     }
     let shelves = db::similar::shelves(&state.db, access).await?;
-    let catalog: Vec<Shelved> = shelves.iter().map(shelved).collect();
+    let mut names = TraitNames::default();
+    let catalog: Vec<Shelved> = shelves.iter().map(|s| shelved(&mut names, s)).collect();
     let comics = comics_of(&state.db, user.id, &shelves).await?;
     let comic_catalog: Vec<Shelved> = catalog
         .iter()
@@ -812,10 +834,12 @@ pub(crate) async fn recommendations(
     // The next unread volume the library has, by series.
     let mut first_unread: HashMap<String, f64> = HashMap::new();
     let mut series_of: HashMap<Key, (String, Option<f64>)> = HashMap::new();
+    let mut folded: HashMap<i64, String> = HashMap::new();
     for shelf in &shelves {
-        let Some(name) = shelf.series_name.as_deref().map(fold) else {
+        let (Some(id), Some(name)) = (shelf.series_id, &shelf.series_name) else {
             continue;
         };
+        let name = folded.entry(id).or_insert_with(|| fold(name)).clone();
         series_of.insert(Key::Work(shelf.id), (name.clone(), shelf.series_index));
         if let Some(index) = shelf.series_index
             && !done.contains(&shelf.id)

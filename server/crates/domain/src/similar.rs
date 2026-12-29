@@ -1,8 +1,60 @@
 //! Similar books and recommendations (ADR 0027): the pure ranking. Looking books up is the
 //! callers' business.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+
+/// Genres and tags as numbers, which compare faster than words and take less room: a whole library
+/// is compared with a book. Only traits of one `TraitNames` can be compared.
+#[derive(Debug, Default)]
+pub struct TraitNames(HashMap<String, u32>);
+
+impl TraitNames {
+    /// The genres and tags of a book, without regard to case.
+    pub fn traits<S: AsRef<str>>(&mut self, names: impl IntoIterator<Item = S>) -> Traits {
+        let mut traits = Traits::default();
+        for name in names {
+            let next = u32::try_from(self.0.len()).unwrap_or(u32::MAX);
+            let number = *self.0.entry(name.as_ref().to_lowercase()).or_insert(next);
+            traits.insert(number);
+        }
+        traits
+    }
+}
+
+/// The genres and tags of a book: each once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Traits(Vec<u32>); // ascending
+
+impl Traits {
+    fn insert(&mut self, number: u32) {
+        if let Err(at) = self.0.binary_search(&number) {
+            self.0.insert(at, number);
+        }
+    }
+
+    pub fn extend(&mut self, other: &Traits) {
+        for &number in &other.0 {
+            self.insert(number);
+        }
+    }
+
+    /// How many both have.
+    fn shared(&self, other: &Traits) -> usize {
+        let (mut a, mut b) = (self.0.as_slice(), other.0.as_slice());
+        let mut shared = 0;
+        while let (Some(x), Some(y)) = (a.first(), b.first()) {
+            shared += usize::from(x == y);
+            if x <= y {
+                a = &a[1..];
+            }
+            if y <= x {
+                b = &b[1..];
+            }
+        }
+        shared
+    }
+}
 
 /// What two books of the library are compared by.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -11,8 +63,7 @@ pub struct Shelved {
     pub series: Option<i64>,
     pub index: Option<f64>,
     pub authors: Vec<i64>,
-    /// Genres and tags, folded.
-    pub traits: BTreeSet<String>,
+    pub traits: Traits,
 }
 
 /// How many genres or tags two books must share: a single common one says too little.
@@ -26,7 +77,7 @@ pub fn neighbours(of: &Shelved, catalog: &[Shelved], limit: usize) -> Vec<i64> {
         if other.id == of.id {
             continue;
         }
-        let shared = of.traits.intersection(&other.traits).count();
+        let shared = of.traits.shared(&other.traits);
         if of.series.is_some() && other.series == of.series {
             let index = other.index.unwrap_or(f64::MAX);
             let later = of.index.is_none_or(|at| index > at);
@@ -184,18 +235,27 @@ pub fn recommend<K: Clone + Eq + Hash + Ord>(
 mod tests {
     use super::*;
 
-    fn book(id: i64, series: Option<(i64, f64)>, authors: &[i64], traits: &[&str]) -> Shelved {
-        Shelved {
-            id,
-            series: series.map(|s| s.0),
-            index: series.map(|s| s.1),
-            authors: authors.to_vec(),
-            traits: traits.iter().map(|t| (*t).to_owned()).collect(),
-        }
+    #[test]
+    fn traits_are_a_set_without_regard_to_case() {
+        let mut names = TraitNames::default();
+        let mut a = names.traits(["War", "Ficção", "war", "gods"]);
+        let b = names.traits(["FICÇÃO", "zen", "Gods"]);
+        assert_eq!((a.0.len(), a.shared(&b), b.shared(&a)), (3, 2, 2));
+        assert_eq!(a.shared(&Traits::default()), 0);
+        a.extend(&b);
+        assert_eq!((a.0.len(), a.shared(&b)), (4, 3));
     }
 
     #[test]
     fn the_series_comes_first_then_the_author_then_two_shared_traits() {
+        let mut names = TraitNames::default();
+        let mut book = |id, series: Option<(i64, f64)>, authors: &[i64], traits: &[&str]| Shelved {
+            id,
+            series: series.map(|s| s.0),
+            index: series.map(|s| s.1),
+            authors: authors.to_vec(),
+            traits: names.traits(traits),
+        };
         let of = book(1, Some((7, 2.0)), &[1], &["fantasy", "war", "gods"]);
         let catalog = [
             of.clone(),
