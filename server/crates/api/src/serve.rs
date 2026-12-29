@@ -52,34 +52,47 @@ impl From<ResolveError> for ApiError {
     }
 }
 
-/// The real, canonical path of the regular file `relative` under `canonical_root`.
-///
-/// `relative` must be a plain relative path: only normal components, so no `..`, no leading `/`,
-/// no `.` and no empty path. The result is canonicalised (symlinks resolved) and must still be
-/// inside `canonical_root`; a symlink that points elsewhere gives [`ResolveError::Outside`].
+/// Is `relative` a plain relative path: only normal components, so no `..`, no leading `/`, no `.`
+/// and not empty?
+fn is_plain(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.contains('\0')
+        && Path::new(relative)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// The canonical path of `relative` (see [`is_plain`]) under `canonical_root`: symlinks are
+/// resolved and the result must still be inside; a symlink that points elsewhere gives
+/// [`ResolveError::Outside`].
 ///
 /// This is a check *before* opening: the path can change between this call and the `open`, which
 /// is why [`open_in_root`] is the only way in: it checks again on the opened file.
-async fn resolve_in_canonical_root(root: &Path, relative: &str) -> Result<PathBuf, ResolveError> {
-    if relative.is_empty()
-        || relative.contains('\0')
-        || !Path::new(relative)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-    {
+fn resolve(canonical_root: &Path, relative: &str) -> Result<PathBuf, ResolveError> {
+    if !is_plain(relative) {
         return Err(ResolveError::Outside);
     }
-    let full = tokio::fs::canonicalize(root.join(relative))
-        .await
-        .map_err(io_error)?;
-    if !full.starts_with(root) {
+    let full = std::fs::canonicalize(canonical_root.join(relative)).map_err(io_error)?;
+    if !full.starts_with(canonical_root) {
         return Err(ResolveError::Outside);
-    }
-    let meta = tokio::fs::metadata(&full).await.map_err(io_error)?;
-    if !meta.is_file() {
-        return Err(ResolveError::Missing);
     }
     Ok(full)
+}
+
+/// [`open_in_root`], for code that may block.
+pub(crate) fn open_in_root_blocking(
+    root: &Path,
+    relative: &str,
+) -> Result<std::fs::File, ResolveError> {
+    let root = std::fs::canonicalize(root).map_err(io_error)?;
+    let full = resolve(&root, relative)?;
+    // Not opened when it is something else: opening a FIFO would wait for a writer.
+    if !std::fs::metadata(&full).map_err(io_error)?.is_file() {
+        return Err(ResolveError::Missing);
+    }
+    let file = std::fs::File::open(&full).map_err(io_error)?;
+    verify_opened(&file, &root)?;
+    Ok(file)
 }
 
 /// Open the regular file `relative` under `root` for serving, safely against symlink swaps.
@@ -93,11 +106,10 @@ async fn resolve_in_canonical_root(root: &Path, relative: &str) -> Result<PathBu
 /// file is refused rather than served unchecked. On systems without `/proc` only the pre-check
 /// applies.
 pub(crate) async fn open_in_root(root: &Path, relative: &str) -> Result<File, ResolveError> {
-    let root = tokio::fs::canonicalize(root).await.map_err(io_error)?;
-    let full = resolve_in_canonical_root(&root, relative).await?;
-    let file = File::open(&full).await.map_err(io_error)?;
-    verify_opened(&file, &root).await?;
-    Ok(file)
+    let (root, relative) = (root.to_owned(), relative.to_owned());
+    // One trip to the blocking threads for all the steps.
+    let file = blocking(move || open_in_root_blocking(&root, &relative)).await?;
+    Ok(File::from_std(file))
 }
 
 /// The canonical path of the folder `relative` under `root` (a comic made of loose images), with
@@ -108,32 +120,31 @@ pub(crate) async fn resolve_dir_in_root(
     root: &Path,
     relative: &str,
 ) -> Result<PathBuf, ResolveError> {
-    let root = tokio::fs::canonicalize(root).await.map_err(io_error)?;
-    if relative.is_empty()
-        || relative.contains('\0')
-        || !Path::new(relative)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-    {
-        return Err(ResolveError::Outside);
-    }
-    let full = tokio::fs::canonicalize(root.join(relative))
+    let (root, relative) = (root.to_owned(), relative.to_owned());
+    blocking(move || {
+        let root = std::fs::canonicalize(root).map_err(io_error)?;
+        let full = resolve(&root, &relative)?;
+        if !std::fs::metadata(&full).map_err(io_error)?.is_dir() {
+            return Err(ResolveError::Missing);
+        }
+        Ok(full)
+    })
+    .await
+}
+
+/// Run file system work on a blocking thread.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ResolveError> + Send + 'static,
+) -> Result<T, ResolveError> {
+    tokio::task::spawn_blocking(work)
         .await
-        .map_err(io_error)?;
-    if !full.starts_with(&root) {
-        return Err(ResolveError::Outside);
-    }
-    let meta = tokio::fs::metadata(&full).await.map_err(io_error)?;
-    if !meta.is_dir() {
-        return Err(ResolveError::Missing);
-    }
-    Ok(full)
+        .unwrap_or_else(|e| Err(ResolveError::Io(std::io::Error::other(e))))
 }
 
 /// The check on an opened file that [`open_in_root`] makes (separate so tests can call it on a
 /// file that was opened "too late").
-async fn verify_opened(file: &File, canonical_root: &Path) -> Result<(), ResolveError> {
-    let meta = file.metadata().await.map_err(io_error)?;
+fn verify_opened(file: &std::fs::File, canonical_root: &Path) -> Result<(), ResolveError> {
+    let meta = file.metadata().map_err(io_error)?;
     if !meta.is_file() {
         return Err(ResolveError::Missing);
     }
@@ -398,28 +409,26 @@ mod tests {
     async fn a_file_that_was_swapped_for_an_outside_one_after_the_precheck_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let canonical_root = tokio::fs::canonicalize(root.path()).await.unwrap();
+        let canonical_root = std::fs::canonicalize(root.path()).unwrap();
         std::fs::write(root.path().join("book.txt"), "mine").unwrap();
         std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
 
         // 1. The pre-check passes.
-        let full = resolve_in_canonical_root(&canonical_root, "book.txt")
-            .await
-            .unwrap();
+        let full = resolve(&canonical_root, "book.txt").unwrap();
         // 2. Swap: the path now leads outside.
         std::fs::remove_file(&full).unwrap();
         std::os::unix::fs::symlink(outside.path().join("secret.txt"), &full).unwrap();
         // 3. The open follows the symlink; the check on the opened file refuses it.
-        let file = File::open(&full).await.unwrap();
+        let file = std::fs::File::open(&full).unwrap();
         assert!(matches!(
-            verify_opened(&file, &canonical_root).await,
+            verify_opened(&file, &canonical_root),
             Err(ResolveError::Outside)
         ));
         // And a file that really is inside passes.
         std::fs::remove_file(&full).unwrap();
         std::fs::write(&full, "again").unwrap();
-        let file = File::open(&full).await.unwrap();
-        verify_opened(&file, &canonical_root).await.unwrap();
+        let file = std::fs::File::open(&full).unwrap();
+        verify_opened(&file, &canonical_root).unwrap();
     }
 
     fn part(start: u64, end: u64) -> RangeRequest {

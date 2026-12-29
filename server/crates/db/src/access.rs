@@ -26,8 +26,8 @@
 //! A work whose last file was purged, but that somebody has a read, review or clipping of, stays
 //! (`works.gone_at`). It is in **no catalogue**, for admins neither: [`Access::work_cond`] leaves
 //! it out. Only who keeps something on it sees it, and only through queries about their own
-//! reads, reviews and clippings, which use [`Access::own_work_cond`] (and
-//! [`Access::synced_work_cond`] for the changes feed). The library and age rules still apply,
+//! reads, reviews and clippings, which use [`Access::own_work_cond`] (or `kept_row_cond`, when
+//! the row at hand is what they keep). The library and age rules still apply,
 //! the former to the libraries its files were in.
 //!
 //! # The trash (ADR 0030)
@@ -251,23 +251,23 @@ impl Access {
         format!("({})", parts.join(" AND "))
     }
 
-    /// The gone works (`w`), or those in the trash, this user keeps something on; `tombstones`: deleted rows count too.
-    fn kept_cond(&self, w: &str, tombstones: bool) -> String {
+    /// The user keeps something on the work `w`.
+    fn keeps_sql(&self, w: &str) -> String {
         let user = self.user_id;
-        let live = if tombstones {
-            ""
-        } else {
-            " AND k.deleted_at IS NULL"
-        };
         let keeps = ["reads", "reviews", "clippings"]
             .map(|table| {
                 format!(
                     "EXISTS (SELECT 1 FROM {table} k WHERE k.user_id = {user} \
-                     AND k.work_id = {w}.id{live})"
+                     AND k.work_id = {w}.id AND k.deleted_at IS NULL)"
                 )
             })
             .join(" OR ");
-        let mut parts = vec![gone_sql(w), format!("({keeps})")];
+        format!("({keeps})")
+    }
+
+    /// The gone works (`w`), or those in the trash, that satisfy `keeps` and that this user may see.
+    fn gone_cond(&self, w: &str, keeps: String) -> String {
+        let mut parts = vec![gone_sql(w), keeps];
         if let Some(list) = self.library_list() {
             parts.push(if list.is_empty() {
                 "0".to_owned()
@@ -289,13 +289,26 @@ impl Access {
     /// For queries about the user's **own** reads, reviews and clippings, never for a
     /// catalogue: the works of [`Self::work_cond`], and the gone ones they keep something on.
     pub fn own_work_cond(&self, w: &str) -> String {
-        format!("({} OR {})", self.work_cond(w), self.kept_cond(w, false))
+        let gone = self.gone_cond(w, self.keeps_sql(w));
+        format!("({} OR {gone})", self.work_cond(w))
     }
 
-    /// [`Self::own_work_cond`] for the changes feed: a deleted row still counts, so that the
-    /// deletion reaches offline devices.
-    pub fn synced_work_cond(&self, w: &str) -> String {
-        format!("({} OR {})", self.work_cond(w), self.kept_cond(w, true))
+    /// Of the reads, reviews or clippings of this user (the rows aliased `k`), those whose work
+    /// they may see: [`Self::own_work_cond`] where that they keep something on it is settled, by the
+    /// row itself. For a user without limits so is the rest: the work is in the catalogue, gone, or
+    /// in the trash, and `works` is not looked at.
+    ///
+    /// In the changes feed the rows may be deleted ones: they count, so that the deletion reaches
+    /// offline devices.
+    pub(crate) fn kept_row_cond(&self, k: &str) -> String {
+        if self.is_unrestricted() {
+            return "1".to_owned();
+        }
+        let gone = self.gone_cond("kw", "1".to_owned());
+        format!(
+            "EXISTS (SELECT 1 FROM works kw WHERE kw.id = {k}.work_id AND ({} OR {gone}))",
+            self.work_cond("kw")
+        )
     }
 
     /// A boolean SQL expression: may the user use the library whose id is in the column `col`?
@@ -316,6 +329,15 @@ impl Access {
             "1" => live,
             cond => format!("({live} AND {cond})"),
         }
+    }
+
+    /// [`Self::item_cond`] for the items of a work that the same query holds to
+    /// [`Self::work_cond`]: the age rating is the work's, so it is not looked up again.
+    pub(crate) fn item_of_visible_work_cond(&self, i: &str) -> String {
+        format!(
+            "({i}.trashed_at IS NULL AND {})",
+            self.library_cond(&format!("{i}.library_id"))
+        )
     }
 
     /// [`Self::item_cond`] for what the user did with an item (positions, clippings, listening):
@@ -345,9 +367,19 @@ impl Access {
     /// A boolean SQL expression: the work aliased `w` is not hidden by this user (ADR 0014:
     /// hiding is a convenience, not a security boundary).
     pub fn not_hidden_cond(&self, w: &str) -> String {
+        // A list that does not depend on `w`: SQLite makes it once, not once per work.
         format!(
-            "NOT EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {} \
-             AND hw.work_id = {w}.id AND hw.deleted_at IS NULL)",
+            "({w}.id NOT IN (SELECT hw.work_id FROM hidden_works hw WHERE hw.user_id = {} \
+             AND hw.deleted_at IS NULL))",
+            self.user_id
+        )
+    }
+
+    /// The opposite of [`Self::not_hidden_cond`]: the user hid the work aliased `w`.
+    pub(crate) fn hidden_cond(&self, w: &str) -> String {
+        format!(
+            "{w}.id IN (SELECT hw.work_id FROM hidden_works hw WHERE hw.user_id = {} \
+             AND hw.deleted_at IS NULL)",
             self.user_id
         )
     }
@@ -358,12 +390,14 @@ impl Access {
     /// security boundary: the work still opens by id.
     pub fn not_in_hidden_library_cond(&self, w: &str) -> String {
         let user = self.user_id;
+        // Most users untick nothing, which SQLite finds out once; the rest is asked per work.
         format!(
-            "NOT (EXISTS (SELECT 1 FROM items hi JOIN user_hidden_libraries hl \
+            "(NOT EXISTS (SELECT 1 FROM user_hidden_libraries WHERE user_id = {user}) OR \
+             NOT (EXISTS (SELECT 1 FROM items hi JOIN user_hidden_libraries hl \
              ON hl.library_id = hi.library_id AND hl.user_id = {user} WHERE hi.work_id = {w}.id) \
              AND NOT EXISTS (SELECT 1 FROM items vi WHERE vi.work_id = {w}.id AND {visible} \
              AND vi.library_id NOT IN (SELECT library_id FROM user_hidden_libraries \
-             WHERE user_id = {user})))",
+             WHERE user_id = {user}))))",
             visible = self.item_cond("vi"),
         )
     }
@@ -636,5 +670,84 @@ mod tests {
                 == format!("(w.gone_at IS NULL AND w.id NOT IN ({ALL_TRASHED}) AND 0)")
         );
         assert!(a.not_hidden_cond("x").contains("hw.user_id = 7"));
+    }
+
+    /// `kept_row_cond` is a shorter `own_work_cond` for rows that are what the user keeps, and
+    /// `item_of_visible_work_cond` a shorter `item_cond` for the items of visible works: over works
+    /// in every state and users with every kind of limit they must pick the same rows.
+    #[tokio::test]
+    async fn the_short_conditions_agree_with_the_full_ones() {
+        let db = Db::open_in_memory().await.unwrap();
+        for sql in [
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'me', '', 'user'), (2, 'other', '', 'user')",
+            "INSERT INTO libraries (id, name, root) VALUES (1, 'A', '/a'), (2, 'B', '/b')",
+            // Works 1 to 96: every mix of rating (4), state (4) and library (3), twice.
+            "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 96)
+             INSERT INTO works (id, title, age_rating, gone_at)
+             SELECT i, 'w', CASE i % 4 WHEN 0 THEN 'Teen' WHEN 1 THEN 'Adults Only 18+' WHEN 2 THEN 'odd' END,
+                 CASE WHEN i / 4 % 4 = 0 THEN 1 END FROM works RIGHT JOIN n",
+            // States: 0 gone, 1 there, 2 in the trash, 3 one format in the trash.
+            "INSERT INTO items (id, library_id, work_id, kind, root_path, trashed_at)
+             SELECT id, 1 + (id / 16 % 3 = 1), id, 'epub', 'e' || id, CASE WHEN id / 4 % 4 = 2 THEN 1 END
+             FROM works WHERE gone_at IS NULL
+             UNION ALL SELECT id + 100, 1 + (id / 16 % 3 <> 2), id, 'pdf', 'p' || id, 1
+             FROM works WHERE id / 4 % 4 = 3",
+            "INSERT INTO gone_work_libraries SELECT id, 1 + (id / 16 % 3 = 1) FROM works WHERE id / 4 % 4 = 0",
+            "UPDATE works SET gone_at = 1 WHERE id / 4 % 4 = 0",
+            "INSERT INTO reads (user_id, work_id, status, deleted_at)
+             SELECT 1, id, 'reading', CASE WHEN id % 5 = 0 THEN 1 END FROM works WHERE id % 3 > 0
+             UNION ALL SELECT 2, id, 'reading', NULL FROM works",
+            "INSERT INTO reviews (user_id, work_id, rating_half_stars, deleted_at)
+             SELECT 1, id, 8, CASE WHEN id % 7 = 0 THEN 1 END FROM works WHERE id % 2 = 0",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let open = Access::unrestricted(1);
+        let mut limits = vec![open.clone(), Access::admin(1)];
+        for libraries in [None, Some(vec![]), Some(vec![1]), Some(vec![1, 2])] {
+            for (max_age_rank, allow_unrated) in [(None, true), (Some(4), true), (Some(4), false)] {
+                limits.push(Access {
+                    libraries: libraries.clone(),
+                    max_age_rank,
+                    allow_unrated,
+                    ..open.clone()
+                });
+            }
+        }
+        let ids = async |sql: String| -> Vec<i64> {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_all(db.pool())
+                .await
+                .unwrap()
+        };
+        let mut sizes = std::collections::BTreeSet::new();
+        for access in limits {
+            for table in ["reads", "reviews"] {
+                let kept = async |cond: String| {
+                    ids(format!(
+                        "SELECT r.work_id FROM {table} r JOIN works w ON w.id = r.work_id
+                         WHERE r.user_id = 1 AND r.deleted_at IS NULL AND {cond} ORDER BY 1"
+                    ))
+                    .await
+                };
+                let full = kept(access.own_work_cond("w")).await;
+                assert_eq!(kept(access.kept_row_cond("r")).await, full, "{access:?}");
+                sizes.insert(full.len());
+            }
+            let items = async |cond: String| {
+                ids(format!(
+                    "SELECT i.id FROM works w JOIN items i ON i.work_id = w.id
+                     WHERE {} AND {cond} ORDER BY 1",
+                    access.work_cond("w")
+                ))
+                .await
+            };
+            assert_eq!(
+                items(access.item_of_visible_work_cond("i")).await,
+                items(access.item_cond("i")).await,
+                "{access:?}"
+            );
+        }
+        assert!(sizes.len() > 6, "the limits make a difference: {sizes:?}");
     }
 }

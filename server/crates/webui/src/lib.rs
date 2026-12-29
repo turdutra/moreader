@@ -11,17 +11,21 @@
 //! - `/_app/...` that does not exist: plain `404` (a stale client must not receive HTML as JS).
 //! - any other path: `index.html`, so client-side routes like `/login` survive a reload.
 //!
+//! The web build puts a Brotli and a gzip copy next to the files that shrink (`app.js.br`, see
+//! `precompress` in `web/vite.config.ts`): a browser that accepts one gets it instead.
+//!
 //! The request path is percent-decoded before the lookup; a decoded path with a `..` segment or a
 //! NUL byte is `400`. Dotfiles and `*.map` source maps are not embedded.
 //!
 //! [`with_security_headers`] adds the security headers to every response of the whole server
-//! (API and web); see ADR 0009.
+//! (API and web); see ADR 0009. [`with_compression`] compresses what the API answers (ADR 0031).
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::{
     Router,
+    body::{self, Body, Bytes, HttpBody},
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
@@ -137,14 +141,14 @@ async fn handle<A: Assets>(
     };
 
     if let Some(asset) = assets.get(wanted) {
-        return respond(asset, cache_control(wanted), &headers);
+        return respond(&*assets, wanted, asset, cache_control(wanted), &headers);
     }
     if wanted.starts_with("_app/") {
         return StatusCode::NOT_FOUND.into_response();
     }
     // A client-side route (/login, /books/42, ...): the SPA decides what to show.
     match assets.get("index.html") {
-        Some(index) => respond(index, "no-cache", &headers),
+        Some(index) => respond(&*assets, "index.html", index, "no-cache", &headers),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -169,9 +173,52 @@ fn cache_control(path: &str) -> &'static str {
     }
 }
 
-fn respond(asset: Asset, cache: &'static str, request_headers: &HeaderMap) -> Response {
-    let etag = format!("\"{}\"", asset.etag);
+/// The compressed copies a file may have: the suffix of its name and the `Content-Encoding`. The
+/// smallest first.
+const PACKED: [(&str, &str); 2] = [("br", "br"), ("gz", "gzip")];
+
+/// Does an `Accept-Encoding` value accept `coding`? Only when it names it: `*` is not enough, and
+/// `;q=0` refuses it.
+fn accepts(value: &str, coding: &str) -> bool {
+    value.split(',').any(|part| {
+        let mut words = part.split(';').map(str::trim);
+        words
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(coding))
+            && !words.any(|w| {
+                w.strip_prefix("q=")
+                    .is_some_and(|q| q.parse::<f32>().is_ok_and(|q| q <= 0.0))
+            })
+    })
+}
+
+/// Answer with the file `asset` found at `path`, compressed if there is such a copy and the
+/// browser takes it.
+fn respond(
+    assets: &impl Assets,
+    path: &str,
+    mut asset: Asset,
+    cache: &'static str,
+    request_headers: &HeaderMap,
+) -> Response {
     let provides_csp = is_html(&asset.content_type) && has_meta_csp(&asset.data);
+    let accepted = request_headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let mut encoding = None;
+    for (suffix, coding) in PACKED {
+        if accepts(accepted, coding)
+            && let Some(packed) = assets.get(&format!("{path}.{suffix}"))
+        {
+            // Its own content, so its own `ETag`; the type is that of the file.
+            asset.data = packed.data;
+            asset.etag = packed.etag;
+            encoding = Some(coding);
+            break;
+        }
+    }
+    let etag = format!("\"{}\"", asset.etag);
     let mut response = if request_headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -179,10 +226,21 @@ fn respond(asset: Asset, cache: &'static str, request_headers: &HeaderMap) -> Re
     {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        let body: Vec<u8> = asset.data.into_owned();
-        body.into_response()
+        // The embedded files are part of the program: they are sent from there, not copied.
+        let body = match asset.data {
+            Cow::Borrowed(data) => Bytes::from_static(data),
+            Cow::Owned(data) => Bytes::from(data),
+        };
+        let mut response = body.into_response();
+        if let Some(coding) = encoding {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static(coding));
+        }
+        response
     };
     let h = response.headers_mut();
+    h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     if let Ok(v) = HeaderValue::from_str(&asset.content_type) {
         h.insert(header::CONTENT_TYPE, v);
     }
@@ -271,6 +329,103 @@ async fn security_headers(request: Request, next: Next) -> Response {
         );
     }
     response
+}
+
+/// Answers smaller than this are sent as they are: they fit in a packet or two anyway.
+const MIN_COMPRESSED: u64 = 1400;
+/// Bigger answers (a first sync, a long selection) are compressed on a blocking thread.
+const MAX_INLINE: usize = 128 * 1024;
+/// Lists shrink to a fifth or less at any level; the higher ones cost more than they save.
+const LEVEL: u32 = 4;
+
+/// Compresses the JSON, feeds and text of `app` with gzip for clients that take it (browsers and
+/// the Android app do). Never a book, a page or a cover: they are compressed already, and a
+/// download needs its `Content-Length` and ranges. Files are told by their validators and streams
+/// by not having a known size; both pass untouched.
+pub fn with_compression(app: Router) -> Router {
+    app.layer(middleware::from_fn(compress))
+}
+
+/// Is this an answer that shrinks and is whole in memory?
+fn is_compressible(response: &Response) -> bool {
+    let h = response.headers();
+    let text = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| {
+            let kind = t.split(';').next().unwrap_or("").trim();
+            kind.starts_with("text/") || kind.ends_with("json") || kind.ends_with("xml")
+        });
+    text && response.status() == StatusCode::OK
+        && [
+            header::ETAG,
+            header::ACCEPT_RANGES,
+            header::CONTENT_ENCODING,
+        ]
+        .iter()
+        .all(|name| !h.contains_key(name))
+        && response
+            .body()
+            .size_hint()
+            .exact()
+            .is_some_and(|size| size >= MIN_COMPRESSED)
+}
+
+fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    let out = Vec::with_capacity(bytes.len() / 4);
+    let mut encoder = flate2::write::GzEncoder::new(out, flate2::Compression::new(LEVEL));
+    encoder.write_all(bytes)?;
+    encoder.finish()
+}
+
+async fn compress(request: Request, next: Next) -> Response {
+    let accepted = request
+        .headers()
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| accepts(v, "gzip"));
+    let mut response = next.run(request).await;
+    if !is_compressible(&response) {
+        return response;
+    }
+    // Whether it is compressed or not depends on the request.
+    response
+        .headers_mut()
+        .append(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if !accepted {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    // One piece, already in memory: nothing is copied here.
+    let bytes = match body::to_bytes(body, usize::MAX).await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::error!(error = %e, "cannot read an answer to compress it");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let packed = if bytes.len() > MAX_INLINE {
+        let whole = bytes.clone(); // a handle to the same bytes
+        tokio::task::spawn_blocking(move || gzip(&whole))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+    } else {
+        gzip(&bytes)
+    };
+    match packed {
+        Ok(packed) => {
+            parts.headers.remove(header::CONTENT_LENGTH);
+            parts
+                .headers
+                .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            Response::from_parts(parts, Body::from(packed))
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot compress an answer");
+            Response::from_parts(parts, Body::from(bytes))
+        }
+    }
 }
 
 #[cfg(test)]

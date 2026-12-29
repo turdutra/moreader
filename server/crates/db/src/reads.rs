@@ -404,10 +404,10 @@ pub async fn for_work(db: &Db, user_id: i64, work_id: i64) -> Result<Vec<Read>> 
 /// (`deleted_at` set), oldest change first. For the sync feed.
 pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<Read>> {
     let reads = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.* FROM reads r JOIN works w ON w.id = r.work_id
+        "SELECT r.* FROM reads r
          WHERE r.user_id = ? AND r.updated_at >= ? AND {}
          ORDER BY r.updated_at, r.id",
-        access.synced_work_cond("w")
+        access.kept_row_cond("r")
     )))
     .bind(access.user_id)
     .bind(since)
@@ -478,10 +478,10 @@ pub async fn list(
          AND (?2 IS NULL OR r.status = ?2)
          AND (?3 IS NULL OR substr({sort_date}, 1, 4) = ?3)
          AND {}",
-        access.own_work_cond("w")
+        access.kept_row_cond("r")
     );
     let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM reads r JOIN works w ON w.id = r.work_id WHERE {where_clause}"
+        "SELECT COUNT(*) FROM reads r WHERE {where_clause}"
     )))
     .bind(user_id)
     .bind(status)
@@ -491,9 +491,10 @@ pub async fn list(
     let rows: Vec<ReadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT r.*, w.title, {gone} AS gone, w.genres, w.language,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover
-         FROM reads r JOIN works w ON w.id = r.work_id
-         WHERE {where_clause}
-         ORDER BY {sort_date} DESC, r.id DESC LIMIT ?4 OFFSET ?5",
+         FROM (SELECT r.* FROM reads r WHERE {where_clause}
+               ORDER BY {sort_date} DESC, r.id DESC LIMIT ?4 OFFSET ?5) r
+         JOIN works w ON w.id = r.work_id
+         ORDER BY {sort_date} DESC, r.id DESC",
         gone = crate::access::gone_sql("w")
     )))
     .bind(user_id)

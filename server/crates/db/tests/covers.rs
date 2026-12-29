@@ -138,8 +138,8 @@ async fn delete_forgets_the_row_and_work_deletion_cascades() {
 fn write_atomic_creates_folders_and_overwrites() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("a/b/file.bin");
-    covers::write_atomic(&dest, b"1").unwrap();
-    covers::write_atomic(&dest, b"22").unwrap();
+    covers::write_atomic(&dest, b"1", covers::Flush::Wait).unwrap();
+    covers::write_atomic(&dest, b"22", covers::Flush::Later).unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), b"22");
     assert_eq!(
         std::fs::read_dir(dest.parent().unwrap()).unwrap().count(),

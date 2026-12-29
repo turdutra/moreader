@@ -3,7 +3,7 @@
 //! do is in the database (`work_match`), so a restart picks up where it stopped, and a work whose
 //! providers all failed waits for its back-off time.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -71,16 +71,21 @@ pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
         return 0;
     }
     let mut done = HashSet::new();
+    // Asked for a few at a time: finding them means looking through all the works that are done.
+    // One that is settled, merged or deleted meanwhile is left alone by `match_work`.
+    let mut due = VecDeque::new();
     loop {
         let now = unix_now();
-        let next = match db::matching::pending_works(&matcher.db, now, 20).await {
-            Ok(ids) => ids.into_iter().find(|id| !done.contains(id)),
-            Err(e) => {
-                tracing::warn!(error = %e, "cannot list the works to match");
-                return done.len();
+        if due.is_empty() {
+            match db::matching::pending_works(&matcher.db, now, 20).await {
+                Ok(ids) => due.extend(ids.into_iter().filter(|id| !done.contains(id))),
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot list the works to match");
+                    return done.len();
+                }
             }
-        };
-        let Some(work_id) = next else {
+        }
+        let Some(work_id) = due.pop_front() else {
             return done.len();
         };
         done.insert(work_id);
@@ -99,6 +104,8 @@ pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
                 attempts,
             }) => tracing::info!(work_id, attempts, retry_at, %error, "matching deferred"),
             Ok(other) => tracing::debug!(work_id, ?other, "nothing to do"),
+            // Merged or deleted since it was listed.
+            Err(crate::Error::NoSuchWork) => tracing::debug!(work_id, "gone meanwhile"),
             Err(e) => {
                 tracing::warn!(work_id, error = %e, "matching failed");
                 record_error(matcher, work_id, &e.to_string(), now).await;

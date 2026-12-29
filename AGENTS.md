@@ -31,6 +31,9 @@ propose a new ADR instead.
   migration that has already been merged.
 - User-visible text lives in `i18n/en.json` and `i18n/pt-BR.json` (run `just i18n`); every change
   ships both languages; see `i18n/README.md` for the syntax and the glossary.
+- Lists of works read the index `works_browse`, never whole works (ADR 0031): a new filter or sort needs its
+  column there (a new migration) or a subquery that does not depend on the work. The plan tests in
+  `db/src/works.rs` fail otherwise: add the new filter to them. Whoever writes a title writes `sort_title`.
 - `domain` does no IO. Providers, the filesystem and the DB stay behind traits or in their own crates.
 - Library folders are read-only by default. The server never writes to, moves or deletes book files, with one
   exception: `ingest::trash` (ADR 0030, a library with `allow_delete`). No other code may change a library folder.

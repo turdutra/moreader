@@ -407,9 +407,7 @@ pub(crate) async fn summary(
         Some(year) => check_year(year)?,
         None => dates::year_of_unix(unix_now() + i64::from(tz) * 60).clamp(1000, 9999),
     };
-    let s = stats::compute_with_offset(&state.db, &user.access, year, tz)
-        .await?
-        .selected;
+    let s = stats::year_with_offset(&state.db, &user.access, year, tz).await?;
     Ok(Json(JournalSummary {
         year,
         books_finished: s.books_finished,

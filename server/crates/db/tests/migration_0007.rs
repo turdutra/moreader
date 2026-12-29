@@ -299,12 +299,8 @@ async fn the_indexes_of_items_are_recreated() {
     .unwrap();
     assert_eq!(
         names.into_iter().map(|n| n.0).collect::<Vec<_>>(),
-        [
-            "items_root_path",
-            "items_trashed",
-            "items_work_id",
-            "items_work_library"
-        ]
+        // `items_browse` (0024) took the place of the two on `work_id`.
+        ["items_browse", "items_root_path", "items_trashed"]
     );
     // Opening again changes nothing.
     db.close().await;
