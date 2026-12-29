@@ -1,4 +1,4 @@
-# What ART compiles ahead of time instead of interpreting it first (android/README.md, "Baseline profile").
+# What Android should compile ahead of time instead of interpreting it (android/README.md, "Speed and memory").
 # Written by hand: there is no device to record one on. Compose, Coil and others bring their own profiles in their
 # AARs; these are the parts that run while the app starts and scrolls and have none.
 HSPLapp/moreader/**->**(**)**

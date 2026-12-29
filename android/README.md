@@ -223,11 +223,11 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
   what needs no other answer asked for together.
 - **The start does little.** The HTTP client (TLS, certificates) is made in the background; ML Kit starts with the first
   translation, the list of series is asked for when it is shown.
-- **Baseline profile.** `app/src/main/baseline-prof.txt` names what Android compiles when it installs the app, instead of
-  interpreting it until it has been used for a while. An app from the Play Store gets such a profile from other
-  people's phones; this one is side-loaded, and starts over after every update. The rules are written by hand (all of the
-  app and the libraries that bring no profile of their own); one recorded on a device with Macrobenchmark would be
-  smaller and better.
+- **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
+  and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
+  side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
+  when the phone is next idle and charging; without one it compiles only what was used until then. The rules are written
+  by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
 
 ## Release build and signing
 
