@@ -13,12 +13,16 @@
 	import { formatsOf, primaryFormat, type LoadedItem } from '../../../lib/bookPage';
 	import BookActions from '../../../lib/components/BookActions.svelte';
 	import BookRow from '../../../lib/components/BookRow.svelte';
+	import BookShelves from '../../../lib/components/BookShelves.svelte';
+	import BookTerms from '../../../lib/components/BookTerms.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import SourceCredit from '../../../lib/components/SourceCredit.svelte';
+	import TermsDialog from '../../../lib/components/TermsDialog.svelte';
 	import { errorMessage, groupCredits, identifiedText, joinNames } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
-	import { genreName } from '../../../lib/library/genres';
+	import { formatsOfKinds } from '../../../lib/library/filters';
+	import { formatName } from '../../../lib/organise/filter';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
 	import { listenTo } from '../../../lib/player/player.svelte';
@@ -64,6 +68,7 @@
 		error = null;
 		notFound = false;
 		deleted = null;
+		editingTerms = false;
 		loading = true;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
@@ -118,6 +123,7 @@
 
 	const isAdmin = $derived(session.user?.role === 'admin');
 	const organise = $derived(organisationOn());
+	let editingTerms = $state(false);
 
 	// The fields ADR 0012 adds (volume, chapter, direction, genres, tags, age rating).
 	const comic = $derived(work as ComicWorkDetail | null);
@@ -130,6 +136,9 @@
 	const primary = $derived(primaryFormat(formatsOf(items)));
 	const facts = $derived(
 		[
+			formatsOfKinds((work?.items ?? []).map((i) => i.kind))
+				.map(formatName)
+				.join(', '),
 			work?.language ?? '',
 			work?.published_year ? String(work.published_year) : '',
 			isComic ? readingDirectionLabel(comic?.reading_direction ?? 'ltr') : ''
@@ -238,24 +247,14 @@
 				</p>
 			{/if}
 
+			<p class="credit muted" data-testid="facts">{facts.join(' · ')}</p>
+
 			<div class="chips">
 				<Chips
 					items={comic?.age_rating ? [comic.age_rating] : []}
 					label={t('web.series.ageRating')}
 					tone="accent"
 				/>
-				<Chips
-					items={comic?.genres ?? []}
-					label={t('web.series.genres')}
-					text={genreName}
-					href={(g) => `/?genre=${encodeURIComponent(g)}`}
-				/>
-				<Chips
-					items={comic?.tags ?? []}
-					label={t('web.series.tags')}
-					href={(tag) => `/?tag=${encodeURIComponent(tag)}`}
-				/>
-				<Chips items={facts} label={t('web.book.languageYear')} />
 				{#if mine.hidden}<span class="hidden-badge" data-testid="hidden-badge">
 						{t('web.work.hiddenBadge')}
 					</span>{/if}
@@ -276,7 +275,7 @@
 					annotations={reader2Supported(session.info)}
 					send={organise && sendToEreaderEnabled(session.info)}
 					onchanged={reload}
-					onorganised={(state) => (mine = state)}
+					onorganised={(hidden) => (mine = { ...mine, hidden })}
 					ondeleted={() => {
 						deleted = work?.title ?? '';
 						work = null;
@@ -284,16 +283,25 @@
 				/>
 			{/key}
 
-			{#if mine.folders.length > 0}
-				<p class="folders">
-					<span class="muted">{t('web.book.inFolders')}</span>
-					{#each mine.folders as f, i (f.id)}
-						<a href={resolve('/folders/[id]', { id: String(f.id) })}>{f.name}</a>{i <
-						mine.folders.length - 1
-							? ', '
-							: ''}
-					{/each}
-				</p>
+			{#if organise}
+				{#key work.id}
+					<BookShelves
+						workId={work.id}
+						title={work.title}
+						containing={mine.folders}
+						onchanged={(folders) => (mine = { ...mine, folders })}
+					/>
+				{/key}
+			{/if}
+			{#key work.id}
+				<BookTerms
+					genres={comic?.genres ?? []}
+					tags={comic?.tags ?? []}
+					onedit={work.can_identify ? () => (editingTerms = true) : undefined}
+				/>
+			{/key}
+			{#if editingTerms && work.can_identify}
+				<TermsDialog {work} onchanged={reload} onclose={() => (editingTerms = false)} />
 			{/if}
 
 			{#if work.description}
@@ -410,11 +418,6 @@
 		font-size: var(--text-xs);
 		font-weight: var(--weight-bold);
 		text-transform: uppercase;
-	}
-
-	.folders {
-		margin: 0 0 var(--space-3);
-		font-size: var(--text-sm);
 	}
 
 	.description {

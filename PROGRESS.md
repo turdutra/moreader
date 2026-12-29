@@ -10,6 +10,14 @@
   0.12 s. After that, and not timed yet: the comics of the Continue row are made ready while the Library is on screen
   (`ContinueAhead`), an EPUB asks for less before it opens, and its pages turn in 180 ms instead of 300. How to measure:
   `android/README.md`, "Measuring on a phone". Log: `logs/perf-android-2.md`. Left: PDFs in parts (a page view of our own).
+- 2026-12-29: shelves, web client (ADR 0036, on `feature/shelves-web`): the Library is one list, the Folders view and
+  tree are gone, the Filter dialog is one list (saved filters, shelves, status, format as Ebook/Audiobook/Comic, genre,
+  tags, language, location), a book's page has shelves and correctable genres and tags, "My order" for a reading list,
+  old folder addresses redirect. Choices the ADR leaves open: whether a shelf keeps an order is set where it is renamed
+  ("Edit shelves"); folder descriptions and sharing are no longer shown (the data stays); deleting a folder that has
+  others inside moves them to the top first, so that it never deletes another shelf; a saved filter naming a gone
+  shelf is not applied. Unit tests and the browser test (40 steps) pass. Not run: `just test`,
+  `just android-test`. Next: Android.
 - 2026-12-29: the first page and the first bytes, server, on `audit/server-first-page` (ADR 0037, proposed; no migration, the
   API unchanged): a comic is listed from its directory alone and what that says is kept in the page cache, a 7z or RAR
   sends each page as soon as it is unpacked, heavy PNG pages become JPEGs also at the same size, pages go before thumbnails, answers are
@@ -511,6 +519,8 @@
   web, and the cover on a book's page opens what the main button opens (app and web).
 - 2026-12-29 (branch `feature/filter-order`): the groups of the Filter button go by how often a choice changes, app and web; of the
   genres the 8 with most books first, the others after "Show all" (ADR 0023, amendment).
+- 2026-12-29 (branch `feature/continue-recent`): the Continue row lists what was read in the last 14 days, and always the 3 latest (ADR 0023,
+  amendment; decided by the server).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

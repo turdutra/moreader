@@ -438,7 +438,8 @@ pub struct ContinueQuery {
     include_hidden: Option<bool>,
 }
 
-/// Items the signed-in user has started and not finished, most recently read first.
+/// Items the signed-in user has started and not finished, most recently read first: those read in
+/// the last 14 days, and always the 3 latest.
 #[utoipa::path(
     get, path = "/api/v1/continue", operation_id = "list_continue", tag = "progress",
     security(("bearer" = []), ("cookie" = [])),
@@ -466,6 +467,7 @@ pub(crate) async fn continue_list(
         &user.access,
         query.include_hidden.unwrap_or(false),
         limit.min(MAX_CONTINUE),
+        unix_now(),
     )
     .await?;
     Ok(Json(

@@ -1,6 +1,6 @@
 // The words for the chosen filters: "EPUB, Fantasy".
 import { t, intlLocale } from '../i18n/index.svelte';
-import { describeCondition, kindName, parseFilterText, READ_STATUSES } from '../organise/filter';
+import { describeCondition, formatName, parseFilterText, READ_STATUSES } from '../organise/filter';
 import type { LibraryFilters, StatusChoice } from './filters';
 import { genreName } from './genres';
 
@@ -19,19 +19,28 @@ export function statusName(status: StatusChoice): string {
 	return found ? t(found.label) : status;
 }
 
-export function filterLabels(f: LibraryFilters, libraryName?: (id: number) => string): string[] {
+/** In the order of the Filter dialog. */
+export function filterLabels(
+	f: LibraryFilters,
+	libraryName?: (id: number) => string,
+	shelfName?: (id: number) => string | undefined
+): string[] {
 	const custom = f.custom ? parseFilterText(f.custom).model : null;
+	const shelf = (id: number) => shelfName?.(id) ?? `${t('common.shelf')} #${id}`;
 	return [
+		...f.shelves.map(shelf),
 		...f.statuses.map(statusName),
-		...f.formats.map(kindName),
+		...f.formats.map(formatName),
 		...f.genres.map(genreName),
 		...f.tags,
 		...f.languages.map(languageName),
-		...f.libraries.map((id) => libraryName?.(id) ?? `${t('common.library')} #${id}`),
+		...f.libraries.map((id) => libraryName?.(id) ?? `${t('common.location')} #${id}`),
 		...(f.showHidden ? [t('common.showHidden')] : []),
 		...(f.needsReview ? [t('common.needsReview')] : []),
 		...(custom
-			? custom.conditions.map((c) => describeCondition(c, { library: libraryName }))
+			? custom.conditions.map((c) =>
+					describeCondition(c, { library: libraryName, folder: shelfName })
+				)
 			: f.custom
 				? [t('web.library.customFilter')]
 				: [])

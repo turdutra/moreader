@@ -1,9 +1,7 @@
-// The books the filters match inside one series or folder (their pages). The counts of the series
-// cards and the Folders view come from the server.
-import type { CollectionInfo } from '../api/organise';
+// The books the filters match inside one series (its page). The counts of the series cards come
+// from the server.
 import { listWorks, type WorkSummary } from '../api/works';
 import { api, type Api } from '../api/client';
-import { filtersJson, type LibraryFilters } from './filters';
 
 const PAGE = 200;
 /** The most books read to count (a home library is far below this). */
@@ -38,17 +36,4 @@ export async function matchingWorks(
 		if (page.items.length === 0 || found.length >= page.total) break;
 	}
 	return found;
-}
-
-/**
- * The filter of the books inside a folder that the filters match: a smart folder is its own rules,
- * any other folder is `in_collection`.
- */
-export function folderFilter(
-	folder: Pick<CollectionInfo, 'id' | 'kind' | 'filter'>,
-	filters: LibraryFilters
-): unknown {
-	const own =
-		folder.kind === 'smart' ? (folder.filter ?? { all: [] }) : { in_collection: folder.id };
-	return filtersJson(filters, [own]);
 }

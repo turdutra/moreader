@@ -1,7 +1,6 @@
 <script lang="ts">
-	// The folders of one book: tick the ones it belongs in (changes are saved at once), or make a
+	// The shelves of one book: tick the ones it belongs on (changes are saved at once), or make a
 	// new one.
-	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import {
 		addCollectionWorks,
@@ -11,8 +10,8 @@
 	} from '../api/organise';
 	import { errorMessage } from '../format';
 	import { t } from '../i18n/index.svelte';
+	import { shelvesOf } from '../library/shelves';
 	import { folders, loadFolders, refreshFolders } from '../organise/folders.svelte';
-	import { buildTree, workFolderChoices } from '../organise/tree';
 	import Modal from './Modal.svelte';
 
 	interface Props {
@@ -33,7 +32,7 @@
 
 	onMount(() => void loadFolders());
 
-	const choices = $derived(workFolderChoices(buildTree(folders.list)));
+	const choices = $derived(shelvesOf(folders.list));
 	const inside = $derived(new Set(containing.map((f) => f.id)));
 
 	async function change(action: () => Promise<void>) {
@@ -51,16 +50,16 @@
 		}
 	}
 
-	function toggle(folder: FolderRef, on: boolean) {
+	function toggle(shelf: FolderRef, on: boolean) {
 		void change(async () => {
 			if (on) {
-				await addCollectionWorks(folder.id, [workId]);
-				onchanged([...containing, folder]);
-				note = t('web.workFolders.added', { name: folder.name });
+				await addCollectionWorks(shelf.id, [workId]);
+				onchanged([...containing, shelf]);
+				note = t('web.workShelves.added', { name: shelf.name });
 			} else {
-				await removeCollectionWork(folder.id, workId);
-				onchanged(containing.filter((f) => f.id !== folder.id));
-				note = t('web.workFolders.removed', { name: folder.name });
+				await removeCollectionWork(shelf.id, workId);
+				onchanged(containing.filter((f) => f.id !== shelf.id));
+				note = t('web.workShelves.removed', { name: shelf.name });
 			}
 		});
 	}
@@ -74,47 +73,40 @@
 			await addCollectionWorks(made.id, [workId]);
 			newName = '';
 			onchanged([...containing, { id: made.id, name: made.name }]);
-			note = t('web.workFolders.added', { name: made.name });
+			note = t('web.workShelves.added', { name: made.name });
 		});
 	}
 </script>
 
-<Modal title={t('web.workFolders.title', { title })} {onclose}>
+<Modal title={t('web.workShelves.title', { title })} {onclose}>
 	{#if folders.loading && !folders.loaded}
-		<p class="muted" role="status">{t('common.loadingFolders')}</p>
+		<p class="muted" role="status">{t('common.loading')}</p>
 	{:else if folders.error}
 		<p class="alert" role="alert">{folders.error}</p>
 	{:else if choices.length === 0}
-		<p class="muted">{t('web.workFolders.none')}</p>
+		<p class="muted">{t('common.noShelves')}</p>
 	{/if}
 	<fieldset>
-		<legend class="visually-hidden">{t('web.workFolders.holding')}</legend>
-		{#each choices as folder (folder.id)}
-			<div class="opt" style:padding-left="{(folder.depth - 1) * 1.1}rem">
-				<label>
-					<input
-						type="checkbox"
-						checked={inside.has(folder.id)}
-						disabled={busy}
-						onchange={(e) => toggle({ id: folder.id, name: folder.name }, e.currentTarget.checked)}
-					/>
-					<span>{folder.name}</span>
-				</label>
-				{#if inside.has(folder.id)}
-					<a href={resolve('/folders/[id]', { id: String(folder.id) })}>
-						{t('common.open')}<span class="visually-hidden"> {folder.name}</span>
-					</a>
-				{/if}
-			</div>
+		<legend class="visually-hidden">{t('common.shelves')}</legend>
+		{#each choices as shelf (shelf.id)}
+			<label>
+				<input
+					type="checkbox"
+					checked={inside.has(shelf.id)}
+					disabled={busy}
+					onchange={(e) => toggle({ id: shelf.id, name: shelf.name }, e.currentTarget.checked)}
+				/>
+				<span>{shelf.name}</span>
+			</label>
 		{/each}
 	</fieldset>
 	<form class="row" onsubmit={create}>
 		<label class="field grow">
-			{t('common.newFolder')}
+			{t('common.newShelf')}
 			<input bind:value={newName} maxlength="200" />
 		</label>
 		<button class="btn secondary" type="submit" disabled={busy || newName.trim() === ''}>
-			{t('web.workFolders.createAndAdd')}
+			{t('common.add')}
 		</button>
 	</form>
 	{#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -130,12 +122,6 @@
 		border: 0;
 		max-height: 40vh;
 		overflow-y: auto;
-	}
-
-	.opt {
-		display: flex;
-		justify-content: space-between;
-		gap: 1rem;
 	}
 
 	label {

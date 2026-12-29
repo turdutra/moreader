@@ -7,7 +7,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { getWorkMatch, matchWork } from '../api/metadata';
 	import { retryQuarantined, type QuarantinedFile } from '../api/admin';
-	import { canSend, hideWorks, organisationOf, unhideWork, type FolderRef } from '../api/organise';
+	import { canSend, hideWorks, organisationOf, unhideWork } from '../api/organise';
 	import {
 		createRead,
 		deleteMyReview,
@@ -62,7 +62,6 @@
 	import SplitDialog from './SplitDialog.svelte';
 	import StarRating from './StarRating.svelte';
 	import Stars from './Stars.svelte';
-	import WorkFoldersDialog from './WorkFoldersDialog.svelte';
 
 	interface Props {
 		work: WorkDetail;
@@ -76,8 +75,8 @@
 		send: boolean;
 		/** The work changed on the server: load it and its files again. */
 		onchanged: () => Promise<void>;
-		/** Folders or hidden changed: what the page shows about them. */
-		onorganised?: (state: { hidden: boolean; folders: FolderRef[] }) => void;
+		/** Hidden changed: what the page shows about it. */
+		onorganised?: (hidden: boolean) => void;
 		/** The whole book was put in the trash. */
 		ondeleted?: () => void;
 	}
@@ -98,7 +97,6 @@
 		| 'review'
 		| 'history'
 		| 'send'
-		| 'folders'
 		| 'notes'
 		| 'details'
 		| 'identify'
@@ -111,9 +109,7 @@
 	let review = $state<ReviewInfo | null>(null);
 	let reads = $state<ReadInfo[] | null>(null);
 	let quarantined = $state<QuarantinedFile[]>([]);
-	const organised = untrack(() => organisationOf(work));
-	let hidden = $state(organised.hidden);
-	let inFolders = $state<FolderRef[]>(organised.collections);
+	let hidden = $state(untrack(() => organisationOf(work).hidden));
 
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -123,10 +119,7 @@
 	// A reload of the work (an edit, a merge) brings fresh values.
 	$effect(() => {
 		const fresh = organisationOf(work);
-		untrack(() => {
-			hidden = fresh.hidden;
-			inFolders = fresh.collections;
-		});
+		untrack(() => (hidden = fresh.hidden));
 	});
 
 	async function loadMine() {
@@ -307,10 +300,6 @@
 		})
 	);
 
-	function organisedNow() {
-		onorganised?.({ hidden, folders: inFolders });
-	}
-
 	function chooseGear(id: string) {
 		error = null;
 		note = null;
@@ -319,7 +308,7 @@
 				if (hidden) await unhideWork(work.id);
 				else await hideWorks([work.id]);
 				hidden = !hidden;
-				organisedNow();
+				onorganised?.(hidden);
 				note = {
 					text: hidden ? t('web.book.hiddenNow') : t('web.book.backNow')
 				};
@@ -501,17 +490,6 @@
 	/>
 {:else if dialog === 'send'}
 	<SendToEreaderDialog files={sendable} onclose={() => (dialog = null)} />
-{:else if dialog === 'folders'}
-	<WorkFoldersDialog
-		workId={work.id}
-		title={work.title}
-		containing={inFolders}
-		onchanged={(folders) => {
-			inFolders = folders;
-			organisedNow();
-		}}
-		onclose={() => (dialog = null)}
-	/>
 {:else if dialog === 'notes'}
 	<NotesDialog workId={work.id} {items} onclose={() => (dialog = null)} />
 {:else if dialog === 'details'}

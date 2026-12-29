@@ -323,3 +323,9 @@ clipping is. The switch is not shown when no other volume has clippings.
 ## Amendment (2026-12-22, after v0.2.0): "On this phone" is only a filter
 The toggle beside the search field is gone (Arthur did not want the button there). "On this phone" is a chip in the
 Filter sheet; the line of active filters names it, and the offline line still offers it.
+
+## Amendment (2026-12-29): Continue is what is read now
+The Continue row listed up to 12 books that were begun, however long ago. Books that nobody goes on with piled up there. It lists
+those read in the last 14 days, and always the 3 latest, so that it is not empty after a holiday. The server decides
+(`GET /api/v1/continue`), so every client shows the same. The others are found with the Filter: Status, Reading. Their places
+are kept as before.
