@@ -201,6 +201,19 @@ impl World {
             )
             .await
             .unwrap();
+            db::edit::apply(
+                db,
+                work,
+                &db::edit::WorkPatch {
+                    tags: Some(vec![format!("tag of {label}")]),
+                    ..Default::default()
+                },
+                &[],
+                &[],
+                1,
+            )
+            .await
+            .unwrap();
             if opts.raw_rating && label == "forbidden_age" {
                 sqlx::query("UPDATE works SET age_rating = ? WHERE id = ?")
                     .bind(age)
@@ -441,6 +454,7 @@ impl World {
                 ("author_name", author),
                 ("series_name", series),
                 ("genre", genre_of(label).to_owned()),
+                ("tag", format!("tag of {label}")),
                 ("lang", language_of(label).to_owned()),
                 ("md5", format!("md5-{label}")),
                 ("shared_folder", shared.id.to_string()),
@@ -846,6 +860,17 @@ const PROBES: &[Probe] = &[
         &["{genre}", "\"code\":\"{lang}\""],
         &["{genre}", "\"code\":\"{lang}\"", "\"count\":2"],
     ),
+    // The tags and the shelf counts (ADR 0036): the reader's folder holds all three works.
+    listing(
+        "GET",
+        "/api/v1/facets",
+        "/api/v1/facets?include_hidden=true&tag_q=tag",
+        &[
+            "{\"tag\":\"{tag}\",\"count\":1}",
+            "\"name\":\"Mine\",\"parent_id\":null,\"count\":1",
+        ],
+        &["{tag}", "\"count\":2", "\"count\":3"],
+    ),
     listing(
         "GET",
         "/api/v1/series",
@@ -921,11 +946,18 @@ const PROBES: &[Probe] = &[
         "/api/v1/me/settings",
         "the caller's own preferences: takes no id and names no work, library or person",
     ),
-    exempt(
-        "PATCH",
-        "/api/v1/me/settings",
-        "changes the caller's own preferences only; language codes, no work, item or file",
-    ),
+    // The default filter names shelves (ADR 0036): only those the caller may read come back.
+    Probe {
+        method: "PATCH",
+        route: "/api/v1/me/settings",
+        path: "/api/v1/me/settings",
+        body: Some("{\"library_filter\": {\"shelves\": [{my_folder}, {smart_folder}, 999999]}}"),
+        auth: Auth::Bearer,
+        kind: Kind::Listing {
+            present: &["\"shelves\":[{my_folder}]"],
+            absent: &[],
+        },
+    },
     // --- progress, reading data ------------------------------------------------------------
     direct(
         "GET",
@@ -1509,7 +1541,22 @@ const PROBES: &[Probe] = &[
         "/api/v1/works/link-duplicates",
         "/api/v1/works/link-duplicates",
     ),
-    admin("PATCH", "/api/v1/works/{id}", "/api/v1/works/{work}"),
+    // Genres and tags are for who may identify the book (ADR 0036), the rest for admins.
+    direct(
+        "PATCH",
+        "/api/v1/works/{id}",
+        "/api/v1/works/{work}",
+        Some("{\"tags\": [\"mine\"]}"),
+        &[200],
+    ),
+    Probe {
+        method: "PATCH",
+        route: "/api/v1/works/{id}",
+        path: "/api/v1/works/{work}",
+        body: Some("{\"title\": \"Mine\"}"),
+        auth: Auth::Bearer,
+        kind: Kind::Admin,
+    },
     admin(
         "POST",
         "/api/v1/works/{id}/cover",

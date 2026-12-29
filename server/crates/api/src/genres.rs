@@ -29,6 +29,9 @@ pub struct FacetQuery {
     filter: Option<String>,
     /// As on `GET /api/v1/works`. Default false.
     include_hidden: Option<bool>,
+    /// `GET /api/v1/facets` only: name the tags that contain this (case, accents and punctuation
+    /// ignored), not only the most used.
+    tag_q: Option<String>,
 }
 
 /// A genre and how many books have it.
@@ -61,12 +64,37 @@ pub struct LanguageCount {
     pub count: i64,
 }
 
+/// A tag and how many books have it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TagCount {
+    /// As the `tag` filter takes it (ASCII case ignored).
+    pub tag: String,
+    pub count: i64,
+}
+
+/// One of your folders and how many of the matching books are in it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShelfCount {
+    pub id: i64,
+    /// As stored. With `parent_id`, clients can show the path of a folder inside another.
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub count: i64,
+}
+
 /// What can be chosen in the Library's filter, with counts.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Facets {
     pub genres: Vec<GenreCount>,
     pub formats: Vec<FormatCount>,
     pub languages: Vec<LanguageCount>,
+    /// At most 50, most books first. Always sent; optional here because older servers do not have
+    /// it.
+    #[schema(required = false)]
+    pub tags: Vec<TagCount>,
+    /// Your own normal folders, by name, also those with a count of 0. Always sent, as `tags`.
+    #[schema(required = false)]
+    pub shelves: Vec<ShelfCount>,
 }
 
 async fn filter_of(
@@ -74,14 +102,13 @@ async fn filter_of(
     user: &AuthUser,
     query: FacetQuery,
 ) -> Result<WorkFilter, ApiError> {
-    if query
-        .q
-        .as_deref()
-        .is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS)
-    {
+    if [&query.q, &query.tag_q].iter().any(|q| {
+        q.as_deref()
+            .is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS)
+    }) {
         return Err(ApiError::bad_request(
             "invalid_request",
-            format!("q can have at most {MAX_QUERY_CHARS} characters."),
+            format!("q and tag_q can have at most {MAX_QUERY_CHARS} characters."),
         ));
     }
     Ok(WorkFilter {
@@ -123,7 +150,7 @@ pub(crate) async fn list(
     }))
 }
 
-/// The genres, formats and languages of the books you can see, with counts.
+/// The genres, formats, languages and tags of the books you can see, and your folders, with counts.
 #[utoipa::path(
     get, path = "/api/v1/facets", operation_id = "get_facets", tag = "works",
     security(("bearer" = []), ("cookie" = [])),
@@ -137,11 +164,27 @@ pub(crate) async fn list(
 pub(crate) async fn facets(
     State(state): State<AppState>,
     user: AuthUser,
-    ApiQuery(query): ApiQuery<FacetQuery>,
+    ApiQuery(mut query): ApiQuery<FacetQuery>,
 ) -> Result<Json<Facets>, ApiError> {
+    let tag_q = query.tag_q.take();
     let filter = filter_of(&state, &user, query).await?;
-    let found = works::facets(&state.db, &user.access, &filter).await?;
+    let found = works::facets(&state.db, &user.access, &filter, tag_q.as_deref()).await?;
     Ok(Json(Facets {
+        tags: found
+            .tags
+            .into_iter()
+            .map(|(tag, count)| TagCount { tag, count })
+            .collect(),
+        shelves: found
+            .shelves
+            .into_iter()
+            .map(|s| ShelfCount {
+                id: s.id,
+                name: s.name,
+                parent_id: s.parent_id,
+                count: s.count,
+            })
+            .collect(),
         genres: genre_counts(found.genres),
         formats: found
             .formats

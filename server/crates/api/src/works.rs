@@ -313,10 +313,35 @@ pub struct ListWorksQuery {
     /// `title` (default), `author` (first author), `added` (newest first), `published` (newest
     /// year first), `series`, `rating` (yours, best first) or `last_read` (yours, latest first);
     /// a `-` in front reverses it (`-title`). Works without the value come last either way, ties
-    /// are by title; case and accents do not matter.
+    /// are by title; case and accents do not matter. `GET /api/v1/library` also takes `shelf`
+    /// (`-shelf`): the order of the one folder in the filter.
     sort: Option<String>,
     /// Also list the works you hid (marked `hidden`). Default false.
     include_hidden: Option<bool>,
+}
+
+/// Takes `shelf` or `-shelf`, which only the Library knows, out of a `sort` parameter; true for
+/// the reversed one.
+fn take_shelf(sort: &mut Option<String>) -> Option<bool> {
+    let reverse = match sort.as_deref() {
+        Some("shelf") => false,
+        Some("-shelf") => true,
+        _ => return None,
+    };
+    *sort = None;
+    Some(reverse)
+}
+
+impl ListWorksQuery {
+    pub(crate) fn take_shelf_sort(&mut self) -> Option<bool> {
+        take_shelf(&mut self.sort)
+    }
+}
+
+impl WorkIdsQuery {
+    pub(crate) fn take_shelf_sort(&mut self) -> Option<bool> {
+        take_shelf(&mut self.sort)
+    }
 }
 
 /// What `GET /api/v1/works/ids` takes: the parameters of the list, without paging.
@@ -713,11 +738,12 @@ pub struct ValidateFilterResponse {
 /// Check a filter without saving it, and count what it matches for you.
 ///
 /// Fields: `kind` (`epub pdf audio comic mobi fb2`), `library_id`, `author`, `narrator`,
-/// `series` (a name or an id), `genre`, `tag`, `language`, `age_rating` (`"Teen"`,
+/// `series` (a name or an id), `genre`, `tag` (these two and `language` also take a list: any of
+/// them), `language`, `age_rating` (`"Teen"`,
 /// `{"max": "Teen"}` or `"unrated"`), `read_status` (`unread want reading finished abandoned`),
 /// `rating` (`{"min": 1..10, "max": 1..10}` in half stars, or `"none"`), `finished_on` and
 /// `added_at` (`{"from": "2026-01-01", "to": "2026-12-31"}`), `has_progress`, `in_collection`
-/// (a folder id) and `text`. Combine them with `{"all": [...]}` and `{"any": [...]}`. A bad
+/// (a folder id or a list) and `text`. Combine them with `{"all": [...]}` and `{"any": [...]}`. A bad
 /// filter is answered with `valid: false`, not an HTTP error.
 #[utoipa::path(
     post, path = "/api/v1/filters/validate", operation_id = "validate_filter", tag = "works",

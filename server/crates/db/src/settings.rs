@@ -63,6 +63,27 @@ impl From<Row> for Settings {
     }
 }
 
+/// The groups of the default filter that clients from before ADR 0036 do not send.
+const NEWER_GROUPS: [&str; 2] = ["shelves", "tags"];
+
+/// `new` with the [`NEWER_GROUPS`] it does not mention taken from the stored filter, so that saving
+/// from an old client does not drop them. An empty list says to drop one.
+fn keep_newer_groups(stored: Option<&str>, new: String) -> String {
+    use serde_json::{Map, Value};
+    let object = |text: &str| serde_json::from_str::<Map<String, Value>>(text).ok();
+    let (Some(stored), Some(mut filter)) = (stored.and_then(object), object(&new)) else {
+        return new;
+    };
+    for group in NEWER_GROUPS {
+        if let Some(value) = stored.get(group)
+            && !filter.contains_key(group)
+        {
+            filter.insert(group.to_owned(), value.clone());
+        }
+    }
+    Value::Object(filter).to_string()
+}
+
 const SELECT: &str = "SELECT ui_language, appearance, translation_target, dictionaries, setup_done,
      library_filter, library_sort FROM user_settings WHERE user_id = ?";
 
@@ -100,7 +121,7 @@ pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Set
         s.setup_done = v;
     }
     if let Some(v) = patch.library_filter {
-        s.library_filter = v;
+        s.library_filter = v.map(|new| keep_newer_groups(s.library_filter.as_deref(), new));
     }
     if let Some(v) = patch.library_sort {
         s.library_sort = v;

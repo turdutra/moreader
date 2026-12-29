@@ -610,6 +610,25 @@ pub async fn get_row(db: &Db, access: &Access, id: i64) -> Result<Option<Collect
     Ok(row)
 }
 
+/// Which of these ids are normal folders the viewer may read (their own or shared ones), in the
+/// order given.
+pub async fn usable(db: &Db, viewer_id: i64, ids: &[i64]) -> Result<Vec<i64>> {
+    let found: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM collections
+         WHERE deleted_at IS NULL AND kind = 'folder' AND (user_id = ? OR visibility = 'shared')
+           AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(viewer_id)
+    .bind(serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned()))
+    .fetch_all(db.pool())
+    .await?;
+    Ok(ids
+        .iter()
+        .copied()
+        .filter(|id| found.contains(id))
+        .collect())
+}
+
 /// The viewer's own folders that contain the work (normal folders only), by name.
 pub async fn of_work(db: &Db, user_id: i64, work_id: i64) -> Result<Vec<(i64, String)>> {
     let rows = sqlx::query_as(

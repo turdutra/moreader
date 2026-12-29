@@ -1,6 +1,6 @@
 # 0036: Shelves in place of folders, one list of filters, genres that can be corrected
 
-Status: accepted (2026-12-29; the owner asked for it). Not built yet.
+Status: accepted (2026-12-29; the owner asked for it). Server built; web client and Android not yet.
 
 ## Context
 The Library has "Books · Folders" since ADR 0034. Folders (ADR 0014) are a tree of their own beside the books, and what
@@ -51,6 +51,22 @@ Library by it.
 - `GET /api/v1/library` takes `sort=shelf` with exactly one shelf in the filter: the books of a reading list in its
   order, without series cards.
 - `features.shelves` in `GET /api/v1/info`. No migration.
+
+### API notes (built 2026-12-29)
+- The `PATCH`: a body with any other field, an `unlock` of another field or nothing at all stays `403
+  admin_required` for who is not an admin. A book they cannot see (trash included) is `404`, whatever the body.
+- `tag` and `in_collection` take 1 to 50 values. A list with a folder that is gone or cannot be used is
+  `400 invalid_filter`, as one missing folder was; a saved smart folder that names it matches nothing there.
+- Facets: `tags: [{tag, count}]` (most books first, at most 50, ASCII case ignored; `tag_q` also ignores accents
+  and punctuation) and `shelves: [{id, name, parent_id, count}]` (your normal folders by name, 0 included).
+- Default filter: `shelves` up to 100 ids and `tags` up to 100 of 60 characters, the longest a tag can be. A
+  `PATCH` whose `library_filter` lacks either keeps the stored one, so that an older client does not drop it; `[]`
+  drops it and `library_filter: null` everything.
+- `sort=shelf` (`-shelf`) takes any normal folder, a reading list or not (then in the order books were added), and
+  only one `in_collection` with one id on its own or in the outermost `all`; else `400 invalid_sort`.
+- `features.shelves` in `/info` covers all of the above.
+- Speed, 20,000 books with 5 to 15 tags, release build, no migration: facets 77 to 105 ms (about 135 ms with a tag
+  chosen), a list filtered by a tag 65 to 95 ms, a shelf of 2,000 books in its order 60 to 70 ms.
 
 ## Rejected
 - **"My tags"**: the word already means something about the book.

@@ -213,10 +213,7 @@ where
         if user.is_admin() {
             Ok(Self(user))
         } else {
-            Err(ApiError::forbidden(
-                "admin_required",
-                "Only an admin can do this.",
-            ))
+            Err(ApiError::admin_required())
         }
     }
 }
