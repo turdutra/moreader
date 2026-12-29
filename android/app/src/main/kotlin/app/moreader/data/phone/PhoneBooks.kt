@@ -113,6 +113,9 @@ class PhoneBooks(
     /** One import at a time: it owns the staging directory and the space it counted. */
     private val importing = Mutex()
 
+    /** Rows and directories go together, or are looked at together. */
+    private val tidying = Mutex()
+
     private val root get() = File(filesDir, ROOT)
 
     fun dirOf(itemId: Long): File = File(root, PhoneIds.rowId(itemId).toString())
@@ -187,13 +190,51 @@ class PhoneBooks(
             sweep()
         }
 
-    /** Directories whose row is gone: an [erase] that was cut short. (A directory is only made once its row exists.) */
-    private suspend fun sweep() =
+    /** What an [erase] that was cut short left. */
+    private suspend fun sweep() {
+        recover()
+        withContext(Dispatchers.IO) { tidying.withLock { unlisted().forEach { it.deleteRecursively() } } }
+    }
+
+    /** The directories without a row. They are listed before the rows: a directory is only made once its row exists. */
+    private suspend fun unlisted(): List<File> {
+        val dirs = root.listFiles { f -> f.isDirectory && f.name.toLongOrNull() != null }.orEmpty()
+        val rows = dao.all().map { it.id }.toSet()
+        return dirs.filter { it.name.toLong() !in rows }
+    }
+
+    /**
+     * Books that are here with all their files but are not in the database: Android throws a database away when it finds
+     * it damaged, and these files are the only copy moreader has. They are listed again; what was read and marked in
+     * them was in the database. An erased book is not among them, its directory says so ([erase]).
+     */
+    suspend fun recover() =
         withContext(Dispatchers.IO) {
-            val dirs = root.listFiles { f -> f.isDirectory && f.name.toLongOrNull() != null }.orEmpty()
-            val rows = dao.all().map { it.id }.toSet()
-            dirs.filter { it.name.toLong() !in rows }.forEach { it.deleteRecursively() }
+            tidying.withLock {
+                for (dir in unlisted()) if (!File(dir, ERASED).exists()) recovered(dir)?.let { dao.insert(it) }
+            }
         }
+
+    private fun recovered(dir: File): PhoneBookEntity? {
+        val id = dir.name.toLong()
+        val manifest = DownloadManifest.read(dir)?.takeIf { it.itemId == PhoneIds.itemId(id) } ?: return null
+        val item = manifest.item ?: return null
+        val pages = manifest.pages.map { File(dir, DownloadLayout.pageName(it.index)) }
+        val whole =
+            (pages.isNotEmpty() || manifest.files.isNotEmpty()) && pages.all { it.length() > 0 } &&
+                manifest.files.all { File(dir, it.name).length() == it.size }
+        if (!whole) return null
+        return PhoneBookEntity(
+            id = id,
+            kind = manifest.kind,
+            title = item.workTitle,
+            author = item.authors.joinToString(", ") { it.name },
+            bytes = DownloadLayout.sizeOf(dir) - File(dir, DownloadLayout.MANIFEST).length(),
+            // A comic is only its pages here: the archive the fingerprint was of is not kept.
+            fingerprints = manifest.files.joinToString("\n") { Fingerprint.of(File(dir, it.name), it.path) },
+            addedAt = manifest.savedAt,
+        )
+    }
 
     /** Everything (sign-out, when the user asks for it). */
     suspend fun deleteAll() =
@@ -205,15 +246,19 @@ class PhoneBooks(
      * The row with what was read and marked, at once, then the files: cut short in between, only files are left, which
      * [removePending] and the next import sweep up.
      */
-    suspend fun erase(itemId: Long) {
-        db.withTransaction {
-            dao.deleteProgress(PhoneIds.SERVER_ID, itemId)
-            dao.deleteAnnotations(PhoneIds.SERVER_ID, itemId)
-            dao.deleteClippings(PhoneIds.SERVER_ID, itemId)
-            dao.delete(PhoneIds.rowId(itemId))
+    suspend fun erase(itemId: Long) =
+        tidying.withLock {
+            val dir = dirOf(itemId)
+            // Said before the row goes: without it, a book without a row is taken for a lost one ([recover]).
+            withContext(Dispatchers.IO) { if (dir.isDirectory) runCatching { File(dir, ERASED).createNewFile() } }
+            db.withTransaction {
+                dao.deleteProgress(PhoneIds.SERVER_ID, itemId)
+                dao.deleteAnnotations(PhoneIds.SERVER_ID, itemId)
+                dao.deleteClippings(PhoneIds.SERVER_ID, itemId)
+                dao.delete(PhoneIds.rowId(itemId))
+            }
+            withContext(Dispatchers.IO) { dir.deleteRecursively() }
         }
-        withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
-    }
 
     // ---- importing ----
 
@@ -323,7 +368,7 @@ class PhoneBooks(
                     val format = PhoneFormat.detect(name, source.mimeType, part) ?: throw Refused(ImportProblem.Unsupported)
                     val file = if (format.kind == ItemKind.Audio) named(part, format) else part
                     val tags = if (format.kind == ItemKind.Audio) audioTags.read(file) else null
-                    staged += Staged(source, file, format, tags)
+                    staged += Staged(source, file, format, tags).withoutRepeatedCover()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -408,6 +453,18 @@ class PhoneBooks(
             if (album != null) return "album:$album|${staged.tags.albumArtist?.lowercase().orEmpty()}"
             staged.source.folder?.let { return "folder:$it" }
             return "name:" + stem(staged.source.name).lowercase().filterNot(Char::isDigit)
+        }
+
+        /** The books that have a cover from one of their files already. */
+        private val covered = HashSet<String>()
+
+        /**
+         * Most audiobooks carry the same cover in every file, a megabyte or more. A book of three hundred files must not
+         * hold it three hundred times in memory: the first is enough.
+         */
+        private fun Staged.withoutRepeatedCover(): Staged {
+            if (tags?.cover == null || covered.add(groupKey(this))) return this
+            return Staged(source, file, format, tags.copy(cover = null))
         }
 
         /** Turns the staged files of one book into its directory and its row. */
@@ -593,6 +650,7 @@ class PhoneBooks(
     companion object {
         private const val ROOT = "phone"
         private const val STAGING = ".import-"
+        private const val ERASED = ".erased"
         private const val TAG = "PhoneBooks"
         private const val CHECK_EVERY = 4L * 1024 * 1024
         private const val CHECK_EXTRACTED_EVERY = 1L * 1024 * 1024

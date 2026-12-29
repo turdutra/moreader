@@ -675,6 +675,7 @@ class AppContainer(
     init {
         appScope.launch { sessions.restore() }
         appScope.launch(Dispatchers.IO) { crashes.collectExits() }
+        appScope.launch { phoneBooks.recover() }
         // Signing out (or a revoked session) stops the player and drops what was cached for the account;
         // signing in (or restoring) sends what an earlier run left in the outbox.
         appScope.launch {

@@ -321,6 +321,16 @@ class PhoneLinkerTest {
             assertEquals(true, books.get(row.itemId)!!.checkServer)
         }
 
+    @Test fun `an answer this app cannot read leaves the book as it is`() =
+        runBlocking {
+            val row = add(PhoneFixtures.source("book.epub"))
+            fake.json("GET", "/api/v1/items/by-fingerprint/${row.fingerprints}", """{"of":"another version"}""")
+            assertEquals(LinkResult.Failed, linker.link(row.itemId))
+            linker.checkPending() // as every sync does
+            assertNotNull(books.get(row.itemId))
+            assertEquals(true, books.get(row.itemId)!!.checkServer)
+        }
+
     @Test fun `an open book is not moved under the reader`() =
         runBlocking {
             val row = add(PhoneFixtures.source("book.epub"))
