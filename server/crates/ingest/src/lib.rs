@@ -21,9 +21,11 @@
 //! missing is missing too. What the scan did not *look at* is exempt: folders and files that could
 //! not be read, and everything in [`scanner::ScanReport::skipped`] (a file still being copied, a
 //! symlinked folder, a folder nested too deep) keep their rows exactly as they are, and are
-//! never taken for the origin of a moved file. Nothing is deleted: [`purge_missing`] does that,
-//! 30 days later, when the caller schedules it. An item that was put in the trash ([`trash`], ADR
-//! 0030) is out of it again when a scan finds one of its files in the library.
+//! never taken for the origin of a moved file. A library folder with nothing at all in it, where
+//! there were books, is taken for one that is not mounted, and nothing is changed. Nothing is
+//! deleted: [`purge_missing`] does that, 30 days later, when the caller schedules it. An item that
+//! was put in the trash ([`trash`], ADR 0030) is out of it again when a scan finds one of its files
+//! in the library.
 //!
 //! A scan does not open the files that are as they were when last read (ADR 0016): the database
 //! stores their size, modification time and inode. It also does not open the files that crashed
@@ -69,8 +71,8 @@ pub enum Error {
     Db(#[from] db::Error),
     #[error("the scan task failed: {0}")]
     Scan(#[from] tokio::task::JoinError),
-    /// The library folder cannot be read (not mounted, permissions). Nothing was changed: an
-    /// unmounted library must not make every book missing.
+    /// The library folder cannot be read (not mounted, permissions), or is empty although there were
+    /// books in it. Nothing was changed: an unmounted library must not make every book missing.
     #[error("library folder {path} cannot be scanned: {message}")]
     RootUnavailable { path: String, message: String },
 }
@@ -179,7 +181,8 @@ fn unix_now() -> i64 {
 /// `options.known` and `options.quarantine` are filled from the database here, and the marker is
 /// bound to this library; set `options.full` to read every file again.
 ///
-/// Fails with [`Error::RootUnavailable`], changing nothing, if the folder itself cannot be read.
+/// Fails with [`Error::RootUnavailable`], changing nothing, if the folder itself cannot be read, or
+/// if it is empty and the database has books in it.
 /// The server passes `ScanOptions::default()` with its marker and limits; tests that copy files
 /// and scan at once pass a `min_file_age` of zero.
 pub async fn scan_library(
@@ -206,6 +209,7 @@ pub async fn scan_library(
     let (scan_root, scan_options) = (root.clone(), options.clone());
     let report =
         tokio::task::spawn_blocking(move || scanner::scan_with(&[scan_root], &scan_options))
+    let had_files = rows.iter().any(|r| r.missing_since.is_none());
             .await?;
     // Parsers that were given up on: remember them before anything else can go wrong.
     record_timeouts(db, &options).await?;
@@ -223,6 +227,12 @@ pub async fn scan_library(
             if root
                 .join(OsStr::from_bytes(&entry.path))
                 .symlink_metadata()
+    if had_files && !found_something && is_empty(&root).await? {
+        return Err(Error::RootUnavailable {
+            path: root.to_string_lossy().into_owned(),
+            message: "it is empty, and there were books in it. Is it mounted?".to_owned(),
+        });
+    }
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             {
                 quarantine::remove(db, entry.id).await?;
@@ -243,6 +253,16 @@ pub async fn scan_library(
 fn known_files(root: &Path, rows: &[LibraryFile]) -> HashMap<PathBuf, KnownFile> {
     let current = format!("{}:", scanner::fingerprint::VERSION);
     rows.iter()
+/// Is there nothing in this folder? That is what a mount point looks like without its mount. A folder
+/// that cannot be read any more does not count as empty.
+async fn is_empty(folder: &Path) -> Result<bool> {
+    let folder = folder.to_path_buf();
+    Ok(tokio::task::spawn_blocking(move || {
+        std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+    })
+    .await?)
+}
+
         .filter(|r| r.missing_since.is_none() && r.fingerprint.starts_with(&current))
         .filter_map(|r| {
             let stat = FileStat {
