@@ -82,6 +82,9 @@ object LibraryTags {
     const val GRID = "library-grid"
     const val SEARCH = "library-search"
     const val CONTINUE_ROW = "continue-row"
+
+    fun continueItem(itemId: Long) = "continue-$itemId"
+
     const val FILTER = "library-filter"
     const val ON_PHONE_GRID = "library-on-phone-grid"
     const val ADD_BOOKS = "library-add-books"
@@ -183,6 +186,8 @@ fun LibraryContent(
     selectedWorkId: Long?,
     onRefresh: () -> Unit,
     onOpenWork: (Long) -> Unit,
+    /** A tap in the Continue row: straight to the reader or the player. */
+    onContinue: (ContinueItem) -> Unit,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
     minCellWidth: Int = 128,
@@ -213,6 +218,7 @@ fun LibraryContent(
                     emptyList(),
                     selectedWorkId,
                     onOpenWork,
+                    onContinue,
                     gridState,
                     minCellWidth,
                     hiddenIds,
@@ -255,6 +261,7 @@ fun LibraryContent(
                     continueItems.takeIf { !filtering }.orEmpty(),
                     selectedWorkId,
                     onOpenWork,
+                    onContinue,
                     gridState,
                     minCellWidth,
                     hiddenIds,
@@ -313,6 +320,7 @@ private fun WorkGrid(
     continueItems: List<ContinueItem>,
     selectedWorkId: Long?,
     onOpenWork: (Long) -> Unit,
+    onContinue: (ContinueItem) -> Unit,
     gridState: LazyGridState,
     minCellWidth: Int,
     hiddenIds: Set<Long>,
@@ -353,7 +361,7 @@ private fun WorkGrid(
         if (continueItems.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "continue", contentType = "continue") {
                 // While selecting, a tap here selects too.
-                ContinueRow(continueItems, if (selection?.active == true) selection.onToggle else onOpenWork)
+                ContinueRow(continueItems) { if (selection?.active == true) selection.onToggle(it.workId) else onContinue(it) }
             }
         }
         if (entries == null) {
@@ -405,7 +413,7 @@ private fun WorkGrid(
 @Composable
 private fun ContinueRow(
     items: List<ContinueItem>,
-    onOpenWork: (Long) -> Unit,
+    onTap: (ContinueItem) -> Unit,
 ) {
     Column(Modifier.testTag(LibraryTags.CONTINUE_ROW), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.continue_title), style = MaterialTheme.typography.titleMedium)
@@ -415,7 +423,8 @@ private fun ContinueRow(
                     Modifier
                         .width(112.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenWork(entry.workId) }
+                        .clickable { onTap(entry) }
+                        .testTag(LibraryTags.continueItem(entry.itemId))
                         .alpha(if (notOnPhone(entry.workId)) 0.4f else 1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {

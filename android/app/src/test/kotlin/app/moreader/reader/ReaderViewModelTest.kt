@@ -2,6 +2,7 @@ package app.moreader.reader
 
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.moreader.data.model.ItemKind
@@ -19,10 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -62,8 +64,17 @@ class ReaderViewModelTest {
 
     @Before fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
 
+    /** A view model still at work when Main is reset fails whichever test runs next: they are stopped first. */
+    private val models = mutableListOf<ReaderViewModel>()
+
     @After fun tearDown() {
-        saveScope.cancel()
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+            saveScope.coroutineContext.job.cancelAndJoin()
+        }
         Dispatchers.resetMain()
         fake.stop()
     }
@@ -117,7 +128,7 @@ class ReaderViewModelTest {
             ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0, visit = visit, clock = clock)
         // In a store the view model is cleared like a screen's: its own scope is cancelled with it.
         return if (store == null) {
-            build()
+            build().also { models += it }
         } else {
             ViewModelProvider.create(store, viewModelFactory { initializer { build() } })[ReaderViewModel::class.java]
         }

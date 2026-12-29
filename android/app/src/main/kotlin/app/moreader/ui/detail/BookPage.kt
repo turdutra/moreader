@@ -54,6 +54,12 @@ fun primaryFormat(formats: List<Format>): Format? {
     return usable.filter { it.progress != null }.maxByOrNull { it.progress!!.updatedAt } ?: usable.firstOrNull()
 }
 
+/** What the main button and a tap on the cover open; without a reader only an audiobook can be opened. */
+fun formatToOpen(
+    formats: List<Format>,
+    canRead: Boolean,
+): Format? = primaryFormat(if (canRead) formats else formats.filter { it.audio })
+
 /** "Read", "Listen", "Continue at 42%" or "Continue at 1:02:05". */
 sealed interface PrimaryLabel {
     data object Read : PrimaryLabel

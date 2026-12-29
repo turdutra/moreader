@@ -10,7 +10,7 @@
 	import { reader2Supported } from '../../../lib/api/reader2';
 	import type { ComicWorkDetail } from '../../../lib/api/comics';
 	import { getSimilarBooks, type SimilarBook } from '../../../lib/api/similar';
-	import type { LoadedItem } from '../../../lib/bookPage';
+	import { formatsOf, primaryFormat, type LoadedItem } from '../../../lib/bookPage';
 	import BookActions from '../../../lib/components/BookActions.svelte';
 	import BookRow from '../../../lib/components/BookRow.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
@@ -21,6 +21,7 @@
 	import { genreName } from '../../../lib/library/genres';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
 	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
+	import { listenTo } from '../../../lib/player/player.svelte';
 	import { session } from '../../../lib/session.svelte';
 	import { loadBookRow } from '../../../lib/similar';
 
@@ -125,6 +126,8 @@
 	const byline = $derived(
 		groups ? joinNames(groups.authors.length > 0 ? groups.authors : work!.authors) : ''
 	);
+	/** What the main button opens; the cover opens the same. */
+	const primary = $derived(primaryFormat(formatsOf(items)));
 	const facts = $derived(
 		[
 			work?.language ?? '',
@@ -158,15 +161,42 @@
 {:else if work && groups}
 	<article class="work">
 		<div class="cover">
-			<Cover
-				workId={work.id}
-				title={work.title}
-				by={byline}
-				hasCover={work.cover_url !== null && work.cover_url !== undefined}
-				size="full"
-				eager
-				version={work.updated_at}
-			/>
+			{#snippet cover(book: WorkDetail)}
+				<Cover
+					workId={book.id}
+					title={book.title}
+					by={byline}
+					hasCover={book.cover_url !== null && book.cover_url !== undefined}
+					size="full"
+					eager
+					version={book.updated_at}
+				/>
+			{/snippet}
+			<!-- The same as the main button beside it, so keyboards and screen readers skip this one. -->
+			{#if !primary}
+				{@render cover(work)}
+			{:else if primary.audio}
+				<button
+					class="open"
+					type="button"
+					data-testid="cover-open"
+					tabindex="-1"
+					aria-hidden="true"
+					onclick={() => listenTo(primary.item.id)}
+				>
+					{@render cover(work)}
+				</button>
+			{:else}
+				<a
+					class="open"
+					href={resolve('/read/[itemId]', { itemId: String(primary.item.id) })}
+					data-testid="cover-open"
+					tabindex="-1"
+					aria-hidden="true"
+				>
+					{@render cover(work)}
+				</a>
+			{/if}
 			{#if work.can_identify && work.match_state === 'needs_review'}
 				<span class="review-badge" data-testid="needs-review">{t('common.needsReview')}</span>
 			{/if}
@@ -308,7 +338,20 @@
 		position: relative;
 	}
 
+	.open {
+		display: block;
+		width: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		text-decoration: none;
+		cursor: pointer;
+	}
+
 	.review-badge {
+		/* A tap on it is a tap on the cover. */
+		pointer-events: none;
 		position: absolute;
 		top: var(--space-2);
 		left: var(--space-2);

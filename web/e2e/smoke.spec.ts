@@ -329,6 +329,8 @@ test('the EPUB reader opens "Alice", turns pages and saves the progress', async 
 	await page.getByRole('link', { name: 'Back to the book' }).click();
 	await expect(page).toHaveURL(new RegExp(`/works/${ids.aliceWork}`));
 	await expect(page.getByRole('link', { name: /Continue at \d+%/ })).toBeVisible();
+	// The cover opens the same as that button.
+	await expect(page.getByTestId('cover-open')).toHaveAttribute('href', `/read/${ids.aliceItem}`);
 	// The closed book does not redraw when the window changes size afterwards (a rotated phone):
 	// that used to throw from foliate's paginator, which afterEach would catch.
 	const size = page.viewportSize();
@@ -391,7 +393,7 @@ test('the PDF reader opens the generated PDF and saves the page', async () => {
 test('the mini player plays the MP3 audiobook', async () => {
 	await page.goto(`/works/${ids.audioWork}`);
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-	await page.getByRole('button', { name: /^(Listen|Continue at)/ }).click();
+	await page.getByTestId('cover-open').click(); // the same as Listen
 	const player = page.getByTestId('mini-player');
 	await expect(player).toBeVisible();
 	await expect(player.getByRole('alert')).toHaveCount(0);

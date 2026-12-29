@@ -107,6 +107,7 @@ import app.moreader.data.journal.PageRect
 import app.moreader.data.lang.LookupKind
 import app.moreader.data.lang.canLookUp
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
@@ -900,13 +901,12 @@ fun SignedInRoot(
         }
     }
 
-    /** A book from the phone (ADR 0024), or the server book it was linked to. */
-    fun openLocal(
+    /** Straight to the reader or the player of a file; false when the app has none for its kind. */
+    fun openItem(
         itemId: Long,
-        kind: String,
+        itemKind: ItemKind,
         title: String,
-    ) {
-        val itemKind = ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown
+    ): Boolean {
         when {
             itemKind == ItemKind.Audio -> {
                 listen(itemId)
@@ -917,8 +917,33 @@ fun SignedInRoot(
             }
 
             itemKind.toBookFormat() != null -> {
-                navController.navigate("read-book/$itemId/$kind?title=${android.net.Uri.encode(title)}") { launchSingleTop = true }
+                navController.navigate("read-book/$itemId/${itemKind.wire}?title=${android.net.Uri.encode(title)}") {
+                    launchSingleTop = true
+                }
             }
+
+            else -> {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** A book from the phone (ADR 0024), or the server book it was linked to. */
+    fun openLocal(
+        itemId: Long,
+        kind: String,
+        title: String,
+    ) {
+        openItem(itemId, ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown, title)
+    }
+
+    /** The Continue row: where the user was, without the book's page in between. */
+    fun continueReading(entry: ContinueItem) {
+        if (missingHere(onPhoneOnly, entry.workId)) {
+            notHere = { showWork(entry.workId) }
+        } else if (!openItem(entry.itemId, entry.kind, entry.title)) {
+            showWork(entry.workId)
         }
     }
 
@@ -983,6 +1008,7 @@ fun SignedInRoot(
                             selectionViewModel = selectionViewModel,
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
+                            onContinue = ::continueReading,
                             seriesView = { modifier, selection ->
                                 SeriesLibraryView(
                                     libraryViewModel,
@@ -2300,6 +2326,7 @@ private fun LibraryScaffold(
     selectionViewModel: SelectionViewModel?,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
+    onContinue: (ContinueItem) -> Unit,
     seriesView: @Composable (Modifier, CardSelection?) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
@@ -2411,6 +2438,7 @@ private fun LibraryScaffold(
                                     viewModel.refreshContinue()
                                 },
                                 onOpenWork = onOpenWork,
+                                onContinue = onContinue,
                                 onRetry = viewModel::retryNow,
                                 minCellWidth = if (twoPane) 120 else 128,
                                 hiddenIds = hiddenIds,

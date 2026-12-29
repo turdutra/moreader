@@ -1,5 +1,6 @@
 package app.moreader.ui.phone
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,9 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +75,7 @@ import kotlinx.coroutines.launch
 object PhoneBookTags {
     const val SCREEN = "phone-book"
     const val PRIMARY = "phone-book-primary"
+    const val COVER = "phone-book-cover"
     const val MENU = "phone-book-menu"
     const val FINISHED = "phone-book-finished"
     const val LOOK_UP = "phone-book-look-up"
@@ -238,10 +243,20 @@ private fun PhoneBookContent(
     actions: PhoneBookActions,
 ) {
     val kind = ItemKind.entries.firstOrNull { it.wire == book.kind } ?: ItemKind.Unknown
+    val open = stringResource(if (kind == ItemKind.Audio) R.string.action_listen else R.string.read_start)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box {
-                CoverImage(state.coverUrl, book.title, Modifier.width(120.dp).aspectRatio(CoverAspect))
+                CoverImage(
+                    state.coverUrl,
+                    book.title,
+                    Modifier
+                        .width(120.dp)
+                        .aspectRatio(CoverAspect)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClickLabel = open, role = Role.Button, onClick = actions.onPrimary)
+                        .testTag(PhoneBookTags.COVER),
+                )
                 PhoneBadge(Modifier.align(Alignment.TopEnd).padding(4.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -260,7 +275,7 @@ private fun PhoneBookContent(
             }
         }
         Button(onClick = actions.onPrimary, modifier = Modifier.fillMaxWidth().testTag(PhoneBookTags.PRIMARY)) {
-            Text(stringResource(if (kind == ItemKind.Audio) R.string.action_listen else R.string.read_start))
+            Text(open)
         }
         Text(stringResource(R.string.phone_book_clippings), style = MaterialTheme.typography.titleMedium)
         if (state.clippings.isEmpty()) {
