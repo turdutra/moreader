@@ -10,6 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +81,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -551,6 +558,10 @@ fun defaultDeviceName(): String {
 }
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
+
+/** How long one screen fades into the next. */
+private const val SCREEN_FADE_MS = 150
+
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_FOLDER = "folder/{id}?filtered={filtered}"
 private const val ROUTE_MENU = "menu"
@@ -766,7 +777,7 @@ fun SignedInRoot(
     LaunchedEffect(route) {
         if (route != null) withContext(Dispatchers.IO) { deps.crashes?.visited(route) }
     }
-    val showTabs = route == ROUTE_LIBRARY || route == ROUTE_JOURNAL || route == ROUTE_MENU
+    val showTabs = route in TABS
     val fullScreen = route == ROUTE_PLAYER || route == ROUTE_READER || route == ROUTE_READ_BOOK
     val showMini = playerActive && !fullScreen
     val askNotifications = rememberNotificationPermissionRequest()
@@ -1037,7 +1048,14 @@ fun SignedInRoot(
             val behindBar = showMini || showTabs
             val insets = if (behindBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier
             Box(Modifier.weight(1f).then(insets)) {
-                NavHost(navController, startDestination = ROUTE_LIBRARY) {
+                NavHost(
+                    navController,
+                    startDestination = ROUTE_LIBRARY,
+                    // The library's own fade takes 700 ms, longer than it takes to open a book. ("Remove animations" of
+                    // the phone makes it none.) A tab is just there, as a tab should be.
+                    enterTransition = { if (betweenTabs()) EnterTransition.None else fadeIn(tween(SCREEN_FADE_MS)) },
+                    exitTransition = { if (betweenTabs()) ExitTransition.None else fadeOut(tween(SCREEN_FADE_MS)) },
+                ) {
                     composable(ROUTE_LIBRARY) {
                         // "+" in the top row of the Library.
                         val addBooks = deps.phoneImporter?.let { rememberBookPicker(it) }
@@ -1594,6 +1612,11 @@ fun SignedInRoot(
         }
     }
 }
+
+private val TABS = setOf(ROUTE_LIBRARY, ROUTE_JOURNAL, ROUTE_MENU)
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenTabs() =
+    initialState.destination.route in TABS && targetState.destination.route in TABS
 
 /** A series or folder, with the chip of the Library view it was opened from, which filters inside it too. */
 private val detailArguments =
