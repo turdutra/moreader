@@ -298,20 +298,19 @@ where
 mod tests {
     use axum::Router;
     use axum::body::{Body, to_bytes};
-    use axum::routing::get;
     use tower::ServiceExt;
 
     use super::*;
 
     #[tokio::test]
     async fn a_handler_that_panics_answers_500_and_the_next_request_is_served() {
-        async fn broken() -> &'static str {
+        async fn handler(uri: axum::http::Uri) -> &'static str {
             tokio::task::yield_now().await;
-            panic!("on purpose")
+            assert_ne!(uri.path(), "/broken", "on purpose");
+            "ok"
         }
         let app = Router::new()
-            .route("/broken", get(broken))
-            .route("/fine", get(|| async { "ok" }))
+            .fallback(handler)
             .layer(axum::middleware::from_fn(catch_panics));
         let ask = async |uri: &str| {
             let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
