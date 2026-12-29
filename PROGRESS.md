@@ -10,7 +10,7 @@
   "Standing firm". No schema change, no new decision. Unit tests and ktlint pass; Android lint and the release build
   are left to CI; not run on a device. Next, for Arthur to decide: whether one change the server keeps failing on may hold back the others (ADR 0015),
   and ids made on the phone for reads and folders (server).
-- 2026-12-29: safety and stability of the server, on `audit/server-safety` (ADR 0033, proposed; no migration): a full disk no
+- 2026-12-29: safety and stability of the server, on `audit/server-safety` (ADR 0033; no migration): a full disk no
   longer stops reading and a refused write is said, a library that is not mounted stays as it is, texts of files and
   searches are bounded, jobs start again after a panic, one server per config folder, stops within 10 seconds, KOReader
   hashes in the background, a wrong clock does no harm. Tried with the real binary: 25 kills during a first scan, a file

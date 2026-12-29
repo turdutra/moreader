@@ -1,5 +1,6 @@
 package app.moreader.sync
 
+import androidx.lifecycle.viewModelScope
 import app.moreader.R
 import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.db.CollectionEntity
@@ -19,7 +20,9 @@ import app.moreader.ui.folders.movableTargets
 import app.moreader.ui.folders.treeOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -51,6 +54,7 @@ class TogetherTest {
     @get:Rule val folder = TemporaryFolder()
     private val fake = FakeServer()
     private lateinit var a: AccountFixture
+    private val models = mutableListOf<FolderViewModel>()
 
     @Before fun setUp() {
         Dispatchers.setMain(Dispatchers.Unconfined)
@@ -58,7 +62,16 @@ class TogetherTest {
         a = AccountFixture(fake, folder.newFolder("files"))
     }
 
+    private fun folderModel(id: Long) = FolderViewModel(a.folders, id, null).also { models += it }
+
+    /** A view model still collecting when Main is reset fails whichever test runs next: stop them first. */
     @After fun tearDown() {
+        runBlocking {
+            models.forEach {
+                it.viewModelScope.coroutineContext.job
+                    .cancelAndJoin()
+            }
+        }
         Dispatchers.resetMain()
         a.close()
         fake.stop()
@@ -240,7 +253,7 @@ class TogetherTest {
         runBlocking {
             val made = a.folders.create("New", null, ordered = true)
             a.folders.addWorks(made, listOf(11, 12))
-            val vm = FolderViewModel(a.folders, made, null)
+            val vm = folderModel(made)
             val watching = launch(Dispatchers.Default) { vm.state.collect {} }
             withTimeout(10_000) { vm.state.first { it.unknownWorks == 2 } }
             server(100)
@@ -259,7 +272,7 @@ class TogetherTest {
         runBlocking {
             val made = a.folders.create("New", null, ordered = true)
             a.folders.addWorks(made, listOf(11, 12))
-            val vm = FolderViewModel(a.folders, made, null)
+            val vm = folderModel(made)
             val watching = launch(Dispatchers.Default) { vm.state.collect {} }
             withTimeout(10_000) { vm.state.first { it.unknownWorks == 2 } }
             a.folders.delete(made)

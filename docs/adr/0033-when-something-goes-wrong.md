@@ -1,6 +1,6 @@
 # 0033: When something goes wrong
 
-Status: proposed (2026-12-29)
+Status: accepted (2026-12-29)
 
 ## Context
 The server had been made for hostile files (ADR 0017), and an audit asked what else can go wrong on a NAS at home: a full

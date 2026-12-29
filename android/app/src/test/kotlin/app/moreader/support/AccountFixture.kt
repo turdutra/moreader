@@ -226,7 +226,12 @@ class AccountFixture(
     fun session() =
         ActiveSession(serverId, "Test shelf", fake.baseUrl, UserInfo(userId, "arthur", Role.User), "Pixel", signedInAt = 1, generation = 1)
 
-    fun close() = db.close()
+    /**
+     * The database stays open, on purpose: what a screen or the app's scope still reads on a background thread would
+     * otherwise fail with "connection pool has been closed", in whichever test runs next. It is in memory and goes with
+     * the fixture.
+     */
+    fun close() = Unit
 }
 
 /** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */
