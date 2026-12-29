@@ -311,11 +311,8 @@ class ArrivingBook(
     private fun passes(why: Exception): Boolean =
         when (why) {
             is BookChangedException, is NotStoredException -> false
-
             is IOException -> pageShown.value
-
             is ApiException -> pageShown.value && (why.status >= 500 || why.status == 429 || why.status == 408)
-
             else -> false // nothing that asking again would mend
         }
 

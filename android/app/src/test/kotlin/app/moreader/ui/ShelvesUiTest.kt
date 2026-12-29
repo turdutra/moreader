@@ -1,5 +1,9 @@
 package app.moreader.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -132,6 +136,34 @@ class ShelvesUiTest {
             ),
             applied.single(),
         )
+    }
+
+    @Test fun `a shelf the server does not know yet is not kept in a default or a saved filter`() {
+        var filter by mutableStateOf(LibraryFilter(shelves = setOf(1, -1)))
+        rule.setContent {
+            MoreaderTheme {
+                key(filter) {
+                    ShelfFilterContent(
+                        filter,
+                        options.copy(canSaveDefault = true),
+                        hasPhone = true,
+                        canHide = true,
+                        onApply = {},
+                        onMakeDefault = {},
+                        actions = ShelfSheetActions(),
+                        foundTags = null,
+                        offline = false,
+                    )
+                }
+            }
+        }
+        // Both would be kept without it, and show more than what is ticked.
+        rule.onNodeWithTag(ShelfFilterTags.MENU).assertDoesNotExist()
+
+        filter = LibraryFilter(shelves = setOf(1, 12))
+        rule.onNodeWithTag(ShelfFilterTags.MENU).performClick()
+        rule.onNodeWithTag(FilterTags.DEFAULT).assertExists()
+        rule.onNodeWithTag(ShelfFilterTags.SAVE).assertExists()
     }
 
     // No dialog with a text field here: one never lets the test harness come to rest after a restore.

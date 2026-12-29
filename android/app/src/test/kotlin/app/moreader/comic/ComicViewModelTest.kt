@@ -7,7 +7,6 @@ import app.moreader.data.model.ReadingDirection
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.ReaderTheme
-import app.moreader.feature.comic.ReadingDirection as ReaderDirection
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import app.moreader.support.expectThrows
@@ -36,6 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import app.moreader.feature.comic.ReadingDirection as ReaderDirection
 
 private const val ITEM =
     """{"id":200,"work_id":20,"work_title":"Akira v2","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}"""

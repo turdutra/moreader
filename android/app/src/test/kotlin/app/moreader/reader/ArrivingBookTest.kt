@@ -295,7 +295,12 @@ class ArrivingBookTest {
             val full = book(toDisk = { throw IOException("no space") }) { _, _ -> throw AssertionError("not a book") }
             full.shown()
             expectThrows<NotArrivingException> { full.awaitAll() }
-            assertEquals("no space", full.failure.value!!.cause!!.message)
+            assertEquals(
+                "no space",
+                full.failure.value!!
+                    .cause!!
+                    .message,
+            )
         }
 
     @Test fun `a file that is shorter by now is another file`() =

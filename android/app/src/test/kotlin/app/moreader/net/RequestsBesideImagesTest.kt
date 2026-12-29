@@ -140,7 +140,11 @@ class RequestsBesideImagesTest {
             val downloads = AtomicInteger()
             fake.on("GET", "/api/v1/items/1/pages/2") {
                 if (downloads.incrementAndGet() == 1) slow.await(20, TimeUnit.SECONDS)
-                MockResponse.Builder().addHeader("Content-Type", "image/jpeg").body("not really a picture").build()
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "image/jpeg")
+                    .body("not really a picture")
+                    .build()
             }
             val context = ApplicationProvider.getApplicationContext<Context>()
             val loader = ImageLoader.Builder(context).components { add(imagesFrom { http.client.forTransfers().forImages() }) }.build()
