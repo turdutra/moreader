@@ -55,6 +55,7 @@ import app.moreader.R
 import app.moreader.data.library.ShelfLibrary
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.FolderException
+import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.LocalShelved
 import app.moreader.ui.common.message
 import app.moreader.ui.folders.treeOf
@@ -66,6 +67,7 @@ object SelectionTags {
     const val SELECT_ALL = "selection-select-all"
     const val ADD_TO_FOLDER = "selection-add-to-folder"
     const val REMOVE_FROM_SHELF = "selection-remove-from-shelf"
+    const val DOWNLOAD_ALL = "selection-download-all"
     const val HIDE = "selection-hide"
     const val UNHIDE = "selection-unhide"
     const val CLEAR = "selection-clear"
@@ -217,6 +219,8 @@ fun SelectionMenu(
     onClear: () -> Unit,
     /** Set while the Library is filtered by one shelf (ADR 0036). */
     onRemoveFromShelf: (() -> Unit)? = null,
+    /** "Download all" of that shelf, while nothing is selected; it needs the server. */
+    onDownloadAll: (() -> Unit)? = null,
     /** "Add books from this phone"; null where books cannot be added. */
     onAddBooks: (() -> Unit)? = null,
 ) {
@@ -262,6 +266,10 @@ fun SelectionMenu(
                 entry(all, SelectionTags.SELECT_ALL, action = onSelectAll)
                 entry(stringResource(R.string.sel_clear), SelectionTags.CLEAR, action = onClear)
             } else {
+                if (onDownloadAll != null) {
+                    val online = !LocalOffline.current
+                    entry(stringResource(R.string.folder_download_all), SelectionTags.DOWNLOAD_ALL, online, onDownloadAll)
+                }
                 entry(stringResource(R.string.sel_select), SelectionTags.SELECT, action = onSelect)
                 entry(all, SelectionTags.SELECT_ALL, action = onSelectAll)
             }

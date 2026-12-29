@@ -25,6 +25,8 @@ page of a book.
   so and the reader edits or deletes it.
 - A smart folder is a **saved filter**. The Filter button lists them above the groups; "Save this filter" makes one.
 - The clients no longer offer sharing. A folder that is shared already stays readable by its followers through the API.
+- With the Library filtered by one shelf, its ⋮ menu offers "Download all" in the app: the books of that shelf that are
+  shown, as a folder's "Download all" did. It needs the server.
 - A book's page shows its shelves with "+ Add" (a list to tick, and a field for a new one). Selecting several books
   offers "Add to shelf".
 

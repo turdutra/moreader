@@ -10,6 +10,7 @@ import app.moreader.data.repo.SelectionRepository
 import app.moreader.data.sync.Folder
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
+import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -75,6 +77,10 @@ class SelectionViewModel(
     serverSeriesLoads: Flow<Unit> = emptyFlow(),
     /** After something was changed here: the lists are loaded again. */
     private val onChanged: () -> Unit = {},
+    /** "Download all" of a shelf (ADR 0036): the flow of a book, series or folder. Null: nothing can be kept here. */
+    val downloads: DownloadRequester? = null,
+    /** Whether a change of a shelf has not reached the server, whose lists are behind until then. */
+    private val shelvesWaiting: Flow<Boolean> = flowOf(false),
 ) : ViewModel() {
     private var search = SelectionSearch()
 
@@ -355,6 +361,35 @@ class SelectionViewModel(
             forgetSeries()
             onChanged()
         }
+
+    /**
+     * Downloads the books of [shelf], the one the Library is filtered by, that are shown: in the shelf's order, and only
+     * what the search and the rest of the filter leave. Without either it is the shelf itself, also books whose details
+     * this phone does not have yet.
+     */
+    fun downloadShelf(shelf: Long) {
+        val requester = downloads ?: return
+        val asked = search
+        viewModelScope.launch {
+            val ids =
+                attempt(report = { true }) {
+                    val members = folders.observeWorkIds(folders.observeId(shelf).first()).first()
+                    val query = asked.query.trim().ifEmpty { null }
+                    if (query == null && !asked.filter.copy(shelves = emptySet()).narrows) {
+                        repository.shownOf(members, asked.filter)
+                    } else {
+                        val shown =
+                            if (shelvesWaiting.first()) {
+                                repository.storedBooks(query, asked.filter, asked.sort)
+                            } else {
+                                ask(asked)
+                            }.toHashSet()
+                        members.filter { it in shown }
+                    }
+                } ?: return@launch
+            if (ids.isNotEmpty()) requester.request(ids)
+        }
+    }
 
     /** A new shelf (ADR 0036) with the books that were asked about. */
     fun addToNewShelf(name: String) {

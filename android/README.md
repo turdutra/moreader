@@ -132,6 +132,8 @@ that code (`ui/folders`, `FilterSheetContent`, the folder dialogs) goes once no 
   in `journal_cache`), refreshed when the Library starts, when the server comes back and on pull to refresh; a page of a
   book asked for later says its tags itself. A tag that was never asked about shows "Some books could not be checked".
 - While a change of a shelf waits to be sent, a list filtered by shelves is the stored one.
+- **"Download all"** is in the Library's ⋮ while the filter has exactly one shelf (`SelectionViewModel.downloadShelf`):
+  the books shown, in the shelf's order, through the same `DownloadRequester` as a series. Off without the server.
 - **"My order"** (`ShelfOrderList.kt`): the filter has one shelf and it is a reading list. Books move only while nothing
   else narrows the list.
 - The few shelves and genres a closed group shows are counted on the phone (`LibraryViewStore.useCounts`).

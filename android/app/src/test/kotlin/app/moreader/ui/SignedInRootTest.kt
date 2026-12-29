@@ -251,14 +251,34 @@ class SignedInRootTest {
                 val folders = fixture().folders
                 folders.create("Next", null, ordered = true).also { folders.addWorks(it, listOf(2, 1)) }
             }
+        val other = runBlocking { fixture().folders.create("Other", null) }
         show(withDownloads = true)
         rule.waitForText("Dune")
         rule.await { rule.onAllNodesWithTag(LibraryTags.view(LibraryView.Folders)).fetchSemanticsNodes().isEmpty() }
 
+        fun downloadAllOffered(): Boolean {
+            rule.onNodeWithTag(SelectionTags.MENU).performClick()
+            val there = rule.onAllNodesWithTag(SelectionTags.DOWNLOAD_ALL).fetchSemanticsNodes().isNotEmpty()
+            // Any entry closes the menu; "Select" then ✕ leaves nothing behind.
+            rule.onNodeWithTag(SelectionTags.SELECT).performClick()
+            rule.onNodeWithContentDescription(string(R.string.sel_clear)).performClick()
+            return there
+        }
+        assertTrue("no shelf", !downloadAllOffered())
+
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+        rule.await { rule.onAllNodesWithTag(ShelfFilterTags.shelf(other)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(ShelfFilterTags.shelf(shelf)).performClick()
+        rule.onNodeWithTag(ShelfFilterTags.shelf(other)).performClick()
+        rule.onNodeWithTag(FilterTags.APPLY).performClick()
+        assertTrue("two shelves", !downloadAllOffered())
+
         rule.onNodeWithTag(LibraryTags.FILTER).performClick()
         rule.await { rule.onAllNodesWithTag(ShelfFilterTags.shelf(shelf)).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag(ShelfFilterTags.shelf(shelf)).performClick()
+        // "Other" off again: one shelf.
+        rule.onNodeWithTag(ShelfFilterTags.shelf(other)).performClick()
         rule.onNodeWithTag(FilterTags.APPLY).performClick()
+        assertTrue("one shelf", downloadAllOffered())
         rule.onNodeWithTag(SortTags.BUTTON).performClick()
         rule.onNodeWithTag(SortTags.choice("shelf")).performClick()
         rule.await { rule.onAllNodesWithTag(ShelfOrderTags.down(2)).fetchSemanticsNodes().isNotEmpty() }

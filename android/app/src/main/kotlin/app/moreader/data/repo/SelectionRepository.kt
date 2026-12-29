@@ -255,6 +255,22 @@ class SelectionRepository(
             all.distinct()
         }
 
+    /** [ids] (the books of a shelf) without what the Library leaves out: hidden and unticked, unless shown. */
+    suspend fun shownOf(
+        ids: List<Long>,
+        filter: LibraryFilter,
+    ): List<Long> {
+        val out = leftOut(filter)
+        return ids.filterNot { it in out }
+    }
+
+    /** What the stored library lists: what shows while a change of a shelf waits to be sent. */
+    suspend fun storedBooks(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+    ): List<Long> = shownOf(library.cachedEntryIds(query, filter, sort), filter)
+
     /** Phone books cannot be hidden or put in a folder. */
     fun serverBooks(ids: Collection<Long>): List<Long> = ids.filterNot(PhoneIds::isPhone)
 

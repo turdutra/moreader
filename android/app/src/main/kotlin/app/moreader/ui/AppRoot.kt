@@ -749,6 +749,9 @@ fun SignedInRoot(
                                     libraryViewModel.listChanged()
                                     seriesListViewModel.reload()
                                 },
+                                downloads = DownloadRequester(account.downloads, deps.saveScope),
+                                shelvesWaiting =
+                                    ShelfLibrary(account.folders, account.db, account.api, session.serverId, session.user.id).waiting,
                             )
                         }
                     },
@@ -1023,6 +1026,7 @@ fun SignedInRoot(
                             viewModel = libraryViewModel,
                             onAddBooks = addBooks,
                             selectionViewModel = selectionViewModel,
+                            notificationPrompt = notificationPrompt,
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
                             onContinue = ::continueReading,
@@ -2349,6 +2353,7 @@ private fun LibraryScaffold(
     viewModel: LibraryViewModel,
     onAddBooks: (() -> Unit)?,
     selectionViewModel: SelectionViewModel?,
+    notificationPrompt: NotificationPrompt,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onContinue: (ContinueItem) -> Unit,
@@ -2449,7 +2454,7 @@ private fun LibraryScaffold(
                         // No title bar: they sit at the end of the search row, so the list gets that height.
                         if (selectionViewModel != null && view != LibraryView.Folders) {
                             val shelf = filter.shelves.singleOrNull()?.takeIf { shelved }
-                            LibrarySelectionMenu(selectionViewModel, selection, onAddBooks, shelf)
+                            LibrarySelectionMenu(selectionViewModel, selection, onAddBooks, shelf, notificationPrompt)
                         }
                     },
                 )
@@ -2624,6 +2629,7 @@ private fun LibrarySelectionMenu(
     onAddBooks: (() -> Unit)?,
     /** The one shelf the Library is filtered by. */
     shelf: Long? = null,
+    notificationPrompt: NotificationPrompt,
 ) {
     val count by model.matchCount.collectAsStateWithLifecycle()
     val canUnhide by model.canUnhide.collectAsStateWithLifecycle()
@@ -2642,7 +2648,15 @@ private fun LibrarySelectionMenu(
         onClear = model::clear,
         onAddBooks = onAddBooks,
         onRemoveFromShelf = shelf?.let { { model.removeFromShelf(it) } },
+        onDownloadAll =
+            shelf?.takeIf { model.downloads != null }?.let {
+                { notificationPrompt.start { model.downloadShelf(it) } }
+            },
     )
+    model.downloads?.let { requester ->
+        val prompt by requester.prompt.collectAsStateWithLifecycle()
+        DownloadPromptDialog(prompt, onConfirm = requester::confirm, onDismiss = requester::dismiss)
+    }
 }
 
 /** The Series view: the server's series, searched by name, the filter counted volume by volume. */
