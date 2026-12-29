@@ -23,3 +23,10 @@ debug = "line-tables-only"
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+
+# Without the symbol table the binary is a fifth smaller (57 -> 46 MB). A panic still logs its message
+# and its place in the source; a backtrace would have addresses only.
+# Not `lto`: "thin" with one codegen unit saved another 5 MB and 2 to 6% of CPU, for a quarter more
+# build time in every CI run (ADR 0031).
+[profile.release]
+strip = "symbols"
