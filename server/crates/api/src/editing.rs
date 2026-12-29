@@ -428,7 +428,7 @@ pub(crate) async fn upload_cover(
         id,
         &bytes,
         mime,
-        "upload",
+        db::covers::UPLOADED,
         Some(dimensions),
     )
     .await

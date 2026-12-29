@@ -38,6 +38,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use db::covers::Flush;
 use db::items::ItemFile;
 use db::{ItemKind, items, libraries};
 use scanner::archive::{ComicArchive, ExtractError, image_mime};
@@ -582,7 +583,7 @@ pub(crate) async fn serve_page(
             let dir2 = dir.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 if std::fs::create_dir_all(&dir2).is_ok() {
-                    let _ = db::covers::write_atomic(&target, &to_write);
+                    let _ = db::covers::write_atomic(&target, &to_write, Flush::Later);
                     touch(&dir2);
                 }
             })
@@ -866,8 +867,8 @@ fn extract_into(file: std::fs::File, dir: &Path, limit: u64) -> Result<Extractio
     let written = archive
         .extract_pages(limit, &|i| dir.join(format!("p{i:05}")))
         .and_then(|()| {
-            db::covers::write_atomic(&dir.join("names"), names.as_bytes())
-                .and_then(|()| db::covers::write_atomic(&dir.join("done"), b""))
+            db::covers::write_atomic(&dir.join("names"), names.as_bytes(), Flush::Later)
+                .and_then(|()| db::covers::write_atomic(&dir.join("done"), b"", Flush::Later))
                 .map_err(|e| ExtractError::Failed(format!("cannot write the page cache: {e}")))
         });
     match written {

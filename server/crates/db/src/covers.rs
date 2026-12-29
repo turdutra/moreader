@@ -26,6 +26,9 @@ pub struct Cover {
     pub height: Option<i64>,
 }
 
+/// The `source` of a cover that a person uploaded.
+pub const UPLOADED: &str = "upload";
+
 /// What can go wrong in [`store_cover`].
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -84,9 +87,21 @@ pub fn thumbnail_failed_path(config_dir: &Path, work_id: i64) -> PathBuf {
         .join(format!("{work_id}.thumb.failed"))
 }
 
+/// Whether [`write_atomic`] waits for the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flush {
+    /// The bytes are on the disk when it returns: for what a person gave us.
+    Wait,
+    /// The system writes them within seconds, as it does with the database's rows (its commits do
+    /// not wait either). For what can be made again: waiting for a disk that turns, once per
+    /// book, took longer than the rest of a first scan. A power cut in those seconds may leave an
+    /// empty file on some file systems (not on ZFS).
+    Later,
+}
+
 /// Write `bytes` to `dest` atomically: a temp file in the same folder, then a rename. A reader
 /// sees either the old file or the new one, never half of it. Creates the folder if needed.
-pub fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_atomic(dest: &Path, bytes: &[u8], flush: Flush) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -98,7 +113,9 @@ pub fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let result = (|| {
         let mut file = std::fs::File::create(&tmp)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
+        if flush == Flush::Wait {
+            file.sync_all()?;
+        }
         std::fs::rename(&tmp, dest)
     })();
     if result.is_err() {
@@ -134,7 +151,7 @@ pub async fn store_cover(
         return Err(crate::Error::Sqlx(sqlx::Error::RowNotFound).into());
     }
 
-    let relative = write_cover_files(config_dir, work_id, ext, bytes).await?;
+    let relative = write_cover_files(config_dir, work_id, ext, bytes, source).await?;
     let cover = set(
         db,
         &Cover {
@@ -181,7 +198,7 @@ pub async fn store_cover_unless_locked(
     {
         return Ok(None);
     }
-    let relative = write_cover_files(config_dir, work_id, ext, bytes).await?;
+    let relative = write_cover_files(config_dir, work_id, ext, bytes, source).await?;
     let cover = set_conn(
         &mut tx,
         &Cover {
@@ -210,13 +227,20 @@ async fn write_cover_files(
     work_id: i64,
     ext: &'static str,
     bytes: &[u8],
+    source: &str,
 ) -> std::io::Result<String> {
+    // One from a book or a provider can be fetched again.
+    let flush = if source == UPLOADED {
+        Flush::Wait
+    } else {
+        Flush::Later
+    };
     let relative = format!("{COVERS_DIR}/{work_id}.{ext}");
     let dest = config_dir.join(&relative);
     let config_dir = config_dir.to_owned();
     let bytes = bytes.to_owned();
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        write_atomic(&dest, &bytes)?;
+        write_atomic(&dest, &bytes, flush)?;
         // Other formats of an older cover, and the thumbnail made from it, are now stale.
         for other in ["jpg", "png", "webp", "gif"] {
             if other != ext {
@@ -261,7 +285,7 @@ pub(crate) async fn copy_cover_tx(
     let Some(ext) = extension_for_mime(mime_for_path(&donor.path)) else {
         return Ok(());
     };
-    let Ok(path) = write_cover_files(config_dir, to, ext, &bytes).await else {
+    let Ok(path) = write_cover_files(config_dir, to, ext, &bytes, &donor.source).await else {
         return Ok(());
     };
     let cover = Cover {

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use db::covers::{self, Cover};
+use db::covers::{self, Cover, Flush};
 use image::{ImageReader, Limits};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
@@ -143,11 +143,11 @@ fn thumbnail_job(
         Ok(jpeg) => jpeg,
         Err(e) => {
             tracing::warn!(path = %original_path.display(), error = %e, "cannot make a cover thumbnail");
-            let _ = covers::write_atomic(failed, stamp.text().as_bytes());
+            let _ = covers::write_atomic(failed, stamp.text().as_bytes(), Flush::Later);
             return Thumbnail::Failed;
         }
     };
-    if let Err(e) = covers::write_atomic(dest, &jpeg) {
+    if let Err(e) = covers::write_atomic(dest, &jpeg, Flush::Later) {
         tracing::warn!(error = %e, "cannot write a cover thumbnail");
         return Thumbnail::Failed;
     }
@@ -162,8 +162,10 @@ fn thumbnail_job(
     Thumbnail::Ready
 }
 
+/// When the file was written; `None` if it is not there or empty (cut short by a power cut).
 fn mtime(path: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    let meta = std::fs::metadata(path).ok().filter(|m| m.len() > 0)?;
+    meta.modified().ok()
 }
 
 /// The thumbnail of `cover`, if there is one at least as new as the cover. Blocking. Almost every
@@ -173,11 +175,15 @@ fn ready_thumbnail(
     config_dir: &Path,
     cover: &Cover,
 ) -> Result<Option<std::fs::File>, ResolveError> {
-    let modified = |file: &std::fs::File| file.metadata().and_then(|m| m.modified()).ok();
+    // Empty: cut short by a power cut.
+    let written = |file: &std::fs::File| {
+        let meta = file.metadata().ok().filter(|m| m.len() > 0)?;
+        meta.modified().ok()
+    };
     let original = open_in_root_blocking(config_dir, &cover.path)?;
     let thumb = open_in_root_blocking(config_dir, &covers::thumbnail_relative(cover.work_id));
     Ok(thumb.ok().filter(
-        |thumb| matches!((modified(thumb), modified(&original)), (Some(t), Some(o)) if t >= o),
+        |thumb| matches!((written(thumb), written(&original)), (Some(t), Some(o)) if t >= o),
     ))
 }
 
@@ -353,6 +359,14 @@ mod tests {
             std::fs::metadata(&p.dest).unwrap().modified().unwrap(),
             made
         );
+    }
+
+    #[test]
+    fn an_empty_thumbnail_is_made_again() {
+        let p = paths(&png_bytes(900, 600));
+        std::fs::write(&p.dest, b"").unwrap(); // newer than the original
+        assert_eq!(run(&p, || {}), Thumbnail::Ready);
+        assert!(std::fs::metadata(&p.dest).unwrap().len() > 0);
     }
 
     #[test]

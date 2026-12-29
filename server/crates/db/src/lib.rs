@@ -155,8 +155,8 @@ async fn backfill_age_ratings(pool: &SqlitePool) -> Result<()> {
 const MAX_CONNECTIONS: u32 = 5;
 /// The page cache of one connection, in KiB.
 const CACHE_KIB: u32 = 2000;
-/// What the WAL file is cut back to once its content is in the database.
-const WAL_KEPT_BYTES: u32 = 16 * 1024 * 1024;
+/// How many pages (of 4 KiB) gather in the WAL before they are copied into the database.
+const WAL_PAGES: u32 = 4000;
 /// How many rows a connection's thread may read ahead of whoever asked. With sqlx's default of 50
 /// the two threads wait for each other again and again over a long answer (a sync, a selection).
 const ROW_BUFFER: usize = 1000;
@@ -183,8 +183,11 @@ impl Db {
             .foreign_keys(true)
             // Negative: a size in KiB, not a number of pages. SQLite's default, said out loud.
             .pragma("cache_size", format!("-{CACHE_KIB}"))
+            // Copied into the database less often than by default (1000 pages): a page that changes
+            // again and again is copied once, and the disk is made to finish less often.
+            .pragma("wal_autocheckpoint", WAL_PAGES.to_string())
             // The WAL file keeps the size of the biggest write (an upgrade, a first scan) otherwise.
-            .pragma("journal_size_limit", WAL_KEPT_BYTES.to_string())
+            .pragma("journal_size_limit", (WAL_PAGES * 4096).to_string())
             .row_buffer_size(ROW_BUFFER)
             .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new()
