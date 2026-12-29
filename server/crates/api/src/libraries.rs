@@ -641,7 +641,8 @@ pub fn parse_library_specs(text: &str) -> Result<Vec<LibrarySpec>, String> {
 /// Create the libraries in `specs` that do not exist yet; one whose folder is already a library
 /// is left alone (its name and hint are not changed), so this is safe to run at every start.
 /// Returns the libraries it created. A folder that is missing, not a directory, nested in
-/// another library or tied to `config_dir` is an error that names the entry.
+/// another library or tied to `config_dir` is an error that names the entry; but not when it is a
+/// library already: its folder may not be mounted now, which must not stop the others.
 pub async fn ensure_libraries(
     db: &db::Db,
     config_dir: &Path,
@@ -649,14 +650,31 @@ pub async fn ensure_libraries(
 ) -> Result<Vec<Library>, ApiError> {
     let mut created = Vec::new();
     for spec in specs {
-        let root = normalize_root(&spec.root, config_dir).await.map_err(|e| {
-            ApiError::new(
-                e.status(),
-                e.code(),
-                format!("MOREADER_LIBRARIES entry {:?}: {}", spec.name, e.message()),
-            )
-        })?;
         let existing = libraries::list(db).await?;
+        let root = match normalize_root(&spec.root, config_dir).await {
+            Ok(root) => root,
+            Err(e)
+                if existing.iter().any(|l| {
+                    Path::new(&l.root)
+                        .components()
+                        .eq(Path::new(&spec.root).components())
+                }) =>
+            {
+                tracing::warn!(
+                    library = %spec.name,
+                    "the folder of a library cannot be used now: {}",
+                    e.message()
+                );
+                continue;
+            }
+            Err(e) => {
+                return Err(ApiError::new(
+                    e.status(),
+                    e.code(),
+                    format!("MOREADER_LIBRARIES entry {:?}: {}", spec.name, e.message()),
+                ));
+            }
+        };
         // Same folder under another spelling (a library stored by an older version as a
         // symlink) counts as the same library.
         let mut known = false;

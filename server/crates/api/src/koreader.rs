@@ -18,7 +18,7 @@
 //! file. KOReader's default is the "binary" method, the partial MD5 of the file ([`partial_md5`]);
 //! its "filename" method (MD5 of the file name) is stored too but cannot be linked to a file.
 //! For the binary hash, the files of the library get a `koreader_md5` lazily
-//! ([`hash_pending_files`]) so that [`list_progress`] can tell which book a position belongs to.
+//! ([`hash_new_files`]) so that [`list_progress`] can tell which book a position belongs to.
 //!
 //! # Link to the web reader's progress (ADR 0011, amendment)
 //! When the document is one of our EPUB or PDF files, a push also writes the user's `progress` row
@@ -42,6 +42,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
@@ -64,8 +66,10 @@ use crate::state::{AppState, unix_now};
 const MAX_DOCUMENT_CHARS: usize = 256;
 const MAX_PROGRESS_CHARS: usize = 4096;
 const MAX_DEVICE_CHARS: usize = 200;
-/// Files hashed per call of [`hash_pending_files`].
+/// Files whose hashes are written together.
 const HASH_BATCH: i64 = 300;
+/// How long a request waits for the hashes of new files.
+const HASH_WAIT: Duration = Duration::from_secs(3);
 
 /// KOReader's partial MD5 of a file (`util.partialMD5` in KOReader's `frontend/util.lua`):
 /// the MD5 of up to 1024 bytes read at each of the offsets 0, 1024, 4096, 16384, ... (1024 shifted
@@ -101,46 +105,68 @@ fn partial_md5_of(mut file: std::fs::File) -> std::io::Result<String> {
     Ok(hex(&md5.finalize()))
 }
 
-/// Compute the KOReader hash of up to `limit` files that have none. Files that are gone from
-/// disk get `""` (so they are not tried again until their content changes); other I/O problems
-/// leave them for the next call.
-pub(crate) async fn hash_pending_files(state: &AppState, limit: i64) -> Result<usize, ApiError> {
-    let files = kosync::files_to_hash(&state.db, limit).await?;
+/// Compute the KOReader hash of the files that have none. One that cannot be read now (it is gone, its
+/// library is not mounted, permissions) is left for the next time, and does not hold up the others.
+async fn hash_files(state: &AppState) -> Result<(), ApiError> {
     let mut roots: HashMap<i64, Option<String>> = HashMap::new();
-    let mut done = 0;
-    for file in files {
-        if let Entry::Vacant(slot) = roots.entry(file.library_id) {
-            let root = libraries::get(&state.db, file.library_id)
-                .await?
-                .map(|l| l.root);
-            slot.insert(root);
-        }
-        let Some(Some(root)) = roots.get(&file.library_id) else {
-            kosync::set_file_md5(&state.db, file.id, "").await?;
-            continue;
+    let mut after = 0;
+    loop {
+        let files = kosync::files_to_hash(&state.db, after, HASH_BATCH).await?;
+        let Some(last) = files.last() else {
+            return Ok(());
         };
-        let md5 = match open_in_root(Path::new(root), &file.path).await {
-            Ok(opened) => {
-                let opened = opened.into_std().await;
-                match tokio::task::spawn_blocking(move || partial_md5_of(opened)).await {
-                    Ok(Ok(md5)) => md5,
-                    Ok(Err(e)) => {
-                        tracing::warn!(file_id = file.id, error = %e, "cannot hash a file for KOReader");
-                        continue;
-                    }
-                    Err(e) => return Err(ApiError::internal(e)),
-                }
+        after = last.id;
+        let mut hashes = Vec::new();
+        for file in files {
+            if let Entry::Vacant(slot) = roots.entry(file.library_id) {
+                let library = libraries::get(&state.db, file.library_id).await?;
+                // Not mounted: no use in asking for each of its files.
+                slot.insert(
+                    library
+                        .map(|l| l.root)
+                        .filter(|root| Path::new(root).is_dir()),
+                );
             }
-            Err(crate::serve::ResolveError::Io(e)) => {
-                tracing::warn!(file_id = file.id, error = %e, "cannot hash a file for KOReader");
+            let Some(Some(root)) = roots.get(&file.library_id) else {
                 continue;
+            };
+            let opened = match open_in_root(Path::new(root), &file.path).await {
+                Ok(opened) => opened.into_std().await,
+                Err(crate::serve::ResolveError::Io(e)) => {
+                    tracing::debug!(file_id = file.id, error = %e, "cannot hash a file for KOReader");
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            match tokio::task::spawn_blocking(move || partial_md5_of(opened)).await {
+                Ok(Ok(md5)) => hashes.push((file.id, md5)),
+                Ok(Err(e)) => {
+                    tracing::debug!(file_id = file.id, error = %e, "cannot hash a file for KOReader");
+                }
+                Err(e) => return Err(ApiError::internal(e)),
             }
-            Err(_) => String::new(),
-        };
-        kosync::set_file_md5(&state.db, file.id, &md5).await?;
-        done += 1;
+        }
+        kosync::set_file_md5s(&state.db, &hashes).await?;
     }
-    Ok(done)
+}
+
+/// [`hash_files`] in a task of its own, one at a time on the whole server. The caller waits for it,
+/// but not for long: after the first scan of a large library it has a lot to read, and what it finds
+/// then links from the next sync on.
+async fn hash_new_files(state: &AppState) {
+    let Ok(turn) = Arc::clone(&state.koreader_hashing).try_acquire_owned() else {
+        return; // somebody else's request has started it
+    };
+    let work = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let _turn = turn;
+            if let Err(e) = hash_files(&state).await {
+                tracing::warn!(error = %e.message(), "cannot hash the files for KOReader");
+            }
+        })
+    };
+    let _ = tokio::time::timeout(HASH_WAIT, work).await;
 }
 
 /// `x-auth-user` and `x-auth-key` -> the user, through the rate limiter.
@@ -257,9 +283,7 @@ async fn document_item(
     if let Some(found) = kosync::item_for_document(&state.db, access, document).await? {
         return Ok(Some(found));
     }
-    if hash_pending_files(state, HASH_BATCH).await? == 0 {
-        return Ok(None);
-    }
+    hash_new_files(state).await;
     Ok(kosync::item_for_document(&state.db, access, document).await?)
 }
 
@@ -406,8 +430,8 @@ pub struct KoreaderProgress {
 }
 
 /// The KOReader sync positions of the signed-in user, most recent first, each linked to the item
-/// it belongs to when the file's hash is known. Hashes of new files are computed on demand (up to
-/// 300 files per request, so the first call after a big scan may need repeating).
+/// it belongs to when the file's hash is known. Hashes of new files are computed on demand, in the
+/// background when there are many: the first call after a big scan may need repeating.
 #[utoipa::path(
     get, path = "/api/v1/koreader/progress", operation_id = "list_koreader_progress", tag = "items",
     security(("bearer" = []), ("cookie" = [])),
@@ -420,8 +444,11 @@ pub(crate) async fn list_progress(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Vec<KoreaderProgress>>, ApiError> {
-    hash_pending_files(&state, HASH_BATCH).await?;
-    let rows = kosync::list_progress(&state.db, &user.access).await?;
+    let mut rows = kosync::list_progress(&state.db, &user.access).await?;
+    if rows.iter().any(|m| m.file_id.is_none()) {
+        hash_new_files(&state).await;
+        rows = kosync::list_progress(&state.db, &user.access).await?;
+    }
     Ok(Json(
         rows.into_iter()
             .map(|m| KoreaderProgress {

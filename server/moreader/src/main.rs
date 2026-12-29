@@ -26,7 +26,8 @@
 //! - `MOREADER_LIBRARIES` (optional): library folders to create at startup, as comma-separated
 //!   `Name=/path` entries, each optionally followed by `|ebooks`, `|audiobooks` or `|mixed`, e.g.
 //!   `Books=/books,Audiobooks=/audiobooks`. A folder that is already a library is left alone, so
-//!   it is safe to keep set. A folder that does not exist stops the server with a clear error.
+//!   it is safe to keep set (also while it is not mounted). A new one that does not exist stops the
+//!   server with a clear error.
 //!   Admins can also manage libraries through `/api/v1/libraries`.
 //! - `MOREADER_RESCAN_MINUTES` (default `360`): every library is scanned at startup and then again
 //!   every this many minutes; `0` turns the periodic rescan off (admins can still ask for a scan
@@ -67,9 +68,12 @@
 //! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
 //! and the image sets the `MALLOC_*` variables of glibc (see the Dockerfile).
 
+mod config_dir;
+mod connections;
 mod dict;
 mod purge;
 mod scanning;
+mod supervise;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -77,6 +81,8 @@ use std::time::Duration;
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
+
+use crate::supervise::keep_running;
 
 /// The most threads that serve requests. A household server waits on its disks, not its cores.
 const WORKER_THREADS: usize = 4;
@@ -107,14 +113,26 @@ fn main() -> anyhow::Result<()> {
                 .build()?
                 .block_on(dict::run(options))
         }
-        _ => tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(worker_threads())
-            .max_blocking_threads(BLOCKING_THREADS)
-            .enable_all()
-            .build()?
-            .block_on(serve()),
+        _ => {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(worker_threads())
+                .max_blocking_threads(BLOCKING_THREADS)
+                .enable_all()
+                .build()?;
+            let result = runtime.block_on(serve());
+            // A scan (or a parser that hangs) cannot be stopped, and must not be waited for.
+            runtime.shutdown_timeout(STOP_THREADS);
+            result
+        }
     }
 }
+
+/// How long a stop waits, step by step: for the requests that are being answered, for the database
+/// and for the blocking threads. Together less than the 10 seconds after which `docker stop` kills
+/// the server; a download that takes longer goes on where it was after the restart.
+const STOP_REQUESTS: Duration = Duration::from_secs(4);
+const STOP_DATABASE: Duration = Duration::from_secs(2);
+const STOP_THREADS: Duration = Duration::from_secs(2);
 
 /// One per core, at least 2 and at most [`WORKER_THREADS`].
 fn worker_threads() -> usize {
@@ -132,6 +150,8 @@ async fn serve() -> anyhow::Result<()> {
         PathBuf::from(std::env::var("MOREADER_CONFIG_DIR").unwrap_or_else(|_| "/config".into()));
     std::fs::create_dir_all(&config_dir)
         .with_context(|| format!("cannot create the config folder {}", config_dir.display()))?;
+    // Held until the process ends.
+    let _lock = config_dir::lock(&config_dir).await?;
     // Half a download or half a build of a dictionary that the last process left.
     if let Err(error) = api::clean_up_dictionary_leftovers(&config_dir) {
         tracing::warn!(%error, "cannot delete the leftovers of a dictionary job");
@@ -267,15 +287,21 @@ async fn serve() -> anyhow::Result<()> {
             rescan,
             env_flag("MOREADER_FULL_RESCAN"),
         ),
-        scanning::spawn_purge(db.clone(), busy),
+        {
+            let (db, clock) = (db.clone(), config_dir::CleanUpClock::new(&config_dir));
+            keep_running("clean-up", move || {
+                scanning::spawn_purge(db.clone(), busy.clone(), clock.clone())
+            })
+        },
         // Idle sessions (and, if asked for, app passwords): now and once a day.
-        purge::spawn(
-            db.clone(),
-            purge::Rules {
+        {
+            let db = db.clone();
+            let rules = purge::Rules {
                 session_idle: api::AuthConfig::default().session_idle,
                 app_password_max_idle,
-            },
-        ),
+            };
+            keep_running("idle sessions", move || purge::spawn(db.clone(), rules))
+        },
     ];
     // Genres of books from before they were kept, from the stored provider records (ADR 0026).
     // No network: it runs also with matching off.
@@ -289,24 +315,31 @@ async fn serve() -> anyhow::Result<()> {
     }
     if auto_match {
         // Resumes what a restart interrupted (works not matched yet, failed ones when due).
-        background.push(matcher::job::spawn(
-            matcher.clone(),
-            &match_trigger,
-            matcher::job::JobSettings::default(),
-        ));
+        let (matcher, trigger) = (matcher.clone(), match_trigger.clone());
+        background.push(keep_running("matching", move || {
+            matcher::job::spawn(
+                matcher.clone(),
+                &trigger,
+                matcher::job::JobSettings::default(),
+            )
+        }));
     } else {
         tracing::info!("automatic metadata matching is off (MOREADER_AUTO_MATCH)");
     }
     // Manga (ADR 0029): always, also with AniList or automatic matching off, so that new volumes
     // of matched series are filled (and rated) from the stored answers.
-    background.push(matcher::comics::spawn(
-        matcher.clone(),
-        &match_trigger,
-        auto_match,
-    ));
+    {
+        let (matcher, trigger) = (matcher.clone(), match_trigger.clone());
+        background.push(keep_running("matching comics", move || {
+            matcher::comics::spawn(matcher.clone(), &trigger, auto_match)
+        }));
+    }
     // Similar books (ADR 0027): fetched when somebody waits for them. Only with Hardcover.
     if matcher.has_similar() {
-        background.push(matcher::similar::spawn(matcher.clone(), auto_match));
+        let matcher = matcher.clone();
+        background.push(keep_running("similar books", move || {
+            matcher::similar::spawn(matcher.clone(), auto_match)
+        }));
     }
     match rescan {
         Some(every) => tracing::info!(minutes = every.as_secs() / 60, "libraries are rescanned"),
@@ -367,20 +400,42 @@ async fn serve() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {bind}"))?;
     tracing::info!(version = env!("CARGO_PKG_VERSION"), %bind, "moreader started");
 
-    axum::serve(
-        listener,
-        webui::with_security_headers(webui::with_compression(
+    let (stopping, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(
+        connections::ClosingIdle {
+            listener,
+            idle: connections::IDLE,
+        },
+        connections::service(webui::with_security_headers(webui::with_compression(
             api::router(state).merge(webui::router()),
-        ))
-        .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        ))),
     )
-    .with_graceful_shutdown(shutdown_signal(markers))
-    .await?;
+    .with_graceful_shutdown(async move {
+        shutdown_signal(markers).await;
+        tracing::info!("stopping");
+        let _ = stopping.send(());
+    });
+    tokio::select! {
+        result = server.into_future() => result?,
+        () = async {
+            // Without a signal the server ends by itself, or not at all.
+            if stopped.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            tokio::time::sleep(STOP_REQUESTS).await;
+        } => tracing::info!("not waiting for the requests that are still being answered"),
+    }
     for task in background {
         task.abort();
     }
     dictionaries.cancel_dictionary_job();
-    db.close().await;
+    // Waits for whoever uses a connection; what a kill would interrupt is safe as well.
+    if tokio::time::timeout(STOP_DATABASE, db.close())
+        .await
+        .is_err()
+    {
+        tracing::info!("the database is still in use: stopping anyway");
+    }
     tracing::info!("moreader stopped");
     Ok(())
 }

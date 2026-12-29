@@ -886,8 +886,8 @@ export interface paths {
 		};
 		/**
 		 * The KOReader sync positions of the signed-in user, most recent first, each linked to the item
-		 *     it belongs to when the file's hash is known. Hashes of new files are computed on demand (up to
-		 *     300 files per request, so the first call after a big scan may need repeating).
+		 *     it belongs to when the file's hash is known. Hashes of new files are computed on demand, in the
+		 *     background when there are many: the first call after a big scan may need repeating.
 		 */
 		get: operations['list_koreader_progress'];
 		put?: never;
@@ -11062,7 +11062,8 @@ export interface operations {
 				offset?: number;
 				/**
 				 * @description Search: every word must appear in the title, subtitle or a credited person's name,
-				 *     ignoring case (letters beyond ASCII are case-folded in names only).
+				 *     ignoring case (letters beyond ASCII are case-folded in names only). Of more than 16
+				 *     different words the longest count.
 				 */
 				q?: string;
 				/** @description Only works that have an item in this library. */

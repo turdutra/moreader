@@ -70,8 +70,10 @@ pub async fn create_with(
     .bind(root)
     .bind(kind_hint.map(LibraryKind::as_str))
     .bind(metadata_lookups)
-    .fetch_one(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(library)
 }
 
@@ -179,8 +181,9 @@ pub async fn update(db: &Db, id: i64, change: &LibraryUpdate) -> Result<Option<L
     .bind(change.metadata_lookups)
     .bind(change.allow_delete)
     .bind(id)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     Ok(library)
 }
 

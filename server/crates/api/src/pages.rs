@@ -251,7 +251,8 @@ fn make_room(root: &Path, max: u64, keep: &Path) {
 fn maybe_evict(state: &AppState) {
     let now = unix_now();
     let last = state.page_cache.last_evict.load(Ordering::Relaxed);
-    if now - last < EVICT_EVERY_SECS
+    // The clock may have been set back since.
+    if (now - last).abs() < EVICT_EVERY_SECS
         || state
             .page_cache
             .last_evict

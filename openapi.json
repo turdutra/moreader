@@ -4754,7 +4754,7 @@
         "tags": [
           "items"
         ],
-        "summary": "The KOReader sync positions of the signed-in user, most recent first, each linked to the item\nit belongs to when the file's hash is known. Hashes of new files are computed on demand (up to\n300 files per request, so the first call after a big scan may need repeating).",
+        "summary": "The KOReader sync positions of the signed-in user, most recent first, each linked to the item\nit belongs to when the file's hash is known. Hashes of new files are computed on demand, in the\nbackground when there are many: the first call after a big scan may need repeating.",
         "operationId": "list_koreader_progress",
         "responses": {
           "200": {
@@ -8819,7 +8819,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Search: every word must appear in the title, subtitle or a credited person's name,\nignoring case (letters beyond ASCII are case-folded in names only).",
+            "description": "Search: every word must appear in the title, subtitle or a credited person's name,\nignoring case (letters beyond ASCII are case-folded in names only). Of more than 16\ndifferent words the longest count.",
             "required": false,
             "schema": {
               "type": "string"

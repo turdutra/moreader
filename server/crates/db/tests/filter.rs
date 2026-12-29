@@ -450,9 +450,10 @@ async fn folders_in_filters() {
     assert!(
         check_references(&l.db, &l.access(l.other).await, &f)
             .await
+            .unwrap()
             .is_err()
     );
-    assert!(check_references(&l.db, &a, &f).await.is_ok());
+    assert!(check_references(&l.db, &a, &f).await.unwrap().is_ok());
     db::collections::update(
         &l.db,
         &a,
@@ -475,14 +476,23 @@ async fn folders_in_filters() {
     assert!(
         check_references(&l.db, &l.access(l.other).await, &f)
             .await
+            .unwrap()
             .is_ok()
     );
     // A smart folder cannot be used (no recursion), and a missing one is reported.
     let by_smart = Filter::from_value(&json!({"in_collection": smart.id})).unwrap();
-    let e = check_references(&l.db, &a, &by_smart).await.unwrap_err();
+    let e = check_references(&l.db, &a, &by_smart)
+        .await
+        .unwrap()
+        .unwrap_err();
     assert!(e.message.contains("smart folder"), "{e}");
     let missing = Filter::from_value(&json!({"in_collection": 999})).unwrap();
-    assert!(check_references(&l.db, &a, &missing).await.is_err());
+    assert!(
+        check_references(&l.db, &a, &missing)
+            .await
+            .unwrap()
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -626,4 +636,21 @@ async fn injection_attempts_are_just_text() {
     assert!(l.q(json!({"text": "%"})).await.is_empty());
     assert!(l.q(json!({"text": "_une"})).await.is_empty());
     assert_eq!(l.q(json!({"text": "une"})).await, ["Dune"]);
+}
+
+/// Every word is a look through all titles and names.
+#[test]
+fn a_filter_looks_for_a_bounded_number_of_words() {
+    let texts = |conditions: usize| {
+        let list: Vec<_> = (0..conditions)
+            .map(|c| {
+                let words: Vec<String> = (0..16).map(|w| format!("w{c}x{w}y")).collect();
+                json!({"text": words.join(" ")})
+            })
+            .collect();
+        Filter::from_value(&json!({ "all": list }))
+    };
+    assert!(texts(4).is_ok());
+    let e = texts(5).unwrap_err();
+    assert!(e.message.contains("64 words"), "{e}");
 }

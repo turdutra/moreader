@@ -35,7 +35,7 @@ use crate::auth::too_many;
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 use crate::password::Redacted;
 use crate::session::AuthUser;
-use crate::state::{AppState, unix_now};
+use crate::state::{AppState, not_noted, unix_now};
 use crate::token;
 
 /// Without look-alikes: no `i`, `l`, `o`, `0` or `1`.
@@ -212,8 +212,10 @@ pub(crate) async fn authenticate(
             if password
                 .last_used
                 .is_none_or(|used| now.saturating_sub(used) >= touch)
+                // Only a note, as for a session.
+                && let Err(e) = app_passwords::touch(&state.db, password.id, now).await
             {
-                app_passwords::touch(&state.db, password.id, now).await?;
+                not_noted(&e);
             }
             let access = db::access::for_user(&state.db, &user).await?;
             Ok(AppUser {

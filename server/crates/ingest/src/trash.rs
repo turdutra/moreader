@@ -10,8 +10,8 @@
 //! - Every path is walked from the library folder down through real folders only (no `..`, no
 //!   symlink).
 //! - Files are renamed, never copied and never over another file.
-//! - The database says "in the trash" *before* a file moves there, and forgets an entry only
-//!   *after* its files are back or deleted.
+//! - The database says "in the trash" (on the disk, not only in memory) *before* a file moves there,
+//!   and forgets an entry only *after* its files are back or deleted.
 //! - A deletion that stopped half way (the server died) is never finished later: an entry with a
 //!   file that is still in its place, or whose item a scan took out of the trash because of one,
 //!   is not deleted for good but put back, by the daily clean-up or by hand.
@@ -392,6 +392,17 @@ async fn delete_item(
             return Err(other.err().map_or(Error::NotFound, Error::Db));
         }
     };
+    // On the disk before the files move: after a power cut nobody would know what they are.
+    if let Err(e) = db.sync_to_disk().await {
+        db::trash::restore(db, entry_id, &paths, now).await?;
+        blocking(move || {
+            let trash = open_root(&root)?.join(TRASH_DIR);
+            tidy_entry(&trash, &trash.join(&dir), &[]);
+            Ok(())
+        })
+        .await?;
+        return Err(e.into());
+    }
     let (moving, entry_dir) = (paths.clone(), dir.clone());
     let moved = tokio::task::spawn_blocking(move || {
         let root = open_root(&root).map_err(|e| (e, true))?;

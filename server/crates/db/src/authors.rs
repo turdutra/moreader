@@ -25,7 +25,7 @@ pub(crate) async fn insert(
 ) -> Result<i64> {
     let file_sort = from_file(name, file_sort);
     let sort_name = file_sort.map_or_else(|| author_sort(name), str::to_owned);
-    Ok(sqlx::query_scalar(
+    let id = sqlx::query_scalar(
         "INSERT INTO authors (name, name_key, sort_name, sort_key, sort_from_file)
          VALUES (?, ?, ?, ?, ?) RETURNING id",
     )
@@ -34,8 +34,11 @@ pub(crate) async fn insert(
     .bind(&sort_name)
     .bind(fold(&sort_name))
     .bind(file_sort.is_some())
-    .fetch_one(conn)
-    .await?)
+    .fetch_all(conn)
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
+    Ok(id)
 }
 
 /// Another file of a known author says how they are filed: the first file to say it is kept.

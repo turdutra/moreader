@@ -98,8 +98,10 @@ pub async fn create(
     .bind(purpose.as_str())
     .bind(secret_hash)
     .bind(kosync_key_hash)
-    .fetch_one(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(row)
 }
 

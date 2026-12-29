@@ -431,7 +431,14 @@ impl Scanner<'_> {
                 continue;
             }
             let path = entry.path();
-            let Ok(ft) = entry.file_type() else { continue };
+            let ft = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    // Reported, so that what is known of it is not taken for gone.
+                    self.skip(&path, &format!("cannot see what it is: {e}"));
+                    continue;
+                }
+            };
             if ft.is_dir() {
                 subdirs.push(path);
             } else if ft.is_file() {
@@ -441,6 +448,9 @@ impl Scanner<'_> {
                 match fs::metadata(&path) {
                     Ok(m) if m.is_file() => files.push(path),
                     Ok(m) if m.is_dir() => self.skip(&path, "symlinked folder skipped"),
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        self.skip(&path, &format!("cannot follow the link: {e}"));
+                    }
                     _ => {}
                 }
             }

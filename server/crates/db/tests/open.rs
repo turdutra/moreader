@@ -80,3 +80,65 @@ async fn in_memory_databases_are_independent() {
     assert_eq!(users::count(&a).await.unwrap(), 1);
     assert_eq!(users::count(&b).await.unwrap(), 0);
 }
+
+/// It holds password hashes and what people read.
+#[tokio::test]
+async fn a_new_database_is_readable_by_the_server_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("moreader.db");
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(&dir.path().join("moreader.db-wal")), 0o600);
+    db.close().await;
+
+    // Somebody who changed it had a reason.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let db = Db::open(&path).await.unwrap();
+    assert_eq!(mode(&path), 0o640);
+    db.sync_to_disk().await.unwrap();
+}
+
+/// A database that cannot grow: what a full disk gives.
+#[tokio::test]
+async fn a_write_that_the_disk_refuses_is_told_from_other_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("moreader.db")).await.unwrap();
+    users::create(&db, "alice", "hash", UserRole::Admin)
+        .await
+        .unwrap();
+    let taken = users::create(&db, "alice", "hash", UserRole::User).await;
+    assert!(!taken.unwrap_err().cannot_write());
+
+    let mut connection = db.pool().acquire().await.unwrap();
+    let pages: i64 = sqlx::query_scalar("PRAGMA page_count")
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA max_page_count = {pages}"
+    )))
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+    let full = sqlx::query("INSERT INTO series (name, name_key) VALUES (?1, ?1)")
+        .bind("x".repeat(1 << 20))
+        .execute(&mut *connection)
+        .await
+        .map_err(db::Error::from)
+        .unwrap_err();
+    assert!(full.cannot_write() && !full.is_busy(), "{full}");
+
+    sqlx::query("PRAGMA query_only = 1")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    let read_only = sqlx::query("DELETE FROM users")
+        .execute(&mut *connection)
+        .await
+        .map_err(db::Error::from)
+        .unwrap_err();
+    assert!(read_only.cannot_write(), "{read_only}");
+}
