@@ -87,6 +87,7 @@ fn forbidden_v6(ip: Ipv6Addr) -> bool {
         || (s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32: documentation
         || (s[0] == 0x2001 && s[1] == 0) // 2001::/32: Teredo
         || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // 100::/64: discard
+        || (s[0] == 0x0064 && s[1] == 0xff9b) // 64:ff9b:1::/48: NAT64 of a local network
 }
 
 /// The IPv4 address an IPv6 address stands for, if it is one of the embedding forms.
@@ -396,6 +397,7 @@ mod tests {
             "::10.1.2.3",
             "64:ff9b::7f00:1",
             "64:ff9b::a9fe:a9fe", // NAT64 of 169.254.169.254
+            "64:ff9b:1::1",       // NAT64 of a local network
             "2002:7f00:1::1",     // 6to4 of 127.0.0.1
             "2002:c0a8:101::1",   // 6to4 of 192.168.1.1
         ] {
