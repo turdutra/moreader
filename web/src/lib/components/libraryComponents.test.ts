@@ -19,6 +19,13 @@ describe('SeriesCard', () => {
 	const card = (more: Record<string, unknown> = {}) =>
 		render(SeriesCard, { props: { series, count: '12 books', ...more } }).body;
 
+	it('says the formats of its books in the words of a book card', () => {
+		expect(card({ series: { ...series, kinds: ['epub'] } })).toContain('>ebook<');
+		expect(card({ series: { ...series, kinds: ['audio', 'epub'] } })).toContain('>both<');
+		expect(card({ series: { ...series, kinds: ['comic'] } })).toContain('>comic<');
+		expect(card({ series: { ...series, kinds: [] } })).not.toContain('kind-badge');
+	});
+
 	it('opens the series page with the filters, and says it is a series', () => {
 		const html = card({ carry: '?format=epub' });
 		expect(html).toContain('href="/series/3?format=epub"');
