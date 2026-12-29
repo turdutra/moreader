@@ -2,7 +2,7 @@
 // are kept so the pages that import them did not change when the server side was merged.
 import { api, call, type Api } from './client';
 import type { components } from './schema';
-import type { WorkDetail, IdList, ItemInfo, ItemKind, WorkSummary } from './works';
+import type { WorkDetail, ItemInfo, ItemKind, WorkSummary } from './works';
 import { createRead, listMyReadsOfWork, updateRead } from './reviews';
 import { todayLocal } from '../dates';
 
@@ -41,71 +41,9 @@ export async function getPages(itemId: number, client: Api = api): Promise<Comic
 // --- series ---
 
 export type SeriesSummary = Schemas['SeriesSummary'];
-export type SeriesPage = Schemas['SeriesPage'];
 /** One work in a series, in the order the server sent (volume, chapter, title; specials last). */
 export type SeriesWork = Schemas['SeriesWork'];
 export type SeriesDetail = Schemas['SeriesDetail'];
-
-export interface SeriesQuery {
-	q?: string;
-	libraryId?: number;
-	/** As the works list: only series with a matching book are listed and counted (JSON text). */
-	filter?: string;
-	/** `name`, `added` or `last_read`, `-` in front reverses. */
-	sort?: string;
-	/** Also count the works I hid. */
-	includeHidden?: boolean;
-	limit?: number;
-	offset?: number;
-	signal?: AbortSignal;
-}
-
-export function listSeries(query: SeriesQuery = {}, client: Api = api): Promise<SeriesPage> {
-	return call(
-		client.GET('/api/v1/series', {
-			params: {
-				query: {
-					limit: query.limit,
-					offset: query.offset,
-					q: query.q || undefined,
-					library_id: query.libraryId,
-					filter: query.filter,
-					include_hidden: query.includeHidden ? true : undefined,
-					sort: query.sort
-				}
-			},
-			signal: query.signal
-		})
-	);
-}
-
-/** The ids of every series `listSeries` would list, in its order (at most 10,000). */
-export function listSeriesIds(
-	query: Pick<SeriesQuery, 'q' | 'filter' | 'sort' | 'includeHidden'>,
-	client: Api = api
-): Promise<IdList> {
-	const params = {
-		q: query.q || undefined,
-		filter: query.filter,
-		sort: query.sort,
-		include_hidden: query.includeHidden ? true : undefined
-	};
-	return call(client.GET('/api/v1/series/ids', { params: { query: params } }));
-}
-
-/** The works of these series (at most 500), series by series in reading order. */
-export async function listSeriesWorkIds(
-	seriesIds: number[],
-	includeHidden: boolean,
-	client: Api = api
-): Promise<number[]> {
-	const done = await call(
-		client.POST('/api/v1/series/works', {
-			body: { series_ids: seriesIds, include_hidden: includeHidden }
-		})
-	);
-	return done.ids;
-}
 
 export function getSeries(id: number, client: Api = api): Promise<SeriesDetail> {
 	return call(client.GET('/api/v1/series/{id}', { params: { path: { id } } }));

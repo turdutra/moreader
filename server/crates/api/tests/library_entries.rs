@@ -415,6 +415,20 @@ async fn a_series_entry_tells_what_the_list_of_series_tells() {
     assert_eq!(entry, &series["items"][0]);
     assert_eq!(entry["finished_count"], 1);
     assert_eq!(entry["cover_work_id"], apple);
+    assert_eq!(entry["kinds"], json!(["epub"]));
+    // One of its books as an audiobook too: both formats, also when only the other book matches.
+    s.sql(&format!(
+        "UPDATE items SET kind = 'audio' WHERE work_id = {zulu}"
+    ))
+    .await;
+    let page = s.get("/api/v1/library?q=middle").await;
+    assert_eq!(
+        page["items"][1]["series"]["kinds"],
+        json!(["audio", "epub"])
+    );
+    let series = s.get("/api/v1/series?q=middle&kind=epub").await;
+    assert_eq!(series["items"][0]["matching_count"], 1);
+    assert_eq!(series["items"][0]["kinds"], json!(["audio", "epub"]));
     // A book entry is the one of the list of works, rating and all.
     let works = s.get("/api/v1/works?q=omega").await;
     let library = s.get("/api/v1/library?q=omega").await;
@@ -475,6 +489,10 @@ async fn a_series_entry_never_tells_of_a_book_the_viewer_may_not_see() {
             "INSERT INTO covers (work_id, path, source) VALUES ({secret}, 'c.jpg', 'file')"
         ))
         .await;
+        s.sql(&format!(
+            "UPDATE items SET kind = 'comic' WHERE work_id = {secret}"
+        ))
+        .await;
         if how == "age" {
             s.sql(&format!(
                 "UPDATE works SET age_rating = 'Mature 17+' WHERE id = {secret}"
@@ -503,8 +521,8 @@ async fn a_series_entry_never_tells_of_a_book_the_viewer_may_not_see() {
                 &db::items::NewItem {
                     library_id: other_id,
                     work_id: secret,
-                    kind: ItemKind::Epub,
-                    root_path: "secret.epub".into(),
+                    kind: ItemKind::Comic,
+                    root_path: "secret.cbz".into(),
                     duration_s: None,
                     pages: None,
                     files: Vec::new(),
@@ -544,6 +562,12 @@ async fn a_series_entry_never_tells_of_a_book_the_viewer_may_not_see() {
         }
         let page = s.get("/api/v1/library?q=middle&include_hidden=true").await;
         assert_eq!(page["items"][1]["series"]["cover_work_id"], Value::Null);
+        // Nor of its format.
+        assert_eq!(
+            page["items"][1]["series"]["kinds"],
+            json!(["epub"]),
+            "{how}"
+        );
         assert!(s.entries("q=secret").await.is_empty(), "{how}");
     }
 }

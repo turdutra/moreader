@@ -4277,6 +4277,8 @@ export interface components {
 			finished_count: number;
 			/** Format: int64 */
 			id: number;
+			/** @description The formats of its works, each once, whether or not they match. Absent from older servers. */
+			kinds?: components['schemas']['ItemKind'][];
 			/**
 			 * Format: int64
 			 * @description How many of them match `kind`, `filter` and `library_id` (all of them without any):

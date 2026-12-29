@@ -16,7 +16,7 @@
 		fields: readonly SortField[];
 		sort: Sort;
 		onchoose: (sort: string) => void;
-		/** Left out where there is no default to set (series). */
+		/** Left out where there is no default to set. */
 		ondefault?: (sort: string) => void;
 		isDefault?: boolean;
 	}

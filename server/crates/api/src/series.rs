@@ -39,6 +39,9 @@ pub struct SeriesSummary {
     pub cover_url: Option<String>,
     /// How many of its works you finished.
     pub finished_count: i64,
+    /// The formats of its works, each once, whether or not they match. Absent from older servers.
+    #[schema(required = false)]
+    pub kinds: Vec<ItemKind>,
 }
 
 impl From<db::series::SeriesRow> for SeriesSummary {
@@ -53,6 +56,7 @@ impl From<db::series::SeriesRow> for SeriesSummary {
             matching_count: row.matching_count,
             cover_work_id: row.cover_work_id,
             finished_count: row.finished_count,
+            kinds: row.kinds.into_iter().map(Into::into).collect(),
         }
     }
 }
