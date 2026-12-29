@@ -1,4 +1,4 @@
-//! How long the routes take on a large library, and that their queries use the indexes made for them.
+//! How long the routes take on a large library.
 //!
 //! The measurement is ignored: it takes a while and only prints. Run it with a release build:
 //!
@@ -17,7 +17,7 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use api::{AppState, SetupCode};
+use api::AppState;
 use common::{App, Req, test_config};
 use db::Db;
 
@@ -193,9 +193,10 @@ async fn open(path: &Path, works: i64) -> App {
     }
     let size = std::fs::metadata(path).unwrap().len();
     println!("database: {} MB", size / 1_000_000);
+    let config = tempfile::tempdir().unwrap();
     let state = AppState::with_config(Db::open(path).await.unwrap(), test_config())
-        .with_setup_code(SetupCode::generate());
-    App::from_state(state, tempfile::tempdir().unwrap())
+        .with_config_dir(config.path());
+    App::from_state(state, config)
 }
 
 fn encoded(filter: &str) -> String {
@@ -359,7 +360,7 @@ async fn timings() {
         );
     }
     // The covers of a grid, all asked for at once as a browser does; the thumbnails are there.
-    let shown = [13, 23, 33, 43, 53];
+    let shown = [13, 23, 33, 43, 63];
     let covers = app.config.path().join("covers");
     std::fs::create_dir_all(&covers).unwrap();
     for work in shown {
@@ -414,6 +415,12 @@ fn ms(d: Duration) -> String {
 /// answer.
 async fn median(app: &App, rounds: usize, request: impl Fn() -> Req) -> (Duration, usize) {
     let first = app.send(request()).await;
+    // 404: a work the narrower user may not see.
+    assert!(
+        matches!(first.status.as_u16(), 200 | 404),
+        "{:?}",
+        first.json
+    );
     let mut times = Vec::with_capacity(rounds);
     for _ in 0..rounds {
         let start = Instant::now();
