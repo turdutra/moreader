@@ -3,36 +3,55 @@ package app.moreader.data.repo
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import androidx.paging.PagingSource
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.CandidateDto
 import app.moreader.data.api.EmptiedTrashDto
 import app.moreader.data.api.FileDto
+import app.moreader.data.api.LibraryPageDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.RestoredEntryDto
+import app.moreader.data.api.SeriesSummaryDto
 import app.moreader.data.api.SourceInfoDto
 import app.moreader.data.api.TrashListDto
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.api.WorkPageDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.WorkEntity
 import app.moreader.data.db.WorkKeys
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadState
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.LibraryGroup
 import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.READING_ORDER
 import app.moreader.data.library.SortKey
+import app.moreader.data.library.SortValues
+import app.moreader.data.library.groupEntries
+import app.moreader.data.library.ofSeries
+import app.moreader.data.library.seriesCondition
+import app.moreader.data.library.seriesValues
 import app.moreader.data.model.Candidate
 import app.moreader.data.model.CandidateSearch
 import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.ContributorRole
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
+import app.moreader.data.model.LibraryCard
+import app.moreader.data.model.ReadStatus
+import app.moreader.data.model.SeriesDetail
+import app.moreader.data.model.SeriesEntry
+import app.moreader.data.model.SeriesVolume
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.net.Reachability
 import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,10 +65,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -92,67 +115,244 @@ class LibraryRepository(
     ): Flow<PagingData<WorkSummary>> {
         // An older server is never asked for an order it does not have; by title is what it does unasked.
         val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
-        // How far each list was read: a new one loads at least as far, so what is on screen stays where it is.
         val includeHidden = filter.showHidden
-        val list = listOf(query, filter, hiddenLibraries, sort)
+        return paged<WorkSummary, WorkPageDto>(
+            list = listOf(query, filter, hiddenLibraries, sort),
+            ask = { limit, offset -> api.listWorks(limit, offset, query, filter.serverFilter(), includeHidden, wire) },
+            sizeOf = { it.items.size },
+            totalOf = { it.total },
+            join = { all, next -> all.copy(total = next.total, items = all.items + next.items) },
+            storedList = { storedWorks(query, filter, sort) },
+        ) { cacheOnly, first, known, onOffline, onLoaded ->
+            WorksPagingSource(
+                api,
+                dao,
+                mappers,
+                session.serverId,
+                query,
+                filter,
+                { known().keys.map { it as Long } },
+                onOffline = onOffline,
+                onUnauthorized = onUnauthorized,
+                clock = clock,
+                includeHidden = includeHidden,
+                sort = wire,
+                hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
+                cacheOnly = cacheOnly,
+                first = first,
+                onLoaded = onLoaded,
+                rows = { ids ->
+                    val here = known()
+                    dao.worksByIds(session.serverId, ids).map { it.withLocal(here.ratings, here.lastRead) }
+                },
+            )
+        }
+    }
 
+    /**
+     * The grid of a server that lists books and series together (ADR 0034): as [works], with a series card where two or
+     * more books of a series match. The books of the series that come are fetched behind the list, so that the stored
+     * library can put them together by itself.
+     */
+    fun entries(
+        query: String?,
+        filter: LibraryFilter = LibraryFilter.NONE,
+        hiddenLibraries: Set<Long> = emptySet(),
+        sort: LibrarySort = LibrarySort.DEFAULT,
+    ): Flow<PagingData<LibraryCard>> =
+        channelFlow {
+            val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
+            val includeHidden = filter.showHidden
+            val wanted = Channel<List<SeriesSummaryDto>>(Channel.UNLIMITED)
+            launch(Dispatchers.Default) { for (series in wanted) keepSeriesBooks(series) }
+            paged<LibraryCard, LibraryPageDto>(
+                list = listOf(ENTRIES, query, filter, hiddenLibraries, sort),
+                ask = { limit, offset -> api.listLibrary(limit, offset, query, filter.serverFilter(), includeHidden, wire) },
+                sizeOf = { it.items.size },
+                totalOf = { it.total },
+                join = { all, next -> all.copy(total = next.total, items = all.items + next.items) },
+                storedList = { storedEntries(query, filter, sort) },
+            ) { cacheOnly, first, known, onOffline, onLoaded ->
+                CardPagingSource(
+                    fetch = { offset, limit ->
+                        val page =
+                            first().takeIf { offset == 0 }
+                                ?: api.listLibrary(limit, offset, query, filter.serverFilter(), includeHidden, wire)
+                        val series = page.items.mapNotNull { it.series }
+                        if (series.isNotEmpty()) wanted.trySend(series)
+                        ServerPage(
+                            serverCards(page, if (includeHidden) emptySet() else hiddenLibraries, includeHidden, sort),
+                            page.items.size,
+                            page.total,
+                        )
+                    },
+                    cached = { known().keys },
+                    rows = { known().rows(it) },
+                    hasStored = { dao.hasWorks(session.serverId) },
+                    onOffline = onOffline,
+                    onUnauthorized = onUnauthorized,
+                    cacheOnly = cacheOnly,
+                    onLoaded = onLoaded,
+                )
+            }.collect { send(it) }
+        }
+
+    /** The cards of the server's page; its books are stored on the way. */
+    private suspend fun serverCards(
+        page: LibraryPageDto,
+        hiddenLibraries: Set<Long>,
+        includeHidden: Boolean,
+        sort: LibrarySort,
+    ): List<LibraryCard> {
+        val books = page.items.mapNotNull { it.work }
+        val entities = books.map { mappers.toEntity(it, clock()) }
+        dao.upsertWorks(entities)
+        val byId = entities.associateBy { it.id }
+        // Where a phone book goes is told by the name for these orders; the others need the series' books.
+        val byName = sort.key == SortKey.Title || sort.key == SortKey.Series
+        val stored =
+            if (byName) emptyMap() else membersOf(page.items.mapNotNull { it.series?.id }, includeHidden)
+        return page.items.mapNotNull { entry ->
+            val work = entry.work
+            if (work != null) {
+                byId
+                    .getValue(work.id)
+                    .takeUnless { onlyIn(work.libraryIds, hiddenLibraries) }
+                    ?.let(mappers::toModel)
+            } else {
+                entry.series?.let { dto ->
+                    val values =
+                        if (byName) {
+                            SortValues(dto.id, dto.name, seriesId = dto.id, seriesName = dto.name)
+                        } else {
+                            stored[dto.id]?.let { members ->
+                                val read = members.map { mappers.toModel(it).sorting }.sortedWith(READING_ORDER)
+                                seriesValues(dto.id, read)
+                            }
+                        }
+                    SeriesEntry(
+                        id = dto.id,
+                        name = dto.name,
+                        workCount = dto.workCount.toInt(),
+                        matchingCount = (dto.matchingCount ?: dto.workCount).toInt(),
+                        finishedCount = dto.finishedCount.toInt(),
+                        coverUrl = dto.coverUrl?.let(mappers::thumbUrl),
+                        sorting = values,
+                        kinds = dto.kinds.filter { it != ItemKind.Unknown },
+                    )
+                }
+            }
+        }
+    }
+
+    /** The series whose books were fetched since the app started. */
+    private val keptSeries: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Stores all books of [series]: a card stands for them, the server's page does not list them, and the stored library
+     * needs them. Once a run of the app, and again when a series has more books than are stored. Silent when it fails.
+     */
+    private suspend fun keepSeriesBooks(series: List<SeriesSummaryDto>) {
+        val stored =
+            series
+                .map { it.id }
+                .chunked(QUERY_PART)
+                .flatMap { dao.seriesSizes(session.serverId, it) }
+                .associate { it.id to it.books }
+        val want = series.filter { it.id !in keptSeries || (stored[it.id] ?: 0) < it.workCount }.map { it.id }
+        try {
+            for (part in want.chunked(SERIES_PART)) {
+                val filter = buildJsonObject { put("any", buildJsonArray { part.forEach { add(seriesCondition(it)) } }) }
+                var offset = 0
+                do {
+                    val page = api.listWorks(MATCH_PAGE, offset, null, filter, includeHidden = true)
+                    dao.upsertWorks(page.items.map { mappers.toEntity(it, clock()) })
+                    offset += page.items.size
+                } while (page.items.isNotEmpty() && offset < page.total)
+                keptSeries += part
+            }
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+        } catch (_: IOException) {
+            // the next page asks again
+        } catch (_: BadResponseException) {
+            // likewise
+        }
+    }
+
+    /** What is stored of each series' books, hidden and unticked ones only if [includeHidden]. */
+    private suspend fun membersOf(
+        seriesIds: List<Long>,
+        includeHidden: Boolean,
+    ): Map<Long, List<WorkEntity>> =
+        seriesIds
+            .chunked(QUERY_PART)
+            .flatMap { dao.rawWorks(WorkQueries.ofSeries(session.serverId, it, includeHidden)) }
+            .groupBy { it.seriesId!! }
+
+    /**
+     * A list paged from the server, with the stored one in front of it while the server is asked. [source] makes the
+     * paging source of one pager: stored only, the server's answer already at hand, the stored list, and who to tell
+     * whether the server was away and how far it was read.
+     */
+    private fun <T : LibraryCard, P> paged(
+        list: List<Any?>,
+        ask: suspend (limit: Int, offset: Int) -> P,
+        sizeOf: (P) -> Int,
+        totalOf: (P) -> Long,
+        join: (P, P) -> P,
+        storedList: suspend () -> StoredList<T>,
+        source: (
+            cacheOnly: Boolean,
+            first: () -> P?,
+            known: suspend () -> StoredList<T>,
+            onOffline: (Boolean) -> Unit,
+            onLoaded: (Int) -> Unit,
+        ) -> PagingSource<Int, T>,
+    ): Flow<PagingData<T>> {
         fun pager(
             cacheOnly: Boolean = false,
-            first: WorkPageDto? = null,
+            first: P? = null,
             /** The stored list, for the first source of this pager; each later one puts it together again. */
-            known: StoredList? = null,
-        ): Flow<PagingData<WorkSummary>> {
+            known: StoredList<T>? = null,
+        ): Flow<PagingData<T>> {
             var seed = first
             var ready = known
+            // How far each list was read: a new one loads at least as far, so what is on screen stays where it is.
             val initial = maxOf(PAGE_SIZE, if (cacheOnly) loaded[list] ?: 0 else 0)
             return Pager(
                 PagingConfig(pageSize = PAGE_SIZE, initialLoadSize = initial, enablePlaceholders = false),
             ) {
                 var stored = ready.also { ready = null }
 
-                suspend fun known(): StoredList = stored ?: storedList(query, filter, sort).also { stored = it }
-                WorksPagingSource(
-                    api,
-                    dao,
-                    mappers,
-                    session.serverId,
-                    query,
-                    filter,
-                    { known().ids },
-                    onOffline = {
+                suspend fun known(): StoredList<T> = stored ?: storedList().also { stored = it }
+                source(
+                    cacheOnly,
+                    { seed.also { seed = null } },
+                    ::known,
+                    {
                         // The server's page has changed what is stored.
                         if (!it) stored = null
                         _offline.value = it
                     },
-                    onUnauthorized = onUnauthorized,
-                    clock = clock,
-                    includeHidden = includeHidden,
-                    sort = wire,
-                    hiddenLibraries = if (includeHidden) emptySet() else hiddenLibraries,
-                    cacheOnly = cacheOnly,
-                    first = { seed.also { seed = null } },
-                    onLoaded = { loaded[list] = maxOf(loaded[list] ?: 0, it) },
-                    rows = { ids ->
-                        val here = known()
-                        dao.worksByIds(session.serverId, ids).map { it.withLocal(here.ratings, here.lastRead) }
-                    },
+                    { loaded[list] = maxOf(loaded[list] ?: 0, it) },
                 )
             }.flow
         }
 
         /** The server's list as far as the screen has read, as one page. */
-        suspend fun answerUpTo(): WorkPageDto {
-            var all = api.listWorks(PAGE_SIZE, 0, query, filter.serverFilter(), includeHidden, wire)
-            while (all.items.size < (loaded[list] ?: 0) && all.items.size < all.total) {
-                val next = api.listWorks(MATCH_PAGE, all.items.size, query, filter.serverFilter(), includeHidden, wire)
-                if (next.items.isEmpty()) break
-                all = all.copy(total = next.total, items = all.items + next.items)
+        suspend fun answerUpTo(): P {
+            var all = ask(PAGE_SIZE, 0)
+            while (sizeOf(all) < (loaded[list] ?: 0) && sizeOf(all) < totalOf(all)) {
+                val next = ask(MATCH_PAGE, sizeOf(all))
+                if (sizeOf(next) == 0) break
+                all = join(all, next)
             }
             return all
         }
         return channelFlow {
-            val stored = storedList(query, filter, sort)
-            if (stored.ids.isEmpty()) {
+            val stored = storedList()
+            if (stored.keys.isEmpty()) {
                 pager().collect { send(it) }
                 return@channelFlow
             }
@@ -248,22 +448,24 @@ class LibraryRepository(
             false
         }
 
-    /** A list of stored books: which, in what order, and what the phone knows better than the last answer. */
-    private class StoredList(
-        val ids: List<Long>,
+    /** A stored list: which cards, in what order, how to read them, and what the phone knows better than the last answer. */
+    private class StoredList<T : LibraryCard>(
+        val keys: List<Any>,
         val ratings: Map<Long, Int?>,
         val lastRead: Map<Long, Long>,
+        /** The cards of some [keys], in their order; one that left the store is missing. */
+        val rows: suspend (List<Any>) -> List<T> = { emptyList() },
     )
 
     /**
      * The stored books the search and [filter] leave, in [sort]'s order: what shows without the server. Only their ids:
      * the rows are read as they are scrolled to.
      */
-    private suspend fun storedList(
+    private suspend fun storedWorks(
         query: String?,
         filter: LibraryFilter,
         sort: LibrarySort,
-    ): StoredList =
+    ): StoredList<WorkSummary> =
         withContext(Dispatchers.Default) {
             val ratings = ratingsOf(db.journal().reviewsWithRemoved(session.serverId))
             val lastRead = lastReadOf(db.journal().workProgress(session.serverId))
@@ -276,12 +478,262 @@ class LibraryRepository(
             StoredList(ids, ratings, lastRead)
         }
 
+    /** The stored cards, put together by the rule of the server's list (ADR 0034). */
+    private suspend fun storedEntries(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+    ): StoredList<LibraryCard> =
+        withContext(Dispatchers.Default) {
+            val ratings = ratingsOf(db.journal().reviewsWithRemoved(session.serverId))
+            val lastRead = lastReadOf(db.journal().workProgress(session.serverId))
+            val groups = storedGroups(query, filter, sort, ratings, lastRead)
+            val byKey = groups.associateBy { group -> group.seriesId?.let(SeriesEntry::seriesKey) ?: group.values.id }
+            StoredList(byKey.keys.toList(), ratings, lastRead) { keys ->
+                storedCards(keys.mapNotNull(byKey::get), filter.showHidden, ratings, lastRead)
+            }
+        }
+
+    private suspend fun storedGroups(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+        ratings: Map<Long, Int?>,
+        lastRead: Map<Long, Long>,
+    ): List<LibraryGroup> {
+        val books =
+            storedKeys(query, filter, authors = sort.key == SortKey.Author, inSeriesNames = true)
+                .map { it.sorting(ratings, lastRead, mappers::filedAs) }
+        return groupEntries(books, sort)
+    }
+
+    /** The rows of a page: what a series card shows is read for the page only. */
+    private suspend fun storedCards(
+        groups: List<LibraryGroup>,
+        includeHidden: Boolean,
+        ratings: Map<Long, Int?>,
+        lastRead: Map<Long, Long>,
+    ): List<LibraryCard> {
+        val books =
+            groups
+                .filter { it.seriesId == null }
+                .map { it.values.id }
+                .chunked(QUERY_PART)
+                .flatMap { dao.worksByIds(session.serverId, it) }
+                .associateBy { it.id }
+        val members = membersOf(groups.mapNotNull { it.seriesId }, includeHidden)
+        val statuses = if (members.isEmpty()) emptyMap() else statusesOf(personal.allReadsWithRemoved(session.serverId))
+        return groups.mapNotNull { group ->
+            val series = group.seriesId
+            if (series == null) {
+                books[group.values.id]?.let { mappers.toModel(it.withLocal(ratings, lastRead)) }
+            } else {
+                members[series]?.let { seriesCard(series, it, group, statuses) }
+            }
+        }
+    }
+
+    private fun seriesCard(
+        id: Long,
+        members: List<WorkEntity>,
+        group: LibraryGroup,
+        statuses: Map<Long, ReadStatus?>,
+    ): SeriesEntry {
+        val read = inReadingOrder(members)
+        return SeriesEntry(
+            id = id,
+            name = group.values.title,
+            workCount = members.size,
+            matchingCount = group.bookIds.size,
+            finishedCount = members.count { statusOf(it.id, it.readStatus, statuses) == ReadStatus.Finished },
+            coverUrl = read.firstNotNullOfOrNull { it.coverPath }?.let(mappers::thumbUrl),
+            sorting = group.values,
+            kinds = kindsOf(members),
+        )
+    }
+
+    private fun inReadingOrder(members: List<WorkEntity>): List<WorkEntity> {
+        val byId = members.associateBy { it.id }
+        return members.map { mappers.toModel(it).sorting }.sortedWith(READING_ORDER).map { byId.getValue(it.id) }
+    }
+
+    /** The formats of some books, without repeats, in the order of their names. */
+    private fun kindsOf(members: List<WorkEntity>): List<ItemKind> {
+        val found = members.flatMapTo(HashSet()) { it.kinds.split(',') }
+        return ItemKind.entries.filter { it != ItemKind.Unknown && it.wire in found }.sortedBy { it.wire }
+    }
+
+    /**
+     * A series as far as its books are stored, for the series page of one that was never opened while the server is
+     * away; null when none of its books is stored.
+     */
+    suspend fun storedSeries(seriesId: Long): SeriesDetail? =
+        withContext(Dispatchers.Default) {
+            val members = membersOf(listOf(seriesId), includeHidden = false)[seriesId] ?: return@withContext null
+            val read = inReadingOrder(members)
+            val statuses = statusesOf(personal.allReadsWithRemoved(session.serverId))
+            val items = read
+                .map { it.id }
+                .chunked(QUERY_PART)
+                .flatMap { dao.itemsOfWorks(session.serverId, it) }
+                .groupBy { it.workId }
+            val volumes =
+                read.map { work ->
+                    val here = items[work.id].orEmpty()
+                    val present = here.filterNot { it.missing }
+                    SeriesVolume(
+                        workId = work.id,
+                        itemId = (
+                            present.firstOrNull {
+                                it.kind == ItemKind.Comic.wire
+                            } ?: present.firstOrNull() ?: here.firstOrNull()
+                        )?.id,
+                        title = work.title,
+                        subtitle = work.subtitle,
+                        volumeNumber = work.volumeNumber,
+                        chapterNumber = work.chapterNumber,
+                        kinds = kindsOf(listOf(work)),
+                        missing = work.missing,
+                        readStatus = statusOf(work.id, work.readStatus, statuses),
+                        progressPercent = null,
+                        coverUrl = work.coverPath?.let(mappers::thumbUrl),
+                    )
+                }
+            SeriesDetail(
+                id = seriesId,
+                name = read.firstNotNullOfOrNull { it.seriesName }.orEmpty(),
+                workCount = volumes.size,
+                finishedCount = volumes.count { it.readStatus == ReadStatus.Finished },
+                authors =
+                    read
+                        .flatMap { mappers.toModel(it).credited(ContributorRole.Author) }
+                        .map { it.name }
+                        .distinct(),
+                genres = emptyList(),
+                tags = emptyList(),
+                ageRating = null,
+                readingDirection = null,
+                coverUrl = volumes.firstNotNullOfOrNull { it.coverUrl },
+                volumes = volumes,
+            )
+        }
+
+    /** The ids of the books [entries] would list from storage, in the order of its cards. */
+    suspend fun cachedEntryIds(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort = LibrarySort.DEFAULT,
+    ): List<Long> = cachedGroups(query, filter, sort).flatMap { it.bookIds }
+
+    /** The stored books of a series that the search and [filter] leave, in reading order. */
+    suspend fun cachedSeriesBooks(
+        query: String?,
+        filter: LibraryFilter,
+        seriesId: Long,
+    ): List<Long> =
+        withContext(Dispatchers.Default) {
+            storedKeys(query, filter, inSeriesNames = true)
+                .filter { it.seriesId == seriesId }
+                .map { it.sorting(emptyMap(), emptyMap(), mappers::filedAs) }
+                .sortedWith(READING_ORDER)
+                .map { it.id }
+        }
+
+    /**
+     * The books of a series that [filter] leaves, for the series page opened from the Library: what is stored at once,
+     * then the server's answer. Null: nothing is left out.
+     */
+    fun matchingOfSeries(
+        seriesId: Long,
+        filter: LibraryFilter,
+    ): Flow<Set<Long>?> =
+        flow {
+            if (!filter.narrows) {
+                emit(null)
+                return@flow
+            }
+            val stored = cachedSeriesBooks(null, filter, seriesId)
+            // With nothing stored of it, everything shows until the server says.
+            emit(stored.takeIf { it.isNotEmpty() }?.toSet())
+            try {
+                emit(api.libraryIds(null, filter.ofSeries(seriesId), filter.showHidden, null).ids.toSet())
+            } catch (e: ApiException) {
+                if (e.isUnauthorized) onUnauthorized()
+            } catch (_: IOException) {
+                // the stored ones will do
+            } catch (_: BadResponseException) {
+                // likewise
+            }
+        }
+
+    /**
+     * The cards of "On this phone" (ADR 0034): [books], those that match, put together by the rule of the server's
+     * list. A series card says how many books of the series are stored, on the phone or not.
+     */
+    suspend fun phoneCards(
+        books: List<WorkSummary>,
+        sort: LibrarySort,
+        includeHidden: Boolean,
+    ): List<LibraryCard> =
+        withContext(Dispatchers.Default) {
+            val byId = books.associateBy { it.id }
+            val groups = groupEntries(books.map { it.sorting }, sort)
+            val members = membersOf(groups.mapNotNull { it.seriesId }, includeHidden)
+            val statuses = if (members.isEmpty()) emptyMap() else statusesOf(personal.allReadsWithRemoved(session.serverId))
+            groups.mapNotNull { group ->
+                val series = group.seriesId
+                if (series == null) {
+                    byId[group.values.id]
+                } else {
+                    val stored = members[series]
+                    if (stored != null) {
+                        seriesCard(series, stored, group, statuses)
+                    } else {
+                        val here = group.bookIds.mapNotNull(byId::get)
+                        SeriesEntry(
+                            id = series,
+                            name = group.values.title,
+                            workCount = here.size,
+                            matchingCount = here.size,
+                            finishedCount = here.count { it.readStatus == ReadStatus.Finished },
+                            coverUrl = here.firstNotNullOfOrNull { it.coverUrl },
+                            sorting = group.values,
+                            kinds = here.flatMap { it.kinds }.distinct().sortedBy { it.wire },
+                        )
+                    }
+                }
+            }
+        }
+
+    private suspend fun cachedGroups(
+        query: String?,
+        filter: LibraryFilter,
+        sort: LibrarySort,
+    ): List<LibraryGroup> =
+        withContext(Dispatchers.Default) {
+            val ratings = ratingsOf(db.journal().reviewsWithRemoved(session.serverId))
+            val lastRead = lastReadOf(db.journal().workProgress(session.serverId))
+            storedGroups(query, filter, sort, ratings, lastRead)
+        }
+
     private suspend fun storedKeys(
         query: String?,
         filter: LibraryFilter,
         authors: Boolean = false,
+        /** A word of the search may also be in the name of the book's series, as in the server's list of cards. */
+        inSeriesNames: Boolean = false,
     ): List<WorkKeys> {
-        val rows = dao.rawWorkKeys(WorkQueries.keys(session.serverId, query, filter.showHidden, authors))
+        val named =
+            if (inSeriesNames && !query.isNullOrBlank()) {
+                dao.seriesNames(session.serverId).map { it.id to it.name.orEmpty().lowercase(Locale.ROOT) }
+            } else {
+                emptyList()
+            }
+        val sql =
+            WorkQueries.keys(session.serverId, query, filter.showHidden, authors) { word ->
+                named.filter { word in it.second }.map { it.first }
+            }
+        val rows = dao.rawWorkKeys(sql)
         if (!filter.asksServer) return rows
         val statuses = statusesOf(personal.allReadsWithRemoved(session.serverId))
         // "On this phone" is not a question for the cache: those books are listed from their downloads.
@@ -294,7 +746,7 @@ class LibraryRepository(
         query: String?,
         filter: LibraryFilter,
         sort: LibrarySort = LibrarySort.DEFAULT,
-    ): List<Long> = storedList(query, filter, sort).ids
+    ): List<Long> = storedWorks(query, filter, sort).keys.map { it as Long }
 
     /** The stored books [filter] leaves, by title. */
     suspend fun cachedWorks(filter: LibraryFilter): List<WorkKeys> =
@@ -549,6 +1001,12 @@ class LibraryRepository(
 
     companion object {
         const val PAGE_SIZE = 50
+
+        /** Sets the stored list of cards apart from the one of books. */
+        private const val ENTRIES = "entries"
+
+        /** Series in one question for their books: the server's filter takes 50 in a group. */
+        private const val SERIES_PART = 40
         const val CONTINUE_LIMIT = 12
 
         /** SQLite takes at most 999 values in one query. */

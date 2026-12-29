@@ -215,6 +215,19 @@
     <string name="series_error_title">Could not load the series</string>
     <string name="series_load_more_failed">Could not load more series</string>
     <string name="series_read_count">%1$d of %2$d read</string>
+    <string name="series_card_description">Series, %1$s</string>
+    <string name="series_match">%1$d of %2$d match</string>
+    <string name="series_match_audio">%1$d of %2$d as audiobook</string>
+    <string name="series_match_comic">%1$d of %2$d as comic</string>
+    <string name="series_match_ebook">%1$d of %2$d as ebook</string>
+    <plurals name="series_books">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
+    <plurals name="series_books_read">
+        <item quantity="one">%1$d read</item>
+        <item quantity="other">%1$d read</item>
+    </plurals>
     <string name="series_continue">Continue %1$s</string>
     <string name="series_start">Start reading %1$s</string>
     <string name="detail_age_rating">Age rating: %1$s</string>

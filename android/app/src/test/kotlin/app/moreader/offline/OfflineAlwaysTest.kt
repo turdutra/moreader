@@ -33,7 +33,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -85,7 +84,9 @@ class OfflineAlwaysTest {
     private lateinit var reachability: Reachability
 
     @Before fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        // Not a test dispatcher: on its clock, which nobody moves here, the app never asks again after a pause, and a server
+        // that is back before the app knew it was away is announced by nothing else (Reachability.awaitRetry).
+        Dispatchers.setMain(Dispatchers.Unconfined)
         fake.json("GET", "/api/v1/info", Json.SERVER_INFO)
         fake.start()
         reachability = Reachability(scope, probe = { a.api.info().let { true } }, failFastMs = 100, delaysMs = listOf(100), settleMs = 50)

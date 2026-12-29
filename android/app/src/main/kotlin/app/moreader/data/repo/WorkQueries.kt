@@ -32,10 +32,20 @@ internal object WorkQueries {
         query: String?,
         includeHidden: Boolean,
         authors: Boolean,
+        /** A word of the search may also be in the name of the book's series: the series each word names. */
+        seriesOf: (String) -> List<Long> = { emptyList() },
     ): SimpleSQLiteQuery {
         val names = if (authors) "CASE WHEN authorSort IS NULL THEN contributorsJson END" else "NULL"
-        return select("$KEYS, $names AS contributorsJson", serverId, query, includeHidden, order = "")
+        return select("$KEYS, $names AS contributorsJson", serverId, query, includeHidden, order = "", seriesOf = seriesOf)
     }
+
+    /** The books of these series, hidden and unticked ones only if [includeHidden]. */
+    fun ofSeries(
+        serverId: Long,
+        seriesIds: Collection<Long>,
+        includeHidden: Boolean,
+    ): SimpleSQLiteQuery =
+        select("*", serverId, null, includeHidden, order = "", more = " AND seriesId IN (${seriesIds.joinToString(",")})")
 
     private const val KEYS =
         "id, title, kinds, ratingHalfStars, readStatus, seriesId, seriesName, seriesIndex, volumeNumber, chapterNumber, " +
@@ -47,12 +57,19 @@ internal object WorkQueries {
         query: String?,
         includeHidden: Boolean,
         order: String,
+        seriesOf: (String) -> List<Long> = { emptyList() },
+        more: String = "",
     ): SimpleSQLiteQuery {
         val args = mutableListOf<Any>(serverId)
         val sql = StringBuilder("SELECT ").append(columns).append(" FROM works WHERE serverId = ?")
         // Every word must appear. instr() instead of LIKE: no wildcard characters to escape.
         query.orEmpty().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach {
-            sql.append(" AND instr(searchText, ?) > 0")
+            val series = seriesOf(it)
+            if (series.isEmpty()) {
+                sql.append(" AND instr(searchText, ?) > 0")
+            } else {
+                sql.append(" AND (instr(searchText, ?) > 0 OR seriesId IN (").append(series.joinToString(",")).append("))")
+            }
             args += it
         }
         if (!includeHidden) {
@@ -61,7 +78,7 @@ internal object WorkQueries {
             sql.append(" AND id NOT IN (").append(EXCLUDED_WORKS_SQL.replace(":serverId", "?")).append(')')
             repeat(EXCLUDED_WORKS_SQL.split(":serverId").size - 1) { args += serverId }
         }
-        sql.append(order)
+        sql.append(more).append(order)
         return SimpleSQLiteQuery(sql.toString(), args.toTypedArray())
     }
 }
@@ -98,7 +115,7 @@ internal fun WorkEntity.facts(
 internal fun WorkKeys.facts(statuses: Map<Long, ReadStatus?>): FilterFacts =
     factsOf(kinds, genres, statusOf(id, readStatus, statuses), libraryIds, language, needsReview)
 
-private fun statusOf(
+internal fun statusOf(
     id: Long,
     cached: String?,
     statuses: Map<Long, ReadStatus?>,

@@ -59,9 +59,14 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import app.moreader.R
+import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibrarySort
 import app.moreader.data.library.SortValues
+import app.moreader.data.library.asEntry
+import app.moreader.data.library.entryOrder
 import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.LibraryCard
+import app.moreader.data.model.SeriesEntry
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.toLoadError
@@ -106,6 +111,8 @@ fun LibraryTop(
     filterCount: Int,
     onFilter: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The views of the switch: without Series where the series are among the books (ADR 0034). */
+    views: List<LibraryView> = LibraryView.entries,
     /** The Sort button of the view; the folders keep their own order. */
     sortButton: @Composable () -> Unit = {},
     /** After the search field: the ⋮ menu. */
@@ -144,11 +151,11 @@ fun LibraryTop(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                LibraryView.entries.forEachIndexed { index, entry ->
+                views.forEachIndexed { index, entry ->
                     SegmentedButton(
                         selected = view == entry,
                         onClick = { onViewChange(entry) },
-                        shape = SegmentedButtonDefaults.itemShape(index, LibraryView.entries.size),
+                        shape = SegmentedButtonDefaults.itemShape(index, views.size),
                         modifier = Modifier.testTag(LibraryTags.view(entry)),
                         icon = {},
                     ) {
@@ -178,8 +185,8 @@ fun LibraryTop(
 /** The books of the Library: the Continue row and the grid of works. Stateless. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryContent(
-    works: LazyPagingItems<WorkSummary>,
+fun <T : LibraryCard> LibraryContent(
+    works: LazyPagingItems<T>,
     continueItems: List<ContinueItem>,
     /** A search or a filter is on: the Continue row is left out and an empty grid says so. */
     filtering: Boolean,
@@ -203,6 +210,11 @@ fun LibraryContent(
     onSearchWithoutFilters: (() -> Unit)? = null,
     /** Selecting many (ADR 0028); null: no selecting. */
     selection: CardSelection? = null,
+    /** Books and series are one list (ADR 0034): the phone books are placed as among cards. */
+    entries: Boolean = false,
+    onOpenSeries: (Long) -> Unit = {},
+    /** What a series card says of its books depends on what the list is narrowed by. */
+    series: SeriesWords = SeriesWords(),
 ) {
     val refresh = works.loadState.refresh
     PullToRefreshBox(
@@ -225,6 +237,9 @@ fun LibraryContent(
                     phoneBooks,
                     sort,
                     selection,
+                    entries,
+                    onOpenSeries,
+                    series,
                 )
             }
 
@@ -268,6 +283,9 @@ fun LibraryContent(
                     phoneBooks,
                     sort,
                     selection,
+                    entries,
+                    onOpenSeries,
+                    series,
                 )
             }
         }
@@ -311,12 +329,15 @@ fun OfflineBanner(
     }
 }
 
-/** The content type of a book in a grid: only such a card is recycled for the next one. */
+/** The content types of a grid: a card is recycled only for one of its own kind. */
 private const val CARD = "book"
+private const val SERIES_CARD = "series"
+
+private fun typeOf(card: LibraryCard?) = if (card is SeriesEntry) SERIES_CARD else CARD
 
 @Composable
-private fun WorkGrid(
-    works: LazyPagingItems<WorkSummary>,
+private fun <T : LibraryCard> WorkGrid(
+    works: LazyPagingItems<T>,
     continueItems: List<ContinueItem>,
     selectedWorkId: Long?,
     onOpenWork: (Long) -> Unit,
@@ -327,6 +348,9 @@ private fun WorkGrid(
     phoneBooks: List<WorkSummary>,
     sort: LibrarySort,
     selection: CardSelection?,
+    cards: Boolean,
+    onOpenSeries: (Long) -> Unit,
+    words: SeriesWords,
 ) {
     // Server pages arrive in the order; the phone books are placed among the ones loaded (see [mixEntries]). The places
     // hold indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be
@@ -335,9 +359,17 @@ private fun WorkGrid(
     val complete = snapshot.isEmpty() || works.loadState.append.endOfPaginationReached
     // Kept between recompositions (a selection, a hidden book, leaving the top): it goes through the whole list.
     val entries =
-        remember(snapshot, phoneBooks, sort, complete) {
+        remember(snapshot, phoneBooks, sort, complete, cards) {
             if (phoneBooks.isEmpty()) {
                 null
+            } else if (cards) {
+                // A series whose values the phone does not know yet takes no part in placing its books.
+                val keys =
+                    (0 until snapshot.size).map {
+                        val card = snapshot[it]
+                        if (card is SeriesEntry) card.sorting else card?.sorting?.asEntry()
+                    }
+                mixEntries(keys, phoneBooks, sort, complete, entryOrder(sort))
             } else {
                 mixEntries((0 until snapshot.size).map { snapshot[it]?.sorting ?: SortValues(0, "") }, phoneBooks, sort, complete)
             }
@@ -348,7 +380,7 @@ private fun WorkGrid(
         gridState,
     ) { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
     val wasAtTop = atTop
-    val places = remember(entries, snapshot) { entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.id } }
+    val places = remember(entries, snapshot) { entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.cardKey } }
     LaunchedEffect(places) { if (wasAtTop) gridState.requestScrollToItem(0) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
@@ -364,39 +396,45 @@ private fun WorkGrid(
                 ContinueRow(continueItems) { if (selection?.active == true) selection.onToggle(it.workId) else onContinue(it) }
             }
         }
-        if (entries == null) {
-            items(count = works.itemCount, key = works.itemKey { it.id }, contentType = { CARD }) { index ->
-                works[index]?.let { work ->
+        val card: @Composable (LibraryCard) -> Unit = { item ->
+            when (item) {
+                is WorkSummary -> {
                     WorkCard(
-                        work,
-                        selected = work.id == selectedWorkId,
-                        hidden = work.id in hiddenIds,
-                        onClick = { onOpenWork(work.id) },
+                        item,
+                        selected = item.id == selectedWorkId,
+                        hidden = item.id in hiddenIds,
+                        onClick = { onOpenWork(item.id) },
                         selection = selection,
                     )
                 }
+
+                is SeriesEntry -> {
+                    SeriesCard(item, words, onClick = { onOpenSeries(item.id) }, selection = selection)
+                }
             }
+        }
+        if (entries == null) {
+            items(
+                count = works.itemCount,
+                key = works.itemKey { it.cardKey },
+                contentType = { typeOf(if (it < works.itemCount) works.peek(it) else null) },
+            ) { index -> works[index]?.let { card(it) } }
         } else {
             items(
                 count = entries.size,
                 key = { position ->
                     val e = entries[position]
-                    e.phone?.id ?: snapshot.getOrNull(e.index)?.id ?: (Long.MIN_VALUE + e.index)
+                    e.phone?.id ?: snapshot.getOrNull(e.index)?.cardKey ?: (Long.MIN_VALUE + e.index)
                 },
-                contentType = { CARD },
+                contentType = { position ->
+                    val e = entries[position]
+                    typeOf(e.phone ?: snapshot.getOrNull(e.index))
+                },
             ) { position ->
                 val entry = entries[position]
                 // Only asked for (which loads more pages near it) while it is still in the live list.
-                val work = entry.phone ?: if (entry.index < works.itemCount) works[entry.index] else snapshot.getOrNull(entry.index)
-                if (work != null) {
-                    WorkCard(
-                        work,
-                        selected = work.id == selectedWorkId,
-                        hidden = work.id in hiddenIds,
-                        onClick = { onOpenWork(work.id) },
-                        selection = selection,
-                    )
-                }
+                val item = entry.phone ?: if (entry.index < works.itemCount) works[entry.index] else snapshot.getOrNull(entry.index)
+                if (item != null) card(item)
             }
         }
         if (works.loadState.append is LoadState.Error) {
@@ -533,16 +571,17 @@ internal data class MixEntry(
  * @param phoneBooks in [sort]'s order
  */
 internal fun mixEntries(
-    server: List<SortValues>,
+    server: List<SortValues?>,
     phoneBooks: List<WorkSummary>,
     sort: LibrarySort,
     complete: Boolean,
+    /** [entryOrder] where series cards are among the books. */
+    order: Comparator<SortValues> = sort.comparator,
 ): List<MixEntry> {
-    val order = sort.comparator
     val entries = mutableListOf<MixEntry>()
     var next = 0
     for ((index, key) in server.withIndex()) {
-        while (next < phoneBooks.size && order.compare(phoneBooks[next].sorting, key) < 0) {
+        while (key != null && next < phoneBooks.size && order.compare(phoneBooks[next].sorting, key) < 0) {
             entries += MixEntry(-1, phoneBooks[next++])
         }
         entries += MixEntry(index)

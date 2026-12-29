@@ -108,7 +108,7 @@ fun foldForSort(text: String): String {
 private const val FIRST_MARK_KEPT = 0x400
 
 /** Values that are there before the ones that are not, whatever the direction. */
-private fun <T : Comparable<T>> present(
+internal fun <T : Comparable<T>> present(
     descending: Boolean,
     value: (SortValues) -> T?,
 ): Comparator<SortValues> =

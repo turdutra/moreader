@@ -225,6 +225,21 @@
     <string name="series_error_title">Não foi possível carregar as séries</string>
     <string name="series_load_more_failed">Não foi possível carregar mais séries</string>
     <string name="series_read_count">%1$d de %2$d lidos</string>
+    <string name="series_card_description">Série, %1$s</string>
+    <string name="series_match">%1$d de %2$d correspondem</string>
+    <string name="series_match_audio">%1$d de %2$d em audiolivro</string>
+    <string name="series_match_comic">%1$d de %2$d em quadrinhos</string>
+    <string name="series_match_ebook">%1$d de %2$d em e-book</string>
+    <plurals name="series_books">
+        <item quantity="one">%1$d livro</item>
+        <item quantity="many">%1$d livros</item>
+        <item quantity="other">%1$d livros</item>
+    </plurals>
+    <plurals name="series_books_read">
+        <item quantity="one">%1$d lido</item>
+        <item quantity="many">%1$d lidos</item>
+        <item quantity="other">%1$d lidos</item>
+    </plurals>
     <string name="series_continue">Continuar %1$s</string>
     <string name="series_start">Começar a ler %1$s</string>
     <string name="detail_age_rating">Classificação etária: %1$s</string>

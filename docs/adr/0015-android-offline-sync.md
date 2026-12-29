@@ -362,3 +362,10 @@ Room version 15 adds `outbox.first_failed_at`.
 - A change made offline months ago is sent when the phone comes back, and the server takes it as new: it can replace what
   another device wrote to the same review or setting meanwhile. That was already so within the month.
 - 10,000 rows per kind are kept, so listening time offline has a limit: about 5 hours a day for a month.
+
+## Amendment 5 (2026-12-29): series among the books
+
+With ADR 0034 the stored library is shown as cards of books and series, put together on the phone. The books of the
+series that come by are fetched and stored for that (the server's page names only the series); this is still what was
+browsed, not a mirror of the catalogue. A series of which no book is on the phone is dimmed; its page, if it was never
+opened, is made from the stored books.

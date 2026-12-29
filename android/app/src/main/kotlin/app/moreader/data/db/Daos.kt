@@ -162,6 +162,23 @@ abstract class LibraryDao {
         workId: Long,
     ): Flow<WorkDetailEntity?>
 
+    /** Every series of the stored books with its name, for the offline search. */
+    @Query("SELECT DISTINCT seriesId AS id, seriesName AS name FROM works WHERE serverId = :serverId AND seriesId IS NOT NULL")
+    abstract suspend fun seriesNames(serverId: Long): List<SeriesNameRow>
+
+    /** How many books of each of [seriesIds] are stored; one with none is not listed. */
+    @Query("SELECT seriesId AS id, COUNT(*) AS books FROM works WHERE serverId = :serverId AND seriesId IN (:seriesIds) GROUP BY seriesId")
+    abstract suspend fun seriesSizes(
+        serverId: Long,
+        seriesIds: List<Long>,
+    ): List<SeriesSizeRow>
+
+    @Query("SELECT * FROM items WHERE serverId = :serverId AND workId IN (:workIds)")
+    abstract suspend fun itemsOfWorks(
+        serverId: Long,
+        workIds: List<Long>,
+    ): List<ItemEntity>
+
     /** Of [workIds], those that are cached, with their series. */
     @Query("SELECT id AS workId, seriesId FROM works WHERE serverId = :serverId AND id IN (:workIds)")
     abstract suspend fun seriesOfWorks(
@@ -1514,6 +1531,18 @@ data class WorkKeys(
 data class CollectionSize(
     val collectionId: Long,
     val works: Int,
+)
+
+/** See [LibraryDao.seriesNames]. */
+data class SeriesNameRow(
+    val id: Long,
+    val name: String?,
+)
+
+/** See [LibraryDao.seriesSizes]. */
+data class SeriesSizeRow(
+    val id: Long,
+    val books: Int,
 )
 
 /** See [LibraryDao.seriesDates]. */

@@ -1,6 +1,11 @@
 # Progress
 
 ## Done
+- 2026-12-29: books and series in one list, Android (ADR 0034, no migration): with a server that says
+  `features.library_entries` the Library is Books · Folders and series are cards among the books, also offline, on "On
+  this phone" and with books from the phone (`data/library/LibraryEntries.kt`). Selecting counts books. Older servers
+  keep Books · Series · Folders. Series formats need the server's `kinds` (`feature/series-kinds`). Not tried on a
+  phone.
 - 2026-12-29: books and series in one list, web (ADR 0034): the Library is Books · Folders; a series card (a book card
   with covers stacked behind it) stands among the books, selecting it selects its matching books, and the Series view,
   its sorting and its texts are gone. `?view=series` and `/series` open Books. Unit tests and the browser smoke test

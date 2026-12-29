@@ -48,6 +48,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.repo.toLoadError
@@ -70,12 +72,19 @@ object SelectionTags {
     fun folder(id: Long) = "selection-folder-$id"
 
     fun mark(id: Long) = "selection-mark-$id"
+
+    fun seriesMark(seriesId: Long) = "selection-mark-series-$seriesId"
 }
 
 /** What the cards of a grid need of the selection; null on a grid with no selecting. */
 class CardSelection(
     val active: Boolean,
     val ids: Set<Long>,
+    /** The books each series card stands for, where known (ADR 0034). */
+    val series: Map<Long, List<Long>> = emptyMap(),
+    val onToggleSeries: (Long) -> Unit = {},
+    /** A series card is on screen while selecting and its books are not known. */
+    val onNeedSeries: (Long) -> Unit = {},
     val onToggle: (Long) -> Unit,
 )
 
@@ -83,7 +92,6 @@ class CardSelection(
  * A card that a long press selects and that, while selecting, a tap selects or deselects instead of opening. TalkBack
  * gets "Select" as the long-press action and, while selecting, whether the card is selected.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Modifier.selectableCard(
     id: Long,
@@ -91,18 +99,53 @@ internal fun Modifier.selectableCard(
     onOpen: () -> Unit,
 ): Modifier {
     if (selection == null) return clickable(onClick = onOpen)
+    val clicks = selectClicks(selection.active, { selection.onToggle(id) }, onOpen)
+    return if (selection.active) clicks.semantics { selected = id in selection.ids } else clicks
+}
+
+/** As [selectableCard] for a series card, which may be selected in part. */
+@Composable
+internal fun Modifier.selectableSeries(
+    seriesId: Long,
+    selection: CardSelection?,
+    onOpen: () -> Unit,
+): Modifier {
+    if (selection == null) return clickable(onClick = onOpen)
+    val clicks = selectClicks(selection.active, { selection.onToggleSeries(seriesId) }, onOpen)
+    if (!selection.active) return clicks
+    val state = seriesState(seriesId, selection)
+    return clicks.semantics { toggleableState = state }
+}
+
+internal fun seriesState(
+    seriesId: Long,
+    selection: CardSelection,
+): ToggleableState {
+    val books = selection.series[seriesId].orEmpty()
+    return when {
+        books.none { it in selection.ids } -> ToggleableState.Off
+        books.all { it in selection.ids } -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.selectClicks(
+    active: Boolean,
+    onToggle: () -> Unit,
+    onOpen: () -> Unit,
+): Modifier {
     val haptics = LocalHapticFeedback.current
     val label = stringResource(R.string.sel_select)
-    val clicks =
-        combinedClickable(
-            onClick = { if (selection.active) selection.onToggle(id) else onOpen() },
-            onLongClickLabel = label,
-            onLongClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                selection.onToggle(id)
-            },
-        )
-    return if (selection.active) clicks.semantics { selected = id in selection.ids } else clicks
+    return combinedClickable(
+        onClick = { if (active) onToggle() else onOpen() },
+        onLongClickLabel = label,
+        onLongClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onToggle()
+        },
+    )
 }
 
 /** The circle at the top left of a cover while selecting: filled and ticked when selected. */
@@ -113,7 +156,29 @@ internal fun SelectionMark(
     modifier: Modifier = Modifier,
 ) {
     if (selection == null || !selection.active) return
-    val on = id in selection.ids
+    Mark(if (id in selection.ids) ToggleableState.On else ToggleableState.Off, SelectionTags.mark(id), modifier)
+}
+
+/** The same on a series card; a dash when only some of its books are selected. */
+@Composable
+internal fun SeriesSelectionMark(
+    seriesId: Long,
+    selection: CardSelection?,
+    modifier: Modifier = Modifier,
+) {
+    if (selection == null || !selection.active) return
+    val known = seriesId in selection.series
+    LaunchedEffect(seriesId, known) { if (!known) selection.onNeedSeries(seriesId) }
+    Mark(seriesState(seriesId, selection), SelectionTags.seriesMark(seriesId), modifier)
+}
+
+@Composable
+private fun Mark(
+    state: ToggleableState,
+    tag: String,
+    modifier: Modifier,
+) {
+    val on = state != ToggleableState.Off
     val shape = CircleShape
     Box(
         modifier
@@ -121,10 +186,14 @@ internal fun SelectionMark(
             .size(24.dp)
             .background(if (on) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f), shape)
             .border(2.dp, if (on) MaterialTheme.colorScheme.onPrimary else Color.White, shape)
-            .testTag(SelectionTags.mark(id)),
+            .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        if (on) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+        if (state == ToggleableState.On) {
+            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+        } else if (state == ToggleableState.Indeterminate) {
+            Box(Modifier.size(width = 10.dp, height = 2.dp).background(MaterialTheme.colorScheme.onPrimary))
+        }
     }
 }
 

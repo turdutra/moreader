@@ -26,6 +26,17 @@ data class Selection(
         return if (left.isEmpty()) Selection() else copy(ids = left)
     }
 
+    /** A series card (ADR 0034): selects all the books it stands for, or takes them all away when they all were. */
+    fun toggleAll(
+        view: LibraryView,
+        books: List<Long>,
+    ): Selection {
+        if (books.isEmpty()) return this
+        if (!active || view != this.view || !ids.containsAll(books)) return add(view, books)
+        val left = LinkedHashSet(ids).apply { removeAll(books.toHashSet()) }
+        return if (left.isEmpty()) Selection() else copy(ids = left)
+    }
+
     fun add(
         view: LibraryView,
         more: List<Long>,

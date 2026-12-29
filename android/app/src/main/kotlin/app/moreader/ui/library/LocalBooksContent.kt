@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.model.LibraryCard
+import app.moreader.data.model.SeriesEntry
 import app.moreader.data.model.WorkSummary
 import app.moreader.ui.common.MessageState
 
@@ -23,7 +25,7 @@ import app.moreader.ui.common.MessageState
  */
 @Composable
 fun LocalBooksContent(
-    books: List<WorkSummary>,
+    books: List<LibraryCard>,
     /** A search or a filter is on: an empty list says nothing matches. */
     filtering: Boolean,
     selectedWorkId: Long?,
@@ -34,6 +36,8 @@ fun LocalBooksContent(
     hiddenIds: Set<Long> = emptySet(),
     onSearchWithoutFilters: (() -> Unit)? = null,
     selection: CardSelection? = null,
+    onOpenSeries: (Long) -> Unit = {},
+    series: SeriesWords = SeriesWords(),
 ) {
     if (books.isEmpty()) {
         if (filtering) {
@@ -55,14 +59,22 @@ fun LocalBooksContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier.fillMaxSize().testTag(LibraryTags.ON_PHONE_GRID),
     ) {
-        items(books, key = { it.id }) { work ->
-            WorkCard(
-                work,
-                selected = work.id == selectedWorkId,
-                hidden = work.id in hiddenIds,
-                onClick = { onOpenWork(work.id) },
-                selection = selection,
-            )
+        items(books, key = { it.cardKey }, contentType = { if (it is SeriesEntry) "series" else "book" }) { card ->
+            when (card) {
+                is WorkSummary -> {
+                    WorkCard(
+                        card,
+                        selected = card.id == selectedWorkId,
+                        hidden = card.id in hiddenIds,
+                        onClick = { onOpenWork(card.id) },
+                        selection = selection,
+                    )
+                }
+
+                is SeriesEntry -> {
+                    SeriesCard(card, series, onClick = { onOpenSeries(card.id) }, selection = selection)
+                }
+            }
         }
     }
 }

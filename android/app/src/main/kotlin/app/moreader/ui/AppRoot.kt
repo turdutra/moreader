@@ -212,6 +212,7 @@ import app.moreader.ui.library.SelectionSearch
 import app.moreader.ui.library.SelectionSnackbar
 import app.moreader.ui.library.SelectionViewModel
 import app.moreader.ui.library.SeriesSortButton
+import app.moreader.ui.library.SeriesWords
 import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.menu.MenuActions
@@ -661,6 +662,9 @@ fun SignedInRoot(
                         ?.associate { it.seriesId to (it.addedAt to it.lastReadAt) }
                         .orEmpty()
                 },
+                fromBooks = { id ->
+                    id.takeIf { libraryViewModel.entries.value == true }?.let { libraryViewModel.repository.storedSeries(it) }
+                },
                 onUnauthorized = deps.onUnauthorized,
             )
         }
@@ -1009,6 +1013,7 @@ fun SignedInRoot(
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
                             onContinue = ::continueReading,
+                            onOpenSeries = { navController.navigate("series/$it?filtered=true") },
                             seriesView = { modifier, selection ->
                                 SeriesLibraryView(
                                     libraryViewModel,
@@ -1070,7 +1075,13 @@ fun SignedInRoot(
                                             id,
                                             deps.account?.downloads,
                                             deps.account?.libraries?.observeExcludedWorkIds() ?: flowOf(emptySet()),
-                                            if (filtered) libraryViewModel.matching.map { it?.ids } else flowOf(null),
+                                            if (!filtered) {
+                                                flowOf(null)
+                                            } else if (libraryViewModel.entries.value == true) {
+                                                libraryViewModel.matchingOfSeries(id)
+                                            } else {
+                                                libraryViewModel.matching.map { it?.ids }
+                                            },
                                         ) { workId ->
                                             libraryViewModel.repository.refreshWork(workId)
                                             libraryViewModel.repository
@@ -2327,6 +2338,8 @@ private fun LibraryScaffold(
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onContinue: (ContinueItem) -> Unit,
+    /** A tap on a series card (ADR 0034). */
+    onOpenSeries: (Long) -> Unit,
     seriesView: @Composable (Modifier, CardSelection?) -> Unit,
     foldersView: (@Composable (Modifier) -> Unit)?,
     detailPane: @Composable (Long?) -> Unit,
@@ -2334,6 +2347,8 @@ private fun LibraryScaffold(
     val works = viewModel.works.collectAsLazyPagingItems()
     val continueItems by viewModel.continueItems.collectAsStateWithLifecycle()
     val view by viewModel.view.collectAsStateWithLifecycle()
+    // Null: not known yet, shown as the newer list (an older server adds its Series view when it says so).
+    val entries = viewModel.entries.collectAsStateWithLifecycle().value != false
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val selected by viewModel.selectedWork.collectAsStateWithLifecycle()
@@ -2345,15 +2360,29 @@ private fun LibraryScaffold(
     val sort by viewModel.sort.collectAsStateWithLifecycle()
     val seriesSort by viewModel.seriesSort.collectAsStateWithLifecycle()
     val onPhone = filter.onPhone
-    val onThisPhone by viewModel.onThisPhone.collectAsStateWithLifecycle()
+    val onThisPhone by viewModel.onThisPhoneCards.collectAsStateWithLifecycle()
     val phoneBooks by viewModel.phoneBooks.collectAsStateWithLifecycle()
     val selection = selectionViewModel?.selection?.collectAsStateWithLifecycle()?.value ?: Selection()
+    val seriesBooks = selectionViewModel
+        ?.seriesBooks
+        ?.collectAsStateWithLifecycle()
+        ?.value
+        .orEmpty()
     val cards =
         selectionViewModel?.let { model ->
-            remember(selection.active, selection.ids, model) { CardSelection(selection.active, selection.ids, model::toggle) }
+            remember(selection.active, selection.ids, seriesBooks, model) {
+                CardSelection(
+                    selection.active,
+                    selection.ids,
+                    seriesBooks,
+                    model::toggleSeries,
+                    model::needSeries,
+                    model::toggle,
+                )
+            }
         }
     if (selectionViewModel != null) {
-        val search = SelectionSearch(view, query, filter, sort, seriesSort)
+        val search = SelectionSearch(view, query, filter, sort, seriesSort, entries)
         LaunchedEffect(search) { selectionViewModel.onSearch(search) }
     }
     Scaffold(
@@ -2367,6 +2396,7 @@ private fun LibraryScaffold(
                     query = query,
                     onQueryChange = viewModel::onQueryChange,
                     filterCount = filter.count,
+                    views = if (entries) listOf(LibraryView.Books, LibraryView.Folders) else LibraryView.entries,
                     sortButton = {
                         when (view) {
                             LibraryView.Books -> {
@@ -2424,6 +2454,8 @@ private fun LibraryScaffold(
                                     hiddenIds = hiddenIds,
                                     onSearchWithoutFilters = everywhere,
                                     selection = cards,
+                                    onOpenSeries = onOpenSeries,
+                                    series = SeriesWords(filter, query.isNotBlank()),
                                 )
                                 return@Box
                             }
@@ -2446,6 +2478,9 @@ private fun LibraryScaffold(
                                 sort = sort,
                                 onSearchWithoutFilters = everywhere,
                                 selection = cards,
+                                entries = entries,
+                                onOpenSeries = onOpenSeries,
+                                series = SeriesWords(filter, query.isNotBlank()),
                             )
                         }
 

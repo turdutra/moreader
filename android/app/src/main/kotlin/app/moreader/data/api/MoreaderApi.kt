@@ -146,6 +146,48 @@ class MoreaderApi(
                 },
         )
 
+    /** Books and series in one list (ADR 0034); [listWorks] otherwise. */
+    suspend fun listLibrary(
+        limit: Int,
+        offset: Int,
+        query: String?,
+        filter: JsonObject? = null,
+        includeHidden: Boolean = false,
+        sort: String? = null,
+    ): LibraryPageDto =
+        get(
+            Endpoints.listLibrary,
+            LibraryPageDto.serializer(),
+            query =
+                buildMap {
+                    put("limit", limit.toString())
+                    put("offset", offset.toString())
+                    if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (filter != null) put("filter", filter.toString())
+                    if (includeHidden) put("include_hidden", "true")
+                    if (sort != null) put("sort", sort)
+                },
+        )
+
+    /** Every book [listLibrary] stands for, in the order of its cards, a series' in reading order. */
+    suspend fun libraryIds(
+        query: String?,
+        filter: JsonObject?,
+        includeHidden: Boolean,
+        sort: String?,
+    ): IdListDto =
+        get(
+            Endpoints.listLibraryIds,
+            IdListDto.serializer(),
+            query =
+                buildMap {
+                    if (!query.isNullOrBlank()) put("q", query.trim())
+                    if (filter != null) put("filter", filter.toString())
+                    if (includeHidden) put("include_hidden", "true")
+                    if (sort != null) put("sort", sort)
+                },
+        )
+
     suspend fun facets(): FacetsDto = get(Endpoints.getFacets, FacetsDto.serializer())
 
     suspend fun work(id: Long): WorkDetailDto = get(Endpoints.getWork, WorkDetailDto.serializer(), pathArgs = mapOf("id" to id.toString()))
