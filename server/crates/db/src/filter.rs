@@ -816,7 +816,7 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
         }
         Cond::Text(text) => {
             qb.push("(1");
-            crate::works::push_text_terms(qb, text);
+            crate::works::push_text_terms(qb, text, false);
             qb.push(")");
         }
         // Matching state is for those who can do something about it (ADR 0022): for anyone else

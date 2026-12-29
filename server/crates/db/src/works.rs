@@ -611,6 +611,9 @@ pub(crate) struct Extra {
     pub only_present: bool,
     /// Only works in this folder (a normal one; the caller checked the viewer may read it).
     pub collection_id: Option<i64>,
+    /// A search word may also be in the name of the work's series (the Library of books and
+    /// series, ADR 0034; `series.name_key`, as the list of series compares).
+    pub series_names: bool,
 }
 
 /// The most words of one search that are looked for. A pasted title has fewer that count.
@@ -640,7 +643,11 @@ pub(crate) fn search_words(text: &str) -> Vec<&str> {
 }
 
 /// ` AND (title/subtitle/credit contains each word of text)` for the words of `text`.
-pub(crate) fn push_text_terms(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, text: &str) {
+pub(crate) fn push_text_terms(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    text: &str,
+    series_names: bool,
+) {
     for term in search_words(text) {
         // The ids that match, found once (titles in `works_search`, names in `authors_name_key`).
         qb.push(" AND (w.id IN (SELECT tw.id FROM works tw WHERE tw.title LIKE ")
@@ -652,11 +659,17 @@ pub(crate) fn push_text_terms(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, text: &
                  CROSS JOIN work_authors wa ON wa.author_id = a.id WHERE a.name_key LIKE ",
             )
             .push_bind(like_contains(&domain::normalize_name(term)))
-            .push(" ESCAPE '\\'))");
+            .push(" ESCAPE '\\')");
+        if series_names {
+            qb.push(" OR w.series_id IN (SELECT qs.id FROM series qs WHERE qs.name_key LIKE ")
+                .push_bind(like_contains(&domain::normalize_name(term)))
+                .push(" ESCAPE '\\')");
+        }
+        qb.push(")");
     }
 }
 
-fn push_filters(
+pub(crate) fn push_filters(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     access: &Access,
     filter: &WorkFilter,
@@ -699,7 +712,7 @@ fn push_filters(
     }
     push_items_match(qb, access, filter.library_id, filter.kind);
     if let Some(q) = filter.q.as_deref() {
-        push_text_terms(qb, q);
+        push_text_terms(qb, q, extra.series_names);
     }
     if let Some(expr) = &filter.expr {
         qb.push(" AND ");
@@ -859,7 +872,7 @@ pub async fn facets(db: &Db, access: &Access, filter: &WorkFilter) -> Result<Fac
 
 /// What the order of [`push_order`] looks at besides the work `w`: goes after `FROM works w`.
 /// Joins at most one row to each work.
-fn push_order_join(
+pub(crate) fn push_order_join(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     access: &Access,
     extra: &Extra,
@@ -1044,9 +1057,20 @@ pub(crate) async fn search_ext(
 ) -> Result<WorkPage> {
     let mut tx = db.pool().begin().await?;
     let IdPage { total, ids } = page_of_ids(&mut tx, access, filter, extra, limit, offset).await?;
-    let ids = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned());
+    let works = details(&mut tx, access, &ids).await?;
+    tx.commit().await?;
+    Ok(WorkPage { total, works })
+}
 
-    // What a card shows, of the works of this page only.
+/// What a card shows of these works (the ids of a page, which the caller held to what the viewer
+/// may see), in the order given.
+pub(crate) async fn details(
+    tx: &mut sqlx::SqliteConnection,
+    access: &Access,
+    ids: &[i64],
+) -> Result<Vec<WorkSummary>> {
+    let ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+
     let rows: Vec<SummaryRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT w.*, s.name AS series_name,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
@@ -1093,7 +1117,6 @@ pub(crate) async fn search_ext(
     .bind(ids)
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
 
     let mut by_work: HashMap<i64, Vec<Contributor>> = HashMap::new();
     for credit in credits {
@@ -1102,7 +1125,7 @@ pub(crate) async fn search_ext(
             .or_default()
             .push(credit.contributor);
     }
-    let works = rows
+    Ok(rows
         .into_iter()
         .map(|row| WorkSummary {
             authors: by_work.remove(&row.work.id).unwrap_or_default(),
@@ -1123,8 +1146,7 @@ pub(crate) async fn search_ext(
             author_sort: row.author_sort,
             work: row.work,
         })
-        .collect();
-    Ok(WorkPage { total, works })
+        .collect())
 }
 
 /// The summaries of these works, those the viewer may see and has not hidden, in no
@@ -1244,7 +1266,10 @@ pub(crate) mod plan_tests {
                 || line == "SCAN a USING COVERING INDEX authors_name_key"
                 || line.contains("VIRTUAL TABLE") // json_each of a parameter or a column
                 || line.starts_with("SCAN (")
-                || line == "SCAN agg";
+                || line == "SCAN agg"
+                || line == "SCAN e" // the entries of the Library, made once (ADR 0034)
+                // The names of the series, for a search: as few as there are series.
+                || line == "SCAN qs USING COVERING INDEX series_name_key";
             assert!(fine, "{what}: {line}\n{plan:#?}");
         }
         // What is asked for every work is asked about that work. "All reads of this user between

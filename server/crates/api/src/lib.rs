@@ -31,6 +31,7 @@ mod item;
 mod journal;
 mod koreader;
 mod libraries;
+mod library;
 mod limiter;
 mod link;
 pub mod mail;
@@ -109,6 +110,7 @@ pub use libraries::{
     CreateLibraryRequest, LibraryInfo, LibraryKind, LibrarySpec, LibrarySummary, ScanAccepted,
     UpdateLibraryRequest, ensure_libraries, parse_library_specs,
 };
+pub use library::{LibraryEntry, LibraryPage};
 pub use limiter::LimiterConfig;
 pub use link::LinkDuplicatesResponse;
 pub use matching::{
@@ -188,6 +190,11 @@ pub struct Features {
     /// sent; optional here because older servers do not have it (absent means false).
     #[schema(required = false)]
     pub translate: bool,
+    /// `GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one
+    /// list (ADR 0034). Always sent; optional here because older servers do not have it (absent
+    /// means false).
+    #[schema(required = false)]
+    pub library_entries: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -209,6 +216,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
         features: Features {
             send_to_ereader: state.mail().is_some(),
             translate: state.translator().is_some(),
+            library_entries: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -281,6 +289,8 @@ impl Modify for SecurityAddon {
         libraries::list_quarantined,
         works::list,
         works::get,
+        library::list,
+        library::ids,
         works::validate_filter,
         genres::list,
         genres::facets,
@@ -388,7 +398,7 @@ impl Modify for SecurityAddon {
         progress::chapters,
     ),
     components(schemas(
-        IdList, SeriesWorksRequest, SeriesWorkIds, ShowResponse,
+        IdList, LibraryEntry, LibraryPage, SeriesWorksRequest, SeriesWorkIds, ShowResponse,
         Health, ServerInfo, ErrorBody, Role, UserInfo, UserDetail, LoginRequest, LoginResponse,
         SetupRequest, DeviceInfo, ChangePasswordRequest, CreateUserRequest, LibraryKind,
         LibraryInfo, LibrarySummary, CreateLibraryRequest, UpdateLibraryRequest, ScanAccepted, ScanStatus, ScanState,
@@ -506,6 +516,8 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/works", get(works::list))
         .route("/api/v1/works/ids", get(works::ids))
+        .route("/api/v1/library", get(library::list))
+        .route("/api/v1/library/ids", get(library::ids))
         .route("/api/v1/filters/validate", post(works::validate_filter))
         .route("/api/v1/me/hidden", get(hidden::list).post(hidden::hide))
         .route("/api/v1/me/hidden/remove", post(hidden::unhide_many))
