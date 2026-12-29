@@ -470,6 +470,9 @@
   needed for similar books of a series. Not tried: a real phone, the real Hardcover API.
 
 - 2026-12-24: v0.2.2 prepared from PR #48: less idle memory. No migration, no change in the app.
+- 2026-12-29: v0.3.0 prepared: deleting books (#49), crash reports (#47), faster (#55, #56), safer and steadier (#57, #59),
+  offline changes that do not hold each other back. Migrations 0023 and 0024 (an older server cannot open the database afterwards).
+  Not tried: a real phone, the NAS, Arthur's library.
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).
