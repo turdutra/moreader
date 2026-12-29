@@ -82,6 +82,38 @@ impl From<sqlx::Error> for Error {
     }
 }
 
+/// SQLite's result codes for a write that the disk refused (the extended ones by their low byte).
+const SQLITE_READONLY: i64 = 8;
+const SQLITE_FULL: i64 = 13;
+const SQLITE_BUSY: i64 = 5;
+const SQLITE_IOERR_WRITE: i64 = 778;
+
+impl Error {
+    /// The result code SQLite gave, if the error is one of SQLite's.
+    fn sqlite_code(&self) -> Option<i64> {
+        match self {
+            Self::Sqlx(sqlx::Error::Database(e)) => e.code()?.parse().ok(),
+            _ => None,
+        }
+    }
+
+    /// Nothing can be written now: the disk (or its quota) is full, or read-only. Reading still
+    /// works, so whatever only notes something in passing should go on without it.
+    pub fn cannot_write(&self) -> bool {
+        self.sqlite_code().is_some_and(|code| {
+            matches!(code & 0xff, SQLITE_READONLY | SQLITE_FULL) || code == SQLITE_IOERR_WRITE
+        })
+    }
+
+    /// The database was in use for longer than a request waits: trying again may do.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Sqlx(sqlx::Error::PoolTimedOut))
+            || self
+                .sqlite_code()
+                .is_some_and(|code| code & 0xff == SQLITE_BUSY)
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The key that orders titles and names without regard to case and accents: `works.sort_title`,
@@ -161,6 +193,20 @@ const WAL_PAGES: u32 = 4000;
 /// the two threads wait for each other again and again over a long answer (a sync, a selection).
 const ROW_BUFFER: usize = 1000;
 
+/// Make the database file, if there is none, with mode 0600.
+fn create_private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Handle to the database. Cheap to clone (it wraps a connection pool).
 #[derive(Debug, Clone)]
 pub struct Db {
@@ -174,7 +220,14 @@ impl Db {
     /// At most [`MAX_CONNECTIONS`] connections, each with [`CACHE_KIB`] of page cache: the
     /// database's share of the memory budget (ADR 0018) stays near 10 MB however big it gets.
     /// (The file is not memory mapped.)
+    ///
+    /// A new file can be read by the server's user only: it holds password hashes and what people
+    /// read. (SQLite gives the files next to it the same mode.) That of an existing one is kept.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        if let Err(e) = create_private(path) {
+            return Err(Error::Sqlx(sqlx::Error::Io(e)));
+        }
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
@@ -263,6 +316,17 @@ impl Db {
         .await?;
         backfill_age_ratings(&pool).await?;
         Ok(Self { pool })
+    }
+
+    /// Wait until everything committed so far is on the disk. A commit does not wait for that
+    /// (`synchronous = NORMAL`), which is fine for a database that agrees with itself after a power
+    /// cut; this is for a row that something outside of the database is about to rely on.
+    pub async fn sync_to_disk(&self) -> Result<()> {
+        // A checkpoint syncs the WAL before it copies anything.
+        sqlx::query("PRAGMA wal_checkpoint(PASSIVE)")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// The underlying pool, for queries that do not have a repository function yet.
