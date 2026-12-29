@@ -64,7 +64,9 @@ internal fun PageCell(
                 val w = info.width ?: env.natural[page]?.width
                 val h = info.height ?: env.natural[page]?.height
                 if (w != null && h != null && w > 0 && h > 0) {
-                    modifier.size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                    // More pixels than Compose can lay out: as large as it can be.
+                    val scale = minOf(1f, MAX_SIDE_PX / maxOf(w, h))
+                    modifier.size(with(density) { (w * scale).toDp() }, with(density) { (h * scale).toDp() })
                 } else {
                     modifier.size(240.dp)
                 }
@@ -111,6 +113,9 @@ internal fun PageCell(
 }
 
 private val OUTLINE_COLOR = Color(0xFFFF8A00)
+
+/** Both sides of a page at its original size fit Compose's constraints up to here. */
+private const val MAX_SIDE_PX = 32_000f
 
 /**
  * The pages of one spread, in screen order, fitted as [PageFit] asks. WIDTH, HEIGHT and ORIGINAL

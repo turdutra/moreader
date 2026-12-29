@@ -47,7 +47,7 @@ internal class ReaderEnv(
 
     /** Width over height of a page: what the server said, else what was decoded, else unknown. */
     fun aspectOf(page: Int): Float? =
-        pages[page].aspectRatio ?: natural[page]?.let { if (it.height > 0) it.width.toFloat() / it.height else null }
+        pages[page].aspectRatio ?: natural[page]?.let { shapeOf(it.width, it.height) }
 }
 
 /** What the reader shows after the last page, when there is a next volume or chapter. */
