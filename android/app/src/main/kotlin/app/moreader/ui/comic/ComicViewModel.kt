@@ -21,6 +21,8 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.PageSource
+import app.moreader.marks.mark
+import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -163,9 +165,11 @@ class ComicViewModel(
 
     fun load() {
         _state.value = ComicLoadState.Loading
+        mark { "comic.load item=$itemId" }
         viewModelScope.launch {
             try {
                 val comic = open()
+                mark { "comic.ready item=$itemId page=${comic.startPage} local=${opened != null}" }
                 openedPage = comic.startPage
                 shownPage = comic.startPage
                 moved = false
@@ -224,8 +228,11 @@ class ComicViewModel(
                     // The reader asks again, and says so when it fails.
                 }
             }
-            val saved = async { savedPosition().also { progress?.startReading(itemId) } }
-            val work = api.work(api.item(itemId).workId)
+            val saved =
+                async {
+                    timed({ "comic.position" }) { savedPosition() }.also { timed({ "comic.begin" }) { progress?.startReading(itemId) } }
+                }
+            val work = timed({ "comic.work" }) { api.work(api.item(itemId).workId) }
             val row = saved.await()
             if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
             // As stored from an earlier visit; what the server says now follows once the comic is open.
@@ -233,7 +240,7 @@ class ComicViewModel(
             seriesToAsk = stored?.let { it.id to work.id }
             val seriesDetail =
                 stored ?: work.series?.let {
-                    runCatching { series.detail(it.id) }
+                    runCatching { timed({ "comic.series" }) { series.detail(it.id) } }
                         .onFailure { e ->
                             if (e is CancellationException) throw e
                         }.getOrNull()
@@ -241,7 +248,8 @@ class ComicViewModel(
             val key = ComicSettingsStore.key(work.series?.id, work.id)
             settingsKey = key
             val settings =
-                settingsStore.load(key) ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection)
+                timed({ "comic.settings" }) { settingsStore.load(key) }
+                    ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection)
             ComicReady(
                 title = work.title,
                 source = source,

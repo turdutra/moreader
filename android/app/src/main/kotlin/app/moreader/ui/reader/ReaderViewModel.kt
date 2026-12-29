@@ -18,6 +18,8 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.marks.mark
+import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,13 +131,16 @@ class ReaderViewModel(
             _load.value = ReaderLoad.Failed(LoadError.Unexpected)
             return
         }
+        mark { "book.load item=$itemId kind=${kind.wire}" }
         viewModelScope.launch {
             try {
                 // A book on the device opens at once, at the place stored here: nothing waits for the network.
-                val here = repository.onDevice(itemId, kind)
+                val here = timed({ "book.here" }) { repository.onDevice(itemId, kind) }
                 val book =
-                    here ?: repository.prepare(itemId, kind) { bytes, total ->
-                        _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
+                    here ?: timed({ "book.fetch" }) {
+                        repository.prepare(itemId, kind) { bytes, total ->
+                            _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
+                        }
                     }
                 val spot = visit?.invoke()
                 visiting = spot != null
@@ -145,18 +150,19 @@ class ReaderViewModel(
                     } else {
                         // It came from the server just now. A position that cannot be read is no reason not to open it.
                         try {
-                            repository.position(itemId, book.format)
+                            timed({ "book.position" }) { repository.position(itemId, book.format) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
                             null
                         }
                     }
-                val row = repository.startReading(itemId)
+                val row = timed({ "book.begin" }) { repository.startReading(itemId) }
                 val saved =
                     if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
                 opened = saved
                 if (visiting) _returnTo.value = saved
+                mark { "book.ready item=$itemId local=${here != null} bytes=${book.file.length()}" }
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
                 watchServer(book, row, saved)
                 if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }

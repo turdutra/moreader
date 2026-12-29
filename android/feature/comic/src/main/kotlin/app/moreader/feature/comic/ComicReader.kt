@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import app.moreader.marks.mark
 import coil3.ImageLoader
 import kotlinx.coroutines.CancellationException
 
@@ -208,6 +209,7 @@ private fun ReaderScaffold(
     val moved: (Int) -> Unit = { page ->
         val p = page.coerceIn(0, count - 1)
         if (p != kept.coerceIn(0, count - 1)) {
+            mark { "comic.at page=${p + 1}" }
             kept = p
             latestPageChanged(p + 1, count)
         }
@@ -376,7 +378,10 @@ private fun ReaderBody(
                     onMoved = onMoved,
                     onTap = { action ->
                         when (action) {
-                            TapAction.NEXT -> nav.next()
+                            TapAction.NEXT -> {
+                                mark { "comic.turn page=${current + 1}" }
+                                nav.next()
+                            }
                             TapAction.PREVIOUS -> nav.previous()
                             TapAction.TOGGLE_CHROME -> onChromeChange(!chrome)
                         }

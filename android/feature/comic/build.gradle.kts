@@ -21,6 +21,11 @@ android {
         minSdk = 26
     }
 
+    buildTypes {
+        // For the test app (android/README.md, "Measuring on a phone"): the release build with timing marks.
+        create("perf") { initWith(getByName("release")) }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -62,6 +67,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(project(":marks"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)

@@ -86,6 +86,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.window.core.layout.WindowSizeClass
 import app.moreader.AccountServices
 import app.moreader.AppContainer
+import app.moreader.BuildConfig
 import app.moreader.R
 import app.moreader.audio.PlaybackPort
 import app.moreader.audio.ReadAloudController
@@ -116,6 +117,7 @@ import app.moreader.data.outbox.GivenUp
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
+import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.SelectionRepository
@@ -134,6 +136,11 @@ import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.i18n.AppLanguage
 import app.moreader.i18n.AppLocales
+import app.moreader.marks.Steering
+import app.moreader.marks.mark
+import app.moreader.marks.markChange
+import app.moreader.marks.markResumed
+import app.moreader.marks.steer
 import app.moreader.ui.annotations.ExportDialog
 import app.moreader.ui.annotations.ExportViewModel
 import app.moreader.ui.annotations.ItemNotes
@@ -320,7 +327,7 @@ fun AppRoot(container: AppContainer) {
                             pictureCache = container.pictureCache,
                             phoneImporter = container.phoneImporter,
                             appearance = container.appearance,
-                            checkForUpdates = { container.updates.checkManually() },
+                            checkForUpdates = if (BuildConfig.UPDATES) ({ container.updates.checkManually() }) else null,
                             updateWaiting = container.updates.waiting,
                             crashes = container.crashes,
                         )
@@ -754,6 +761,8 @@ fun SignedInRoot(
     val playerActive by remember(player) { derivedStateOf { player.value.active } }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    markChange({ "screen" }) { route }
+    markResumed({ "screen.settled $route" }) { backStack?.lifecycle }
     LaunchedEffect(route) {
         if (route != null) withContext(Dispatchers.IO) { deps.crashes?.visited(route) }
     }
@@ -845,7 +854,10 @@ fun SignedInRoot(
         navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
     }
 
-    fun readComic(itemId: Long) = navController.navigate("reader/$itemId") { launchSingleTop = true }
+    fun readComic(itemId: Long) {
+        mark { "open.tap item=$itemId kind=comic" }
+        navController.navigate("reader/$itemId") { launchSingleTop = true }
+    }
 
     /** Read: a comic opens the page reader, an ebook the Readium / foliate reader (which needs the title for its bar). */
     fun read(
@@ -853,8 +865,14 @@ fun SignedInRoot(
         title: String,
     ) {
         when {
-            item.kind == ItemKind.Comic -> readComic(item.id)
-            item.kind.toBookFormat() != null -> navController.navigate(readBookRoute(item, title)) { launchSingleTop = true }
+            item.kind == ItemKind.Comic -> {
+                readComic(item.id)
+            }
+
+            item.kind.toBookFormat() != null -> {
+                mark { "open.tap item=${item.id} kind=${item.kind.wire}" }
+                navController.navigate(readBookRoute(item, title)) { launchSingleTop = true }
+            }
         }
     }
 
@@ -917,6 +935,7 @@ fun SignedInRoot(
             }
 
             itemKind.toBookFormat() != null -> {
+                mark { "open.tap item=$itemId kind=${itemKind.wire}" }
                 navController.navigate("read-book/$itemId/${itemKind.wire}?title=${android.net.Uri.encode(title)}") {
                     launchSingleTop = true
                 }
@@ -936,6 +955,26 @@ fun SignedInRoot(
         title: String,
     ) {
         openItem(itemId, ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown, title)
+    }
+
+    // The test app is steered by tools/perf.py; in every other build this is nothing.
+    steer {
+        Steering(
+            open = { itemId, kind -> openItem(itemId, ItemKind.entries.firstOrNull { it.wire == kind } ?: ItemKind.Unknown, "") },
+            tab = { name -> navController.openTab(name) },
+            back = { navController.popBackStack() },
+            forget = { context, what ->
+                withContext(Dispatchers.IO) {
+                    if (what == "pages") {
+                        deps.pageImageLoader.memoryCache?.clear()
+                        deps.pageImageLoader.diskCache?.clear()
+                    } else if (what == "books") {
+                        BookCache.clear(context.cacheDir)
+                    }
+                }
+            },
+            items = { deps.account?.let { account -> withContext(Dispatchers.IO) { knownItems(account) } }.orEmpty() },
+        )
     }
 
     /** The Continue row: where the user was, without the book's page in between. */
@@ -1565,8 +1604,17 @@ private val detailArguments =
         },
     )
 
+/** For tools/perf.py: the items whose books were opened on this phone, by id. */
+private fun knownItems(account: AccountServices): List<String> =
+    account.db.openHelper.readableDatabase
+        .query("SELECT id, kind, pages FROM items WHERE serverId = ? ORDER BY id", arrayOf(account.session.serverId))
+        .use { rows ->
+            buildList { while (rows.moveToNext()) add("${rows.getLong(0)} kind=${rows.getString(1)} pages=${rows.getInt(2)}") }
+        }
+
 /** A tab keeps what was on it for when the user comes back. */
 private fun NavHostController.openTab(route: String) {
+    mark { "tab.tap $route" }
     navigate(route) {
         popUpTo(ROUTE_LIBRARY) {
             inclusive = false

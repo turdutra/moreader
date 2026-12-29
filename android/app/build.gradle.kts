@@ -54,6 +54,7 @@ android {
 
     defaultConfig {
         applicationId = "app.moreader"
+        buildConfigField("boolean", "UPDATES", "true")
         minSdk = 26
         targetSdk = 36
         versionCode = baseVersionCode
@@ -80,6 +81,16 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
+        }
+
+        // The test app beside the real one (android/README.md, "Measuring on a phone"): what is released, under another
+        // name, with timing marks in the log (:marks). It has a key of this machine, so it can never replace the real app
+        // or be taken for it, it offers no updates, and nothing builds it by itself: `assemblePerf`.
+        create("perf") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".perf"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "UPDATES", "false")
         }
     }
 
@@ -153,6 +164,11 @@ androidComponents {
     }
 }
 
+// The checks of a release build say nothing new about the test app, and take more memory than its build.
+tasks.configureEach {
+    if (name.startsWith("lintVital") && name.contains("Perf")) enabled = false
+}
+
 ksp {
     // Room's exported schemas are committed: they document every released database version.
     arg("room.schemaLocation", "$projectDir/schemas")
@@ -180,6 +196,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(project(":feature:reader"))
+    implementation(project(":marks"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
     // MainActivity is a FragmentActivity: Readium's navigators are fragments.

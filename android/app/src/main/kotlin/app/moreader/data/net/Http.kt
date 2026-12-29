@@ -1,5 +1,6 @@
 package app.moreader.data.net
 
+import app.moreader.marks.marked
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -113,6 +114,7 @@ object HttpClientFactory {
             .addInterceptor(CleartextGuardInterceptor(policy))
             .addInterceptor(AuthInterceptor(auth, userAgent))
             .addInterceptor(ServerAnswersInterceptor(auth, reachability))
+            .marked()
             .build()
 }
 

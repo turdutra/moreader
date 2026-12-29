@@ -23,6 +23,8 @@ coroutines = "1.11.0"
 
 # Readium: the EPUB and PDF reader (:feature:reader). Media3 is the audio player.
 readium = "3.4.0"
+# What Readium's PDF adapter runs on, at its versions: only to compile against.
+pdfViewer = "3.2.8"
 media3 = "1.11.1"
 # Same as Readium's own runtime dependencies, so nothing gets two versions.
 webkit = "1.17.0"
@@ -83,6 +85,7 @@ readium-streamer = { module = "org.readium.kotlin-toolkit:readium-streamer", ver
 readium-navigator = { module = "org.readium.kotlin-toolkit:readium-navigator", version.ref = "readium" }
 readium-adapter-pdfium-document = { module = "org.readium.kotlin-toolkit:readium-adapter-pdfium-document", version.ref = "readium" }
 readium-adapter-pdfium-navigator = { module = "org.readium.kotlin-toolkit:readium-adapter-pdfium-navigator", version.ref = "readium" }
+pdf-viewer = { module = "com.github.marain87:AndroidPdfViewer", version.ref = "pdfViewer" }
 readium-navigator-media-tts = { module = "org.readium.kotlin-toolkit:readium-navigator-media-tts", version.ref = "readium" }
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
 play-services-base = { module = "com.google.android.gms:play-services-base", version.ref = "playServicesBase" }

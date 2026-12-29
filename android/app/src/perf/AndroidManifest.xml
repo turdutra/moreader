@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test app (android/README.md, "Measuring on a phone"). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:label="moreader test"
+        tools:replace="android:label">
+
+        <!-- Frame times and traces from adb, without the cost of a debuggable app. -->
+        <profileable android:shell="true" />
+
+        <!-- Links and files go to the real app: Android would ask which of the two each time. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+        <activity-alias
+            android:name=".TestLauncher"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

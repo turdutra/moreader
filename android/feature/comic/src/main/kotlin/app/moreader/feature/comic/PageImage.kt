@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.moreader.marks.mark
+import app.moreader.marks.markDrawn
 import coil3.ImageLoader
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
@@ -76,6 +78,8 @@ internal fun PageImage(
             contentScale = contentScale,
             onSuccess = { state ->
                 val image = state.result.image
+                mark { "comic.image page=${page?.index?.plus(1)} width=$widthPx from=${state.result.dataSource} ${image.width}x${image.height}" }
+                markDrawn { "comic.drawn page=${page?.index?.plus(1)} width=$widthPx" }
                 if (onLoaded != null && image.width > 0 && image.height > 0) {
                     onLoaded(image.width, image.height)
                 }

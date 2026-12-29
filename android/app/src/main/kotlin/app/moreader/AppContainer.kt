@@ -90,6 +90,7 @@ import app.moreader.data.sync.SyncRuns
 import app.moreader.data.sync.SyncWriter
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.marks.timed
 import app.moreader.translate.MlKitTranslator
 import app.moreader.ui.clippings.PictureCache
 import app.moreader.ui.lang.LanguageServices
@@ -530,7 +531,7 @@ class AppContainer(
      */
     private suspend fun syncRound(): SyncResult? {
         val account = currentAccount() ?: return null
-        val result = account.sync.sync()
+        val result = timed({ "sync" }) { account.sync.sync() }
         if (result is SyncResult.Offline) {
             runCatching { SyncScheduler.onceWhenOnline(context) }
         } else {

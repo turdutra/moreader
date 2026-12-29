@@ -90,6 +90,7 @@ import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.webViewsWork
+import app.moreader.marks.timed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -613,7 +614,7 @@ private fun ReadiumBookHost(
             session.error = ReaderError.WebViewTooOld
             return@produceState
         }
-        when (val result = ReadiumBook.open(context, book.file, book.format)) {
+        when (val result = timed({ "book.parse" }) { ReadiumBook.open(context, book.file, book.format) }) {
             is Try.Success -> {
                 value = result.value
             }
