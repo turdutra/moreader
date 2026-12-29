@@ -3,10 +3,13 @@ package app.moreader.feature.comic
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -305,6 +308,39 @@ class ComicReaderTest {
         settle()
         assertTrue(requested.any { it.startsWith("page/3?") })
         assertTrue(requested.any { "w=200" in it })
+    }
+
+    @Test
+    fun whatIsFetchedAheadIsWhatTheReaderAsksFor() {
+        val looks =
+            listOf(
+                ComicSettings(),
+                ComicSettings(fit = PageFit.HEIGHT),
+                ComicSettings(fit = PageFit.ORIGINAL),
+                ComicSettings(layout = PageLayout.DOUBLE),
+                ComicSettings(layout = PageLayout.DOUBLE, coverAlone = false),
+                ComicSettings(direction = ReadingDirection.WEBTOON),
+            )
+        var look by mutableStateOf(-1)
+        val source = FakeSource(dims = { null })
+        lateinit var window: ComicWindow
+        rule.setContent {
+            val size = LocalWindowInfo.current.containerSize
+            val density = LocalDensity.current.density
+            window = ComicWindow(size.width / density, size.height / density, density)
+            key(look) {
+                looks.getOrNull(look)?.let { ComicReader(source, it, 4, { _, _ -> }, {}, {}, null, null, imageLoader) }
+            }
+        }
+        rule.waitForIdle()
+        for (at in looks.indices) {
+            requested.clear()
+            look = at
+            settle()
+            val ahead = firstImages(source, looks[at], PAGES, 4, window, 3)
+            assertTrue("${looks[at]}: $ahead of $requested", requested.containsAll(ahead))
+        }
+        assertEquals("not beyond the last page", 1, firstImages(source, ComicSettings(), PAGES, PAGES, window, 3).size)
     }
 
     /** Pages known by their number at first, then as the server lists them. */

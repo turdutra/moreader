@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.Choreographer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -111,4 +112,9 @@ inline fun steer(make: () -> Steering) {
     SteeringReceiver.steering = make()
 }
 
-fun OkHttpClient.Builder.marked(): OkHttpClient.Builder = eventListenerFactory(CallMarks.Factory)
+/** Marks every request of the client, step by step; [beside] hears of them too. */
+fun OkHttpClient.Builder.marked(beside: EventListener.Factory? = null): OkHttpClient.Builder =
+    eventListenerFactory { call ->
+        val marks = CallMarks.Factory.create(call)
+        beside?.let { marks + it.create(call) } ?: marks
+    }

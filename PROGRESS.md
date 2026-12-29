@@ -1,13 +1,15 @@
 # Progress
 
 ## Done
-- 2026-12-29: second Android speed audit, on `audit/android-speed-2` (ADR 0035, proposed; the owner: "opening books seems slow").
+- 2026-12-29: second Android speed audit, on `audit/android-speed-2` (ADR 0035; the owner: "opening books seems slow").
   Timed on a phone first, with a test app beside the real one (`assemblePerf`, timing marks) and `android/tools/perf.py`:
   the server is 185 ms away, and nearly all the time was waiting. Requests no longer wait for the acknowledgement of the
   one before; an EPUB opens while the rest of it arrives; a comic opens from what the phone knows, its page before the list, the
-  neighbours and the thumbnails; a book is no longer parsed twice; screens fade in 150 ms, tabs not at all. How to measure:
-  `android/README.md`, "Measuring on a phone". Unit tests pass; the times after it are not measured yet. Log:
-  `logs/perf-android-2.md`. For the owner: fetching the first page when a book is looked at; PDFs in parts (a page view of our own).
+  neighbours and the thumbnails; a book is no longer parsed twice; screens fade in 150 ms, tabs not at all. On the same phone:
+  a comic read before 0.76 to 0.19 s (3.2 to 1.3 s from the server), an EPUB of 110 MB from the server 16.9 to 1.8 s, tabs 0.78 to
+  0.12 s. After that, and not timed yet: the comics of the Continue row are made ready while the Library is on screen
+  (`ContinueAhead`), an EPUB asks for less before it opens, and its pages turn in 180 ms instead of 300. How to measure:
+  `android/README.md`, "Measuring on a phone". Log: `logs/perf-android-2.md`. Left: PDFs in parts (a page view of our own).
 - 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
   and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,
   `sort=shelf`, `features.shelves`. Not run: web checks, `just android-test`, crates other than `db` and `api`.

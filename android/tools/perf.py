@@ -27,7 +27,7 @@ RECEIVER = f"{PACKAGE}/app.moreader.marks.SteeringReceiver"
 PROFILE_RECEIVER = f"{PACKAGE}/androidx.profileinstaller.ProfileInstallReceiver"
 TAG = "moreader.marks"
 THUMBNAIL = "200"
-TESTS = ("start", "comic", "comic-away", "epub", "epub-away", "pdf", "pdf-away", "turns", "scroll", "tabs")
+TESTS = ("start", "comic", "comic-away", "comic-ahead", "epub", "epub-away", "pdf", "pdf-away", "turns", "scroll", "tabs")
 
 
 class Trouble(Exception):
@@ -231,7 +231,7 @@ class Session:
             if began and done:
                 self.results.add("start", "process to first list answered", done[0].at - began.at)
 
-    def open(self, test, item, kind, forget=None):
+    def open(self, test, item, kind, forget=None, ahead=False):
         """A cold opening: the app was killed, as it often is in the background; then Read is tapped."""
         slowest = []
         for run in range(self.options.runs):
@@ -241,8 +241,17 @@ class Session:
                 self.phone.steer(what="forget", name=forget)
                 self.phone.wait(lambda m: m.name == "steer.forgot", begin, 15, "the copies to be dropped")
             self.phone.stop()
-            self.phone.start()
-            self.pause()
+            begin, _ = self.phone.start()
+            if ahead:
+                # Nothing is left of the pages: what is there at the tap was made ready while the Library was on screen.
+                self.phone.wait(lambda m: m.name == "ahead.done", begin, 40, "the Continue row to be made ready (is the item in it?)")
+            else:
+                self.pause()
+            if forget and not ahead:
+                # And nothing of what was made ready since.
+                begin = self.phone.seen()
+                self.phone.steer(what="forget", name=forget)
+                self.phone.wait(lambda m: m.name == "steer.forgot", begin, 15, "the copies to be dropped")
             marks, drawn = self.tapped(item, kind)
             tap = first(marks, "open.tap")
             self.results.add(test, "tap to page drawn", drawn.at - tap.at)
@@ -369,6 +378,7 @@ class Session:
             "start": [(self.start, ())],
             "comic": [(self.open, ("comic", i, "comic")) for i in o.comic],
             "comic-away": [(self.open, ("comic away", i, "comic", "pages")) for i in o.comic],
+            "comic-ahead": [(self.open, ("comic ahead", i, "comic", "pages", True)) for i in o.comic],
             "epub": [(self.open, ("epub", i, "epub")) for i in o.epub],
             "epub-away": [(self.open, ("epub away", i, "epub", "books")) for i in o.epub],
             "pdf": [(self.open, ("pdf", i, "pdf")) for i in o.pdf],
@@ -378,7 +388,8 @@ class Session:
             "tabs": [(self.tabs, (None,))],
         }
         plan["start"] = [(self.start, (None,))]
-        for name in o.only or TESTS:
+        # Only when asked: a comic that is not in the Continue row is never made ready.
+        for name in o.only or [t for t in TESTS if t != "comic-ahead"]:
             for test, args in plan[name]:
                 print(f"… {name} {args[1] if len(args) > 1 else ''}", file=sys.stderr, flush=True)
                 try:

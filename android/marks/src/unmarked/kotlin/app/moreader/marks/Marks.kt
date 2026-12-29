@@ -3,6 +3,7 @@
 package app.moreader.marks
 
 import androidx.lifecycle.Lifecycle
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 
 // The marks of every build type but `perf`: nothing. The functions are inline and do not use what they are given, so
@@ -39,4 +40,5 @@ inline fun <T : Any> whenMarked(make: () -> T): T? = null
 inline fun steer(make: () -> Steering) = Unit
 
 /** Marks every request of the client, step by step. */
-inline fun OkHttpClient.Builder.marked(): OkHttpClient.Builder = this
+inline fun OkHttpClient.Builder.marked(beside: EventListener.Factory? = null): OkHttpClient.Builder =
+    if (beside == null) this else eventListenerFactory(beside)

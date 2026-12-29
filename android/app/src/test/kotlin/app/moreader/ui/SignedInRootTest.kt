@@ -26,9 +26,14 @@ import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
 import app.moreader.R
 import app.moreader.account.FirstLoginTest
+import app.moreader.ahead.AheadConditions
+import app.moreader.ahead.AheadLine
+import app.moreader.ahead.ContinueAhead
+import app.moreader.ahead.PreparedPages
 import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
@@ -41,12 +46,16 @@ import app.moreader.data.lang.LocalDictionaries
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.UserInfo
+import app.moreader.data.net.forImages
+import app.moreader.data.net.forTransfers
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
 import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
+import app.moreader.data.repo.RecentFiles
+import app.moreader.data.sync.toEntity
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakePlayback
@@ -55,6 +64,7 @@ import app.moreader.support.Json
 import app.moreader.support.PhoneFixtures
 import app.moreader.support.TestHttp
 import app.moreader.support.await
+import app.moreader.support.picture
 import app.moreader.support.services
 import app.moreader.support.string
 import app.moreader.support.waitForText
@@ -78,6 +88,7 @@ import app.moreader.ui.settings.LibrariesTags
 import app.moreader.ui.theme.AppearanceStore
 import app.moreader.ui.theme.MoreaderTheme
 import coil3.ImageLoader
+import coil3.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,6 +96,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
+import okio.Buffer
+import okio.Path.Companion.toOkioPath
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -97,6 +113,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The signed-in app on a scripted server: phone navigation and the tablet's list-detail layout. */
 @RunWith(RobolectricTestRunner::class)
@@ -140,13 +158,14 @@ class SignedInRootTest {
         appearance: Boolean = false,
         checkForUpdates: (() -> Unit)? = null,
         updateWaiting: Flow<String?> = flowOf(null),
+        ahead: ContinueAhead? = null,
     ) {
         val session = ActiveSession(1, "Test shelf", fake.baseUrl, UserInfo(7, "arthur", Role.Admin), "Pixel")
         val http = TestHttp(listOf(fake.baseUrl))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val context = ApplicationProvider.getApplicationContext<Context>()
         // With an account there are the Journal tab and "Downloads and storage".
-        val account = if (withDownloads) fixture().services(phone) else null
+        val account = if (withDownloads) fixture().services(phone, ahead) else null
         val libraryDb = fixture?.db ?: db
         val downloadSettings =
             DownloadSettingsStore(
@@ -240,6 +259,83 @@ class SignedInRootTest {
 
         rule.onNodeWithContentDescription(string(R.string.back)).performClick()
         rule.waitForText("Emma")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `the comic that is being read is made ready while the Library shows, and a tap on a book ends it`() {
+        val now = System.currentTimeMillis() / 1000
+        fake.json(
+            "GET",
+            "/api/v1/continue",
+            """[{"item_id":50,"work_id":5,"kind":"comic","title":"Vol. 5","authors":[],"percent":20.0,"updated_at":$now}]""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/works/5",
+            """{"id":5,"title":"Vol. 5","authors":[],"items":[{"id":50,"library_id":1,"kind":"comic","files_count":1,"missing":false,""" +
+                """"added_at":1,"pages":180}],"locked_fields":[],"created_at":1,"updated_at":1}""",
+        )
+        val pages = CopyOnWriteArrayList<Int>()
+        val tapped = CountDownLatch(1)
+        for (n in 36..38) {
+            fake.on("GET", "/api/v1/items/50/pages/$n") {
+                pages += n
+                tapped.await(20, TimeUnit.SECONDS)
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "image/png")
+                    .body(Buffer().write(picture()))
+                    .build()
+            }
+        }
+        val a = fixture()
+        val locator = JsonObject(mapOf("type" to JsonPrimitive("comic"), "page" to JsonPrimitive(37), "pages" to JsonPrimitive(180)))
+        runBlocking { a.db.personal().upsertProgress(ProgressInfoDto(50, locator, 20.0, 1, 1, deviceId = 3).toEntity(1)) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        fun store(name: String) = PreferenceDataStoreFactory.create(scope = scope) { folder.root.resolve("$name.preferences_pb") }
+        val cache =
+            DiskCache
+                .Builder()
+                .directory(folder.newFolder().toOkioPath())
+                .maxSizeBytes(1_000_000)
+                .build()
+        val loader =
+            ImageLoader
+                .Builder(a.context)
+                .diskCache(cache)
+                .build()
+        val ahead =
+            ContinueAhead(
+                a.context,
+                a.api,
+                a.progress,
+                ComicSettingsStore(store("looks")),
+                RecentFiles(),
+                PreparedPages(store("prepared")),
+                AheadLine(
+                    a.http.client
+                        .forTransfers()
+                        .forImages(),
+                ),
+                { loader },
+                { _, _ -> false },
+                AheadConditions({ true }, flowOf(Unit), { false }, { true }),
+                lookEveryMs = 10,
+            )
+        show(withDownloads = true, ahead = ahead)
+        rule.waitForText("Dune")
+        rule.await(20_000) { pages.isNotEmpty() }
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText("About Dune.")
+        tapped.countDown()
+        Thread.sleep(500)
+        rule.waitForIdle()
+        assertEquals("the page on its way was the last", listOf(36), pages.toList())
+        back()
+        rule.await(20_000) { pages.size == 4 }
+        assertEquals("back in the Library it goes on", listOf(36, 36, 37, 38), pages.toList())
     }
 
     @Test

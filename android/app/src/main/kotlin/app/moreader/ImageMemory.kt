@@ -6,7 +6,7 @@ import coil3.memory.MemoryCache
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import okhttp3.OkHttpClient
+import okhttp3.Call
 
 /**
  * The memory the two image loaders may hold decoded bitmaps in. Coil gives every loader its own cache of
@@ -30,7 +30,7 @@ object ImageMemory {
  * fetched ahead and laid out beside the one on screen at the same moment, and Coil by itself would download it twice.
  */
 @OptIn(ExperimentalCoilApi::class)
-fun imagesFrom(client: () -> OkHttpClient): NetworkFetcher.Factory =
+fun imagesFrom(client: () -> Call.Factory): NetworkFetcher.Factory =
     OkHttpNetworkFetcherFactory(
         callFactory = client,
         concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() },

@@ -8,6 +8,10 @@ import android.net.Network
 import android.os.Build
 import android.util.Log
 import androidx.room.withTransaction
+import app.moreader.ahead.AheadConditions
+import app.moreader.ahead.AheadLine
+import app.moreader.ahead.ContinueAhead
+import app.moreader.ahead.PreparedPages
 import app.moreader.audio.ListeningOutbox
 import app.moreader.audio.PlaybackManager
 import app.moreader.audio.PlaybackService
@@ -44,16 +48,19 @@ import app.moreader.data.lang.LocalDictionaries
 import app.moreader.data.lang.PendingPacks
 import app.moreader.data.lang.StoredPendingPacks
 import app.moreader.data.library.AccountLibraryFilters
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.net.AndroidNetworks
 import app.moreader.data.net.AuthState
 import app.moreader.data.net.BoundedDns
 import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.HttpClientFactory
+import app.moreader.data.net.LineUse
 import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.net.Reachability
 import app.moreader.data.net.forImages
 import app.moreader.data.net.forTransfers
+import app.moreader.data.net.savesDataOrPower
 import app.moreader.data.outbox.GivenUp
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
@@ -73,6 +80,7 @@ import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.Mappers
+import app.moreader.data.repo.RecentFiles
 import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
 import app.moreader.data.sync.AnnotationRepository
@@ -127,6 +135,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -185,11 +194,14 @@ class AppContainer(
     private suspend fun otherNamesResolve(): Boolean =
         withContext(Dispatchers.IO) { runCatching { BoundedDns().lookup("github.com") }.isSuccess }
 
+    private val lineUse = LineUse()
+
     val httpClient: OkHttpClient by lazy {
         HttpClientFactory.create(
             cleartextPolicy,
             authState,
             userAgent = "moreader-android/${BuildConfig.VERSION_NAME}",
+            line = lineUse,
             reachability = { reachability },
         )
     }
@@ -431,20 +443,24 @@ class AppContainer(
                 onUnauthorized = onUnauthorized,
                 stillSignedIn = { sessions.isCurrent(session.generation) },
             )
+        val progress =
+            ProgressStore(
+                api,
+                database.personal(),
+                writer,
+                PositionRule(api, database.journal(), session.serverId),
+                reachability,
+                onUnauthorized = onUnauthorized,
+            )
+        val recentFiles = RecentFiles()
         return AccountServices(
             session = session,
             api = api,
             db = database,
             writer = writer,
-            progress =
-                ProgressStore(
-                    api,
-                    database.personal(),
-                    writer,
-                    PositionRule(api, database.journal(), session.serverId),
-                    reachability,
-                    onUnauthorized = onUnauthorized,
-                ),
+            progress = progress,
+            recentFiles = recentFiles,
+            ahead = continueAhead(session, api, progress, downloads, recentFiles),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
@@ -516,6 +532,43 @@ class AppContainer(
                 ),
         )
     }
+
+    /** One for a start of the app, whoever signs in: it holds the limits. */
+    private val aheadLine by lazy { AheadLine(httpClient.forTransfers().forImages()) }
+    private val preparedPages by lazy { PreparedPages(settingsFile("prepared_pages")) }
+    private val startedAt = System.currentTimeMillis()
+
+    private fun continueAhead(
+        session: ActiveSession,
+        api: MoreaderApi,
+        progress: ProgressStore,
+        downloads: DownloadManager,
+        recentFiles: RecentFiles,
+    ) = ContinueAhead(
+        context = context,
+        api = api,
+        progress = progress,
+        settings = comicSettings,
+        recentFiles = recentFiles,
+        prepared = preparedPages,
+        line = aheadLine,
+        readersLoader = { pageImageLoader },
+        onPhone = { itemId, kind ->
+            val books = BookCache.dirFor(context.cacheDir, session.serverId)
+            downloads.directory(itemId) != null ||
+                (kind != ItemKind.Comic && withContext(Dispatchers.IO) { itemId in BookCache.items(books) })
+        },
+        conditions =
+            AheadConditions(
+                allowed = { reachability.online.value && networkPolicy.unmetered() && !context.savesDataOrPower() },
+                changes = merge(networkPolicy.changes(), reachability.online.map {}),
+                busy = { lineUse.busy },
+                synced = {
+                    val last = database.personal().syncState(session.serverId, session.user.id)?.lastSyncAt ?: 0
+                    last >= startedAt || syncSoon() is SyncResult.Done
+                },
+            ),
+    )
 
     private val syncs = SyncRuns(appScope, round = ::syncRound)
 
@@ -721,6 +774,7 @@ class AppContainer(
         // Opening a download is noted, and closing one removes it if that was asked for while it was open.
         appScope.launch { openBooks.follow(crashes::caught) { currentAccount()?.downloads } }
         appScope.launch { followPhoneBooks() }
+        appScope.launch { openBooks.open.collect { open -> quietly { currentAccount()?.ahead?.opened(open) } } }
     }
 
     /** As [follow] does for downloads: when a book from the phone was opened, and its removal when it closes. */
@@ -834,9 +888,12 @@ class AppContainer(
             val loader = SingletonImageLoader.get(context)
             loader.memoryCache?.clear()
             pictureCache.clear()
+            // What is still fetched ahead would come after the clear.
+            clear { synchronized(accountLock) { cachedAccount }?.ahead?.close() }
             pageImageLoader.memoryCache?.clear()
             clear { loader.diskCache?.clear() }
             clear { pageImageLoader.diskCache?.clear() }
+            clear { preparedPages.clear() }
             clear { BookCache.clear(context.cacheDir) }
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
             clear { downloadScheduler.cancelAll() }

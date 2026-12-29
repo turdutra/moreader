@@ -209,6 +209,7 @@ import app.moreader.ui.lang.LookupPanel
 import app.moreader.ui.lang.LookupViewModel
 import app.moreader.ui.library.ActiveFilterLine
 import app.moreader.ui.library.CardSelection
+import app.moreader.ui.library.ContinueAheadEffect
 import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
 import app.moreader.ui.library.LibrarySettingsScreen
@@ -815,6 +816,8 @@ fun SignedInRoot(
     LaunchedEffect(route) {
         if (route != null && route != ROUTE_READER) deps.pageImageLoader.memoryCache?.clear()
     }
+
+    ContinueAheadEffect(deps.account?.ahead, shown = route == ROUTE_LIBRARY, libraryViewModel)
 
     // A batch of hidden or unhidden books reached the server: the lists it gave before are stale.
     val hiddenSent by remember(deps) { deps.account?.hidden?.sent ?: MutableStateFlow(0) }.collectAsStateWithLifecycle()

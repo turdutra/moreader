@@ -232,8 +232,14 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
   sends at once (`PromptSockets`): without it a request right behind another one waits a round trip before it goes out.
 - **An EPUB is read while it arrives.** `ArrivingBook` fetches the parts somebody waits for, then the rest. Its file has holes
   until it is whole: whatever reads it goes through `ArrivingFile.await`, whatever needs all of it through `awaitAll`.
+  What everything else waits for is kept small: TCP begins with some 12 KB and doubles that with every round trip.
+- **What is read at the moment is ready.** `ContinueAhead` fetches the next pages of the comics in the Continue row while the
+  Library is on screen, within narrow limits (ADR 0035). Whatever it asks for must be exactly what the reader will ask for
+  (`firstImages`), and it must never save, send or mark anything.
 - **A book is opened once.** `ReaderBook` is a value: a screen that describes the same book again (a setting changed, a
   question came up) must not have it parsed and laid out from the start.
+- **A page turns in about 200 ms.** In an EPUB `QuickTurns` puts its slide around two functions of Readium's page script. After an
+  update of Readium look at `QuickTurnsTest`.
 - **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
   and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
   side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
@@ -266,6 +272,12 @@ tools/perf.py --serial <phone> --comic 12 --epub 34 --pdf 56 --compile speed-pro
 It acts on the test app only and changes no setting. The phone must be awake and unlocked. Nothing else should keep the
 server's machine busy: builds beside a session show up as slow answers. Books that are not on the phone vary most from run
 to run (the line does): give them 5 runs or more; page turns, tabs and scrolling are steady after 2.
+
+Medians on a phone whose server is 185 ms away (Android 17, over a tailnet, 2026-12-29; `--compile verify`), to compare with: a
+comic read before opens in 0.19 s with its pages on the phone and in 1.3 s without, an EPUB from the server in 1.4 to 2.0 s
+(0.45 s from the phone), a tab is there in 0.12 s, a comic's page in 0.22 s after the tap. Readium reports the place in an EPUB
+100 ms after its page has stopped, and `turn epub` counts to that. `comic-ahead` opens a comic of the Continue row after the
+app has made it ready, on a network that allows it.
 
 ## Standing firm
 
@@ -487,6 +499,7 @@ app/src/main/kotlin/app/moreader/
                          ReadAloudController + SessionRouter (whose turn the media session is)
   comic/                 PageSource over the API or over a downloaded comic's files, what is known of a comic before the
                          server answers (KnownComics), per-series reader settings
+  ahead/                 makes the books of the Continue row ready while the Library is on screen (ADR 0035)
   AccountServices.kt     everything of one login that works offline (built by AppContainer.account())
   data/model/            what the UI shows (separate from wire and database types)
   ui/                    AppRoot (loading / onboarding / signed in, tabs, mini player, phone and tablet), onboarding,

@@ -143,6 +143,7 @@ object HttpClientFactory {
         userAgent: String,
         timeouts: HttpTimeouts = HttpTimeouts(),
         dns: okhttp3.Dns = BoundedDns(),
+        line: LineUse? = null,
         reachability: () -> Reachability? = { null },
     ): OkHttpClient =
         OkHttpClient
@@ -160,7 +161,7 @@ object HttpClientFactory {
             .addInterceptor(CleartextGuardInterceptor(policy))
             .addInterceptor(AuthInterceptor(auth, userAgent))
             .addInterceptor(ServerAnswersInterceptor(auth, reachability))
-            .marked()
+            .marked(line)
             .build()
 }
 

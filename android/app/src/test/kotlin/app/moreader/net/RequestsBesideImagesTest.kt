@@ -2,6 +2,8 @@ package app.moreader.net
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.data.net.HttpClientFactory
+import app.moreader.data.net.LineUse
 import app.moreader.data.net.forImages
 import app.moreader.data.net.forTransfers
 import app.moreader.imagesFrom
@@ -23,6 +25,9 @@ import okhttp3.Response
 import okio.Path.Companion.toOkioPath
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +96,25 @@ class RequestsBesideImagesTest {
         repeat(12) { http.client.ask("/api/v1/info", answers) }
         assertEquals("answered beside the covers", true, answers.await(10, TimeUnit.SECONDS))
         assertEquals("the other covers wait for a place", 6, covers.get())
+    }
+
+    @Test fun `the line is in use until the last byte of an answer, also of one that fails`() {
+        val line = LineUse()
+        val client = HttpClientFactory.create(http.policy, http.auth, "moreader-test", line = line)
+        val ask = Request.Builder().url(fake.baseUrl.resolve("/api/v1/info")!!).build()
+        assertFalse(line.busy)
+        // An image, or anything else that is a client made from this one.
+        val answer = client
+            .forTransfers()
+            .forImages()
+            .newCall(ask)
+            .execute()
+        assertTrue("the answer is not read yet", line.busy)
+        answer.body.string()
+        assertFalse(line.busy)
+        fake.stop()
+        assertThrows(IOException::class.java) { client.newCall(ask).execute() }
+        assertFalse(line.busy)
     }
 
     @Test fun `a small request does not wait for the one before it to be acknowledged`() {
