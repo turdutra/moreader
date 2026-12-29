@@ -477,6 +477,8 @@
   passed on a re-run: `ReaderViewModelTest` left view models at work after its end. Fixed.
 - 2026-12-29 (branch `feature/open-reader-directly`): a book in the app's Continue row opens the reader or the player at once, as on the
   web, and the cover on a book's page opens what the main button opens (app and web).
+- 2026-12-29 (branch `feature/filter-order`): the groups of the Filter button go by how often a choice changes, app and web; of the
+  genres the 8 with most books first, the others after "Show all" (ADR 0023, amendment).
 
 ## Problems / notes
 - Long command output goes to `logs/` (git-ignored).

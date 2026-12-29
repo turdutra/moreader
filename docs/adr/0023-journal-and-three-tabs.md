@@ -215,6 +215,9 @@ Arthur after the first look at v0.1.7. This replaces the separate Clippings view
 - It opens a sheet (dialog on the web) with: Format (several), Genre (several, with counts), Reading status (not
   started, reading, finished, abandoned), Library, Language, "On this phone" (app only), Show hidden, and Needs review
   for those who may identify. Within a group any choice matches, between groups all must.
+  (Amendment of 2026-12-29) The order is by how often a choice changes: On this phone, Reading status (reading first),
+  Format, Genre, Language, Library, then Show hidden and Needs review. Of the genres the 8 with most books and the ticked
+  ones are listed, the others after "Show all". The line of active filters names them in the same order.
 - Buttons: **Apply**, **Make default**, **Clear**. Apply uses the choice until the app or page is closed. Make default
   applies it and saves it to the account, so that opening Library starts with it on every device. "On this phone" is
   the exception: its default stays on that device.

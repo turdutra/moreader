@@ -39,6 +39,7 @@ import app.moreader.data.library.LibraryFilter
 import app.moreader.data.model.ItemKind
 import app.moreader.ui.common.genreName
 import app.moreader.ui.common.label
+import java.text.Collator
 import java.util.Locale
 
 object FilterTags {
@@ -57,6 +58,8 @@ object FilterTags {
 
     fun genre(slug: String) = "filter-genre-$slug"
 
+    const val ALL_GENRES = "filter-genres-all"
+
     fun status(status: FilterStatus) = "filter-status-${status.wire}"
 
     fun library(id: Long) = "filter-library-$id"
@@ -65,6 +68,12 @@ object FilterTags {
 }
 
 private val FORMATS = listOf(ItemKind.Epub, ItemKind.Pdf, ItemKind.Audio, ItemKind.Comic, ItemKind.Mobi, ItemKind.Fb2)
+
+/** What is being read first: it is asked for most. */
+private val STATUSES = listOf(FilterStatus.Reading, FilterStatus.NotStarted, FilterStatus.Finished, FilterStatus.Abandoned)
+
+/** How many genres are listed before "Show all". */
+private const val FIRST_GENRES = 8
 
 @Composable
 private fun formatName(kind: ItemKind): String =
@@ -92,19 +101,19 @@ private fun languageName(code: String): String {
     return name.ifEmpty { code }.replaceFirstChar { it.titlecase(locale) }
 }
 
-/** What is on, in words: "EPUB, Fantasy". */
+/** What is on, in words and in the order of the sheet: "Reading, EPUB, Fantasy". */
 @Composable
 fun filterNames(
     filter: LibraryFilter,
     options: FilterOptions,
 ): String {
     val names = mutableListOf<String>()
+    if (filter.onPhone) names += stringResource(R.string.phone_chip)
+    STATUSES.filter { it in filter.statuses }.forEach { names += statusName(it) }
     filter.formats.sorted().forEach { names += formatName(it) }
     filter.genres.sorted().forEach { names += genreName(it) }
-    filter.statuses.sorted().forEach { names += statusName(it) }
-    filter.libraries.sorted().forEach { id -> names += options.libraries.firstOrNull { it.id == id }?.name ?: "#$id" }
     filter.languages.sorted().forEach { names += languageName(it) }
-    if (filter.onPhone) names += stringResource(R.string.phone_chip)
+    filter.libraries.sorted().forEach { id -> names += options.libraries.firstOrNull { it.id == id }?.name ?: "#$id" }
     if (filter.showHidden) names += stringResource(R.string.filter_show_hidden)
     if (filter.needsReview) names += stringResource(R.string.detail_needs_review)
     return names.joinToString(", ")
@@ -203,6 +212,19 @@ fun FilterSheetContent(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            // What changes most often comes first, what is set once and forgotten last (ADR 0023, amendment of 2026-12-29).
+            if (hasPhone) {
+                Chip(stringResource(R.string.phone_chip), draft.onPhone, FilterTags.ON_PHONE) {
+                    draft = draft.copy(onPhone = !draft.onPhone)
+                }
+            }
+            Group(R.string.filter_status) {
+                STATUSES.forEach { status ->
+                    Chip(statusName(status), status in draft.statuses, FilterTags.status(status)) {
+                        draft = draft.copy(statuses = draft.statuses.toggled(status))
+                    }
+                }
+            }
             Group(R.string.filter_format) {
                 FORMATS.forEach { kind ->
                     Chip(formatName(kind), kind in draft.formats, FilterTags.format(kind)) {
@@ -210,22 +232,16 @@ fun FilterSheetContent(
                     }
                 }
             }
-            // A genre that is ticked is listed even when the list no longer has it, so that it can be unticked.
-            val genres =
-                options.genres.map { it.slug to it.count } + (draft.genres - options.genres.map { it.slug }.toSet()).map { it to 0L }
-            if (genres.isNotEmpty()) {
-                Group(R.string.filter_genre) {
-                    genres.forEach { (slug, count) ->
-                        Chip("${genreName(slug)} ($count)", slug in draft.genres, FilterTags.genre(slug)) {
-                            draft = draft.copy(genres = draft.genres.toggled(slug))
-                        }
-                    }
-                }
+            GenreGroup(options.genres.map { it.slug to it.count }, draft.genres) { slug ->
+                draft = draft.copy(genres = draft.genres.toggled(slug))
             }
-            Group(R.string.filter_status) {
-                FilterStatus.entries.forEach { status ->
-                    Chip(statusName(status), status in draft.statuses, FilterTags.status(status)) {
-                        draft = draft.copy(statuses = draft.statuses.toggled(status))
+            val languages = (options.languages + draft.languages).distinct()
+            if (languages.isNotEmpty()) {
+                Group(R.string.filter_language) {
+                    languages.forEach { code ->
+                        Chip(languageName(code), code in draft.languages, FilterTags.language(code)) {
+                            draft = draft.copy(languages = draft.languages.toggled(code))
+                        }
                     }
                 }
             }
@@ -238,22 +254,7 @@ fun FilterSheetContent(
                     }
                 }
             }
-            val languages = (options.languages + draft.languages).distinct()
-            if (languages.isNotEmpty()) {
-                Group(R.string.filter_language) {
-                    languages.forEach { code ->
-                        Chip(languageName(code), code in draft.languages, FilterTags.language(code)) {
-                            draft = draft.copy(languages = draft.languages.toggled(code))
-                        }
-                    }
-                }
-            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (hasPhone) {
-                    Chip(stringResource(R.string.phone_chip), draft.onPhone, FilterTags.ON_PHONE) {
-                        draft = draft.copy(onPhone = !draft.onPhone)
-                    }
-                }
                 if (canHide) {
                     Chip(stringResource(R.string.filter_show_hidden), draft.showHidden, FilterTags.SHOW_HIDDEN) {
                         draft = draft.copy(showHidden = !draft.showHidden)
@@ -282,6 +283,41 @@ fun FilterSheetContent(
                 Button(onClick = { onApply(draft) }, modifier = Modifier.testTag(FilterTags.APPLY)) {
                     Text(stringResource(R.string.filter_apply))
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The genres: those of most books and the ticked ones, and all of them by name after "Show all". A genre that is ticked
+ * is listed even when no book has it any more, so that it can be unticked.
+ */
+@Composable
+private fun GenreGroup(
+    genres: List<Pair<String, Long>>,
+    ticked: Set<String>,
+    onToggle: (String) -> Unit,
+) {
+    val rows = genres + (ticked - genres.map { it.first }.toSet()).map { it to 0L }
+    if (rows.isEmpty()) return
+    var all by rememberSaveable { mutableStateOf(false) }
+    // The ones that were ticked when the sheet opened: unticking one does not take it away.
+    val kept = rememberSaveable { ticked.toList() }
+    val most = rows.sortedByDescending { it.second }
+    val shown =
+        if (all) {
+            val byName = Collator.getInstance(LocalConfiguration.current.locales[0])
+            rows.map { it to genreName(it.first) }.sortedWith(compareBy(byName) { it.second }).map { it.first }
+        } else {
+            most.take(FIRST_GENRES) + most.drop(FIRST_GENRES).filter { it.first in ticked || it.first in kept }
+        }
+    Group(R.string.filter_genre) {
+        shown.forEach { (slug, count) ->
+            Chip("${genreName(slug)} ($count)", slug in ticked, FilterTags.genre(slug)) { onToggle(slug) }
+        }
+        if (rows.size > FIRST_GENRES) {
+            TextButton(onClick = { all = !all }, modifier = Modifier.testTag(FilterTags.ALL_GENRES)) {
+                Text(stringResource(if (all) R.string.show_less else R.string.show_all))
             }
         }
     }

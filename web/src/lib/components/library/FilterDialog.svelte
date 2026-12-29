@@ -7,6 +7,8 @@
 	import {
 		beyondDefault,
 		emptyFilters,
+		FIRST_GENRES,
+		firstGenres,
 		FORMATS,
 		nothingToKeep,
 		STATUSES,
@@ -96,8 +98,12 @@
 			.filter((g) => !genres.some((row) => row.slug === g))
 			.map((slug) => ({ slug, count: 0 }))
 	]);
-	const sortedGenres = $derived(
-		[...genreRows].sort((a, b) => genreName(a.slug).localeCompare(genreName(b.slug)))
+	/** Every genre is listed, not only the first ones. */
+	let allGenres = $state(false);
+	const shownGenres = $derived(
+		allGenres
+			? [...genreRows].sort((a, b) => genreName(a.slug).localeCompare(genreName(b.slug)))
+			: firstGenres(genreRows, [...initial.genres, ...draft.genres])
 	);
 	const languageRows = $derived([...new Set([...languages, ...draft.languages])]);
 
@@ -127,6 +133,15 @@
 
 <Modal title={t('common.filters')} {onclose} sheet>
 	<div class="groups">
+		<!-- What changes most often first, what is set once last (ADR 0023, amendment of 2026-12-29). -->
+		<fieldset>
+			<legend>{t('web.filter.fieldReadStatus')}</legend>
+			{#each STATUSES as status (status)}
+				{@render choice(draft.statuses.includes(status), statusName(status), (on) => {
+					draft.statuses = toggle(draft.statuses, status, on);
+				})}
+			{/each}
+		</fieldset>
 		<fieldset>
 			<legend>{t('common.format')}</legend>
 			{#each FORMATS as format (format)}
@@ -135,16 +150,21 @@
 				})}
 			{/each}
 		</fieldset>
-		{#if sortedGenres.length > 0}
+		{#if genreRows.length > 0}
 			<fieldset>
 				<legend>{t('web.filter.fieldGenre')}</legend>
-				{#each sortedGenres as row (row.slug)}
+				{#each shownGenres as row (row.slug)}
 					{@render choice(
 						draft.genres.includes(row.slug),
 						`${genreName(row.slug)} (${row.count})`,
 						(on) => (draft.genres = toggle(draft.genres, row.slug, on))
 					)}
 				{/each}
+				{#if genreRows.length > FIRST_GENRES}
+					<button class="link" type="button" onclick={() => (allGenres = !allGenres)}>
+						{t(allGenres ? 'common.showLess' : 'common.showAll')}
+					</button>
+				{/if}
 			</fieldset>
 		{/if}
 		{#if draft.tags.length > 0}
@@ -155,14 +175,16 @@
 				{/each}
 			</fieldset>
 		{/if}
-		<fieldset>
-			<legend>{t('web.filter.fieldReadStatus')}</legend>
-			{#each STATUSES as status (status)}
-				{@render choice(draft.statuses.includes(status), statusName(status), (on) => {
-					draft.statuses = toggle(draft.statuses, status, on);
-				})}
-			{/each}
-		</fieldset>
+		{#if languageRows.length > 0}
+			<fieldset>
+				<legend>{t('common.language')}</legend>
+				{#each languageRows as code (code)}
+					{@render choice(draft.languages.includes(code), languageName(code), (on) => {
+						draft.languages = toggle(draft.languages, code, on);
+					})}
+				{/each}
+			</fieldset>
+		{/if}
 		{#if libraryRows.length > 1 || draft.libraries.length > 0}
 			<fieldset>
 				<legend>{t('common.library')}</legend>
@@ -172,16 +194,6 @@
 						`${library.name} (${library.work_count})`,
 						(on) => (draft.libraries = toggle(draft.libraries, library.id, on))
 					)}
-				{/each}
-			</fieldset>
-		{/if}
-		{#if languageRows.length > 0}
-			<fieldset>
-				<legend>{t('common.language')}</legend>
-				{#each languageRows as code (code)}
-					{@render choice(draft.languages.includes(code), languageName(code), (on) => {
-						draft.languages = toggle(draft.languages, code, on);
-					})}
 				{/each}
 			</fieldset>
 		{/if}
@@ -285,6 +297,17 @@
 		gap: 0.4rem;
 		align-items: center;
 		overflow-wrap: anywhere;
+	}
+
+	.link {
+		justify-self: start;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent);
+		font: inherit;
+		font-size: var(--text-sm);
+		cursor: pointer;
 	}
 
 	summary {

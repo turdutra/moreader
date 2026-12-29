@@ -9,6 +9,8 @@ import {
 	filterCount,
 	filterQuery,
 	filtersJson,
+	FIRST_GENRES,
+	firstGenres,
 	fromStored,
 	loadDefault,
 	parseFilters,
@@ -20,6 +22,29 @@ import {
 
 const url = (query: string) => parseFilters(new URLSearchParams(query));
 const some = (patch: Partial<LibraryFilters>): LibraryFilters => ({ ...emptyFilters(), ...patch });
+
+describe('the genres listed first', () => {
+	const rows = Array.from({ length: 12 }, (_, i) => ({ slug: `g${i}`, count: i }));
+
+	it('are those of most books, most first', () => {
+		expect(firstGenres(rows, []).map((r) => r.count)).toEqual([11, 10, 9, 8, 7, 6, 5, 4]);
+		expect(firstGenres(rows, [])).toHaveLength(FIRST_GENRES);
+	});
+
+	it('and the ticked ones, whatever their number', () => {
+		expect(firstGenres(rows, ['g0', 'g11']).map((r) => r.slug)).toEqual([
+			'g11',
+			'g10',
+			'g9',
+			'g8',
+			'g7',
+			'g6',
+			'g5',
+			'g4',
+			'g0'
+		]);
+	});
+});
 
 describe('filters in the URL', () => {
 	it('says nothing when the address names none', () => {
