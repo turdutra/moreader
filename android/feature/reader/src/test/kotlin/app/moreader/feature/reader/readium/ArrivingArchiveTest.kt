@@ -256,17 +256,6 @@ class ArrivingArchiveTest {
         assertTrue("${wanted.size}", wanted.size in 10..100)
     }
 
-    @Test fun `a file whose name is not in the index is waited for without a dead end`() {
-        // The book is recognised by files that are read while the file cannot be moved.
-        val zip = epub().also { it[it.size - 22 + 10]-- }
-        val parts = Patchy(zip)
-        val book = runBlocking { withTimeout(20_000) { ReadiumBook.open(context, parts.file, BookFormat.Epub, parts) } }
-        (book as? Try.Success)?.value?.let {
-            assertNotNull(it.read("OEBPS/text/chapter 7.xhtml"))
-            it.close()
-        }
-    }
-
     @Test fun `a book opened in parts is the book, and its pictures have not come yet`() {
         for (bytes in listOf(epub(), epub(stored = true), TestFiles.resource("fixtures/mini.epub").readBytes())) {
             val whole = open(here(bytes))

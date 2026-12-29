@@ -257,21 +257,22 @@ class ArrivingBookTest {
             assertEquals("no space", book.failure.value!!.message)
         }
 
-    @Test fun `a small gap that two requests bring ends nothing when the later answer comes after the book`() =
+    @Test fun `a request that fails for bytes another one has brought meanwhile ends nothing`() =
         test {
             val late = CountDownLatch(1)
-            // The first request for the gap hangs; the ones around it fetch it along.
             ranges.before = { if (ranges.asked.size == 1) late.await(20, TimeUnit.SECONDS) }
             val book = book()
             book.request(listOf(Span(100_000, 110_000)))
             while (ranges.asked.isEmpty()) delay(10)
+            // The small gap that is on its way is fetched along with what is around it.
             book.await(Span(0, 200_000))
-            book.shown()
-            book.awaitAll()
-            assertArrayEquals(bytes, target.readBytes())
+            ranges.answers += FakeServer.jsonResponse("""{"error":"busy","message":"later"}""", 503)
             late.countDown()
             delay(500)
-            assertNull("the book is here", book.failure.value)
+            assertTrue("it was answered", ranges.answers.isEmpty())
+            assertNull("before the first page, where a failure ends the opening", book.failure.value)
+            book.shown()
+            book.awaitAll()
             assertArrayEquals(bytes, target.readBytes())
         }
 
