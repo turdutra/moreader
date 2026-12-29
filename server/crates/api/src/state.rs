@@ -68,8 +68,8 @@ pub struct AppState {
     scan: Arc<dyn ScanTrigger>,
     scan_board: Arc<ScanBoard>,
     scan_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Limits how many cover thumbnails are generated at once (decoding is memory-hungry).
-    pub(crate) thumbnail_gate: Arc<Semaphore>,
+    /// Limits how many images are decoded at once (it is memory-hungry), and in what order.
+    pub(crate) decoding: Arc<crate::decoding::Decoding>,
     /// Extracted and resized comic pages (ADR 0012), bounded.
     pub(crate) page_cache: Arc<crate::pages::PageCache>,
     /// Metadata matching (providers). `None`: the routes that need it answer 503.
@@ -93,8 +93,6 @@ pub struct AppState {
     dictionary_jobs: DictionaryJobs,
 }
 
-/// How many cover thumbnails may be generated at the same time.
-const THUMBNAIL_JOBS: usize = 2;
 /// How many dictionary lookups may run at the same time, and how long one waits for its turn.
 const DICTIONARY_LOOKUPS: usize = 4;
 const DICTIONARY_WAIT: Duration = Duration::from_secs(5);
@@ -127,7 +125,7 @@ impl AppState {
             scan: Arc::new(LoggingScanTrigger),
             scan_board: Arc::new(ScanBoard::new()),
             scan_lock: Arc::default(),
-            thumbnail_gate: Arc::new(Semaphore::new(THUMBNAIL_JOBS)),
+            decoding: Arc::new(crate::decoding::Decoding::new()),
             page_cache: Arc::new(crate::pages::PageCache::new()),
             matcher: None,
             match_trigger: MatchTrigger::new(),

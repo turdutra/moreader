@@ -124,6 +124,9 @@ after being used (`just rss-check`, [ADR 0018](docs/adr/0018-deployment-defaults
 
 - **Comic pages:** a page may be at most 32 MiB. `?width=` scales it down if decoding it fits in
   about 88 MiB (24 megapixels for a JPEG or an RGB PNG); a bigger page is sent as it is.
+- **CBZ opens fastest.** What the directory of an archive says is kept in the page cache, so only the
+  first opening looks for it. That takes two short reads in a CBZ or CB7, and one per page in a CBT or CBR:
+  some seconds on a disk that turns ([ADR 0037](docs/adr/0037-the-first-page.md)).
 - **7z and RAR comics** are unpacked into the page cache, one at a time for the whole server (a
   second one waits, and gets `503` with `Retry-After` after 30 seconds). One that unpacks to more
   than `MOREADER_PAGE_CACHE_MB` is refused (`comic_too_large`): repack it as CBZ or raise the limit.

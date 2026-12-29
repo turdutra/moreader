@@ -9,7 +9,6 @@
 //! that leads out of the config folder.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -68,7 +67,7 @@ fn encode_thumbnail(original: std::fs::File) -> Result<Vec<u8>, String> {
     };
     let scaled = resize::flatten_scaled(&decoded, width, height);
     drop(decoded);
-    resize::encode(&scaled, THUMBNAIL_QUALITY)
+    resize::encode(scaled, THUMBNAIL_QUALITY)
 }
 
 /// The size and modification time of an original: what a thumbnail job read, and what it must
@@ -195,15 +194,15 @@ async fn ensure_thumbnail(state: &AppState, cover: &Cover, original: tokio::fs::
     let failed = covers::thumbnail_failed_path(config_dir, cover.work_id);
     let original_path = config_dir.join(&cover.path);
     let original = original.into_std().await;
-    // At most a couple of decodes at once: a grid of covers asks for dozens together.
-    let Ok(permit) = Arc::clone(&state.thumbnail_gate).acquire_owned().await else {
-        return false;
-    };
+    // At most a couple of decodes at once: a grid of covers asks for dozens together. The pages of a
+    // comic that somebody opens meanwhile go first.
+    let turn = state.decoding.turn(false).await;
+    let job = state.decoding.job().await;
     // The freshness check is also inside the job, so requests that waited for another one's
     // result reuse it.
     let job = tokio::task::spawn_blocking(move || {
         // Held until the decoder is done, even if the client has gone meanwhile.
-        let _held = permit;
+        let _held = (turn, job);
         thumbnail_job(original, &original_path, &dest, &failed, || {})
     });
     match job.await {

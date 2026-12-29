@@ -68,8 +68,18 @@ async fn library_access_limits_works_items_and_files() {
     assert!(!a.can_access_item(&w.db, hidden_item.id).await.unwrap());
     let hidden_file = items::files(&w.db, hidden_item.id).await.unwrap()[0].id;
     assert!(!a.can_access_file(&w.db, hidden_file).await.unwrap());
+    assert_eq!(a.located_file(&w.db, hidden_file).await.unwrap(), None);
+    assert_eq!(a.located_file(&w.db, 9999).await.unwrap(), None);
     let seen_file = items::files(&w.db, visible[0].id).await.unwrap()[0].id;
     assert!(a.can_access_file(&w.db, seen_file).await.unwrap());
+    let located = a.located_file(&w.db, seen_file).await.unwrap().unwrap();
+    let file = db::items::get_file(&w.db, seen_file)
+        .await
+        .unwrap()
+        .unwrap();
+    let library = db::libraries::get(&w.db, file.library_id).await.unwrap();
+    assert_eq!(located.library_root, library.unwrap().root);
+    assert_eq!(located.file, file);
     assert_eq!(
         a.visible_work_ids(&w.db, &[w.teen, w.mature, w.mature, 777, w.both])
             .await
