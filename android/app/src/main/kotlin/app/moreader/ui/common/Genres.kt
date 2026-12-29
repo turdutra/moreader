@@ -52,6 +52,9 @@ private val GENRES =
         "education" to R.string.genre_education,
     )
 
+/** The fixed list of genres (ADR 0026), as the editor of a book offers them. */
+val GENRE_SLUGS: List<String> get() = GENRES.keys.toList()
+
 /** A genre slug in words (ADR 0026); one the app does not know shows as it is. */
 @Composable
 fun genreName(slug: String): String = GENRES[slug]?.let { stringResource(it) } ?: slug

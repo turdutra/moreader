@@ -117,6 +117,7 @@ class ApiContractTest {
                 "UpdateBookmarkRequest" to PatchFields.bookmark,
                 "UpdateAnnotationRequest" to PatchFields.annotation,
                 "UpdateSettingsRequest" to PatchFields.settings,
+                "WorkEdit" to PatchFields.work,
             )
         val problems = mutableListOf<String>()
         for ((name, fields) in bodies) {

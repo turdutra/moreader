@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,7 +76,8 @@ import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.LocalServerProblem
 import app.moreader.ui.common.MessageState
-import app.moreader.ui.common.label
+import app.moreader.ui.common.cardLabel
+import app.moreader.ui.common.formatsLine
 import app.moreader.ui.common.message
 import app.moreader.ui.common.notOnPhone
 import app.moreader.ui.common.volumeChapterLabel
@@ -150,25 +152,29 @@ fun LibraryTop(
             actions()
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                views.forEachIndexed { index, entry ->
-                    SegmentedButton(
-                        selected = view == entry,
-                        onClick = { onViewChange(entry) },
-                        shape = SegmentedButtonDefaults.itemShape(index, views.size),
-                        modifier = Modifier.testTag(LibraryTags.view(entry)),
-                        icon = {},
-                    ) {
-                        Text(
-                            stringResource(
-                                when (entry) {
-                                    LibraryView.Books -> R.string.view_books
-                                    LibraryView.Series -> R.string.tab_series
-                                    LibraryView.Folders -> R.string.tab_folders
-                                },
-                            ),
-                            maxLines = 1,
-                        )
+            // With shelves the Library is one list (ADR 0036): no switch, the buttons stay where they were.
+            if (views.isEmpty()) Spacer(Modifier.weight(1f))
+            if (views.isNotEmpty()) {
+                SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                    views.forEachIndexed { index, entry ->
+                        SegmentedButton(
+                            selected = view == entry,
+                            onClick = { onViewChange(entry) },
+                            shape = SegmentedButtonDefaults.itemShape(index, views.size),
+                            modifier = Modifier.testTag(LibraryTags.view(entry)),
+                            icon = {},
+                        ) {
+                            Text(
+                                stringResource(
+                                    when (entry) {
+                                        LibraryView.Books -> R.string.view_books
+                                        LibraryView.Series -> R.string.tab_series
+                                        LibraryView.Folders -> R.string.tab_folders
+                                    },
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -481,7 +487,7 @@ private fun ContinueRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${entry.kind.label()} · " + stringResource(R.string.continue_item_percent, entry.percent.toInt()),
+                        "${entry.kind.cardLabel()} · " + stringResource(R.string.continue_item_percent, entry.percent.toInt()),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -543,7 +549,7 @@ internal fun WorkCard(
             )
         }
         Text(
-            work.kinds.map { it.label() }.joinToString(" · ") +
+            formatsLine(work.kinds) +
                 (if (work.missing) " · " + stringResource(R.string.work_missing) else "") +
                 (if (hidden) " · " + stringResource(R.string.work_hidden) else "") +
                 (if (away) " · " + stringResource(R.string.not_on_phone) else ""),

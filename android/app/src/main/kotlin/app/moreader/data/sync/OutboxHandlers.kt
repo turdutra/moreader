@@ -89,9 +89,13 @@ class OutboxHandlers(
                     needsServerId = { it.collectionId },
                 ) { api.updateCollection(it.collectionId, it.fields) },
             OutboxKinds.COLLECTION_DELETE to
-                op(CollectionIdOp.serializer(), missingIsDone = true, needsServerId = { it.collectionId }) {
-                    api.deleteCollection(it.collectionId)
-                },
+                op(
+                    CollectionIdOp.serializer(),
+                    missingIsDone = true,
+                    needsServerId = { it.collectionId },
+                    // A shelf that could not be deleted is there again; a folder is left to the next sync.
+                    onRefused = { if (it.keepInside) restoreShelf(it.collectionId) },
+                ) { deleteCollection(it) },
             OutboxKinds.COLLECTION_MOVE to
                 op(CollectionMoveOp.serializer(), needsServerId = { it.collectionId }) { api.moveCollection(it.collectionId, it.parentId) },
             OutboxKinds.COLLECTION_ORDER to
@@ -302,6 +306,30 @@ class OutboxHandlers(
 
     private suspend fun updateRead(op: ReadUpdateOp) {
         personal.mergeRead(api.updateRead(op.readId, op.fields).toEntity(serverId))
+    }
+
+    /**
+     * The server deletes a folder with everything inside it. A shelf's inner folders are shelves of their own, so they
+     * are moved to the top first, as the server lists them now (another device may have put one there). A move that
+     * fails or is refused throws, and the delete is never sent.
+     */
+    private suspend fun deleteCollection(op: CollectionIdOp) {
+        if (op.keepInside) {
+            for (inner in api.collections().filter { it.mine && it.parentId == op.collectionId }) {
+                try {
+                    api.moveCollection(inner.id, null)
+                } catch (e: ApiException) {
+                    // Gone meanwhile: nothing of it to keep.
+                    if (e.status != 404) throw e
+                }
+            }
+        }
+        api.deleteCollection(op.collectionId)
+    }
+
+    /** As it was before it was deleted here; an older time lets whatever the server says replace it. */
+    private suspend fun restoreShelf(id: Long) {
+        personal.collection(serverId, id)?.let { personal.upsertCollection(it.copy(deleted = false, updatedAt = 0)) }
     }
 
     private suspend fun createCollection(op: CollectionCreateOp) {

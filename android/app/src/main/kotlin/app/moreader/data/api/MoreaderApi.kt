@@ -188,7 +188,18 @@ class MoreaderApi(
                 },
         )
 
-    suspend fun facets(): FacetsDto = get(Endpoints.getFacets, FacetsDto.serializer())
+    suspend fun facets(tagQuery: String? = null): FacetsDto =
+        get(
+            Endpoints.getFacets,
+            FacetsDto.serializer(),
+            query = if (tagQuery.isNullOrBlank()) emptyMap() else mapOf("tag_q" to tagQuery.trim()),
+        )
+
+    /** Corrects what a book is about (ADR 0036): `genres`, `tags` and `unlock` only, for who may identify. */
+    suspend fun updateWorkAbout(
+        id: Long,
+        fields: JsonObject,
+    ): WorkDetailDto = send(Endpoints.updateWork, WorkDetailDto.serializer(), body = fields.toString(), pathArgs = idArg(id))
 
     suspend fun work(id: Long): WorkDetailDto = get(Endpoints.getWork, WorkDetailDto.serializer(), pathArgs = mapOf("id" to id.toString()))
 
@@ -569,6 +580,9 @@ class MoreaderApi(
         send(Endpoints.updateRead, ReadInfoDto.serializer(), body = fields.toString(), pathArgs = idArg(readId))
 
     suspend fun deleteRead(readId: Long) = sendNoContent(Endpoints.deleteRead, pathArgs = idArg(readId))
+
+    /** Every folder this user can see, their own and shared ones. */
+    suspend fun collections(): List<CollectionInfoDto> = get(Endpoints.listCollections, ListSerializer(CollectionInfoDto.serializer()))
 
     suspend fun createCollection(body: CreateCollectionRequestDto): CollectionInfoDto =
         send(

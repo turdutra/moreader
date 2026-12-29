@@ -68,6 +68,7 @@ import app.moreader.support.picture
 import app.moreader.support.services
 import app.moreader.support.string
 import app.moreader.support.waitForText
+import app.moreader.ui.detail.BookGroupTags
 import app.moreader.ui.detail.DetailTags
 import app.moreader.ui.detail.PersonalTags
 import app.moreader.ui.downloads.DownloadsTags
@@ -79,6 +80,9 @@ import app.moreader.ui.library.LibrarySettingsTags
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.SelectionTags
+import app.moreader.ui.library.ShelfFilterTags
+import app.moreader.ui.library.ShelfOrderTags
+import app.moreader.ui.library.SortTags
 import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.menu.MenuTags
 import app.moreader.ui.phone.PhoneBadgeTags
@@ -243,6 +247,65 @@ class SignedInRootTest {
         fixture().db.downloads().upsert(
             DownloadEntity(1, 7, item, item, "epub", "Stored $item", null, null, state, bytes, bytes, 0, error, item, item),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `with shelves the Library is one list, a reading list has My order and a book page filters by its shelf`() {
+        fake.json(
+            "GET",
+            "/api/v1/info",
+            """{"name":"s","version":"1","setup_required":false,"features":{"library_entries":true,"shelves":true}}""",
+        )
+        val works = listOf(Json.work(1, "Dune"), Json.work(2, "Emma"))
+        fake.json(
+            "GET",
+            "/api/v1/library",
+            """{"total":2,"work_total":2,"limit":50,"offset":0,"items":[${works.joinToString(",") { """{"work":$it}""" }}]}""",
+        )
+        fake.json("GET", "/api/v1/facets", """{"genres":[],"formats":[],"languages":[]}""")
+        fake.json("GET", "/api/v1/library/ids", """{"total":2,"ids":[2,1]}""")
+        val shelf =
+            runBlocking {
+                val folders = fixture().folders
+                folders.create("Next", null, ordered = true).also { folders.addWorks(it, listOf(2, 1)) }
+            }
+        val other = runBlocking { fixture().folders.create("Other", null) }
+        show(withDownloads = true)
+        rule.waitForText("Dune")
+        rule.await { rule.onAllNodesWithTag(LibraryTags.view(LibraryView.Folders)).fetchSemanticsNodes().isEmpty() }
+
+        fun downloadAllOffered(): Boolean {
+            rule.onNodeWithTag(SelectionTags.MENU).performClick()
+            val there = rule.onAllNodesWithTag(SelectionTags.DOWNLOAD_ALL).fetchSemanticsNodes().isNotEmpty()
+            // Any entry closes the menu; "Select" then ✕ leaves nothing behind.
+            rule.onNodeWithTag(SelectionTags.SELECT).performClick()
+            rule.onNodeWithContentDescription(string(R.string.sel_clear)).performClick()
+            return there
+        }
+        assertTrue("no shelf", !downloadAllOffered())
+
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+        rule.await { rule.onAllNodesWithTag(ShelfFilterTags.shelf(other)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(ShelfFilterTags.shelf(shelf)).performClick()
+        rule.onNodeWithTag(ShelfFilterTags.shelf(other)).performClick()
+        rule.onNodeWithTag(FilterTags.APPLY).performClick()
+        assertTrue("two shelves", !downloadAllOffered())
+
+        rule.onNodeWithTag(LibraryTags.FILTER).performClick()
+        rule.await { rule.onAllNodesWithTag(ShelfFilterTags.shelf(shelf)).fetchSemanticsNodes().isNotEmpty() }
+        // "Other" off again: one shelf.
+        rule.onNodeWithTag(ShelfFilterTags.shelf(other)).performClick()
+        rule.onNodeWithTag(FilterTags.APPLY).performClick()
+        assertTrue("one shelf", downloadAllOffered())
+        rule.onNodeWithTag(SortTags.BUTTON).performClick()
+        rule.onNodeWithTag(SortTags.choice("shelf")).performClick()
+        rule.await { rule.onAllNodesWithTag(ShelfOrderTags.down(2)).fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithTag("work-2").performClick()
+        rule.await { rule.onAllNodesWithTag(BookGroupTags.shelf(shelf)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag(BookGroupTags.shelf(shelf)).performScrollTo().performClick()
+        rule.await { rule.onAllNodesWithTag(LibraryTags.FILTER).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

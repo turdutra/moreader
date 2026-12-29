@@ -92,7 +92,7 @@ fun entryOrder(sort: LibrarySort): Comparator<SortValues> {
     val down = sort.descending
     val name = compareBy<SortValues> { it.foldedTitle }.thenBy { it.seriesId != null }.thenBy { it.id }
     return when (sort.key) {
-        SortKey.Title -> {
+        SortKey.Title, SortKey.Shelf -> {
             if (down) name.reversed() else name
         }
 
