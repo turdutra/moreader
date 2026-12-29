@@ -17,6 +17,7 @@ use std::ffi::OsString;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -41,6 +42,8 @@ pub struct MarkerDir {
     dir: PathBuf,
     /// Set on shutdown: no more markers, so a file is not blamed for a `docker stop`.
     closed: Mutex<bool>,
+    /// The last marker could not be written, which was said: not again for each file of a library.
+    failing: AtomicBool,
 }
 
 /// Why a file is suspected.
@@ -80,6 +83,7 @@ impl MarkerDir {
         Arc::new(Self {
             dir: config_dir.join(DIR),
             closed: Mutex::new(false),
+            failing: AtomicBool::new(false),
         })
     }
 
@@ -188,8 +192,14 @@ impl Marker {
         let dir = &self.dir.dir;
         let written = std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(dir.join(name), self.content(path)));
-        if let Err(e) = written {
-            tracing::warn!(error = %e, "cannot write the scan marker: reading the file anyway");
+        let failed_before = self.dir.failing.swap(written.is_err(), Ordering::Relaxed);
+        if let Err(e) = written
+            && !failed_before
+        {
+            tracing::warn!(
+                error = %e,
+                "cannot write the scan marker (a full or read-only disk?): reading the files anyway"
+            );
         }
     }
 

@@ -67,6 +67,31 @@ fn counts(s: &IngestSummary) -> ScanCounts {
 
 /// Runs the scans that the queue asks for.
 pub struct ScanWorker {
+/// The most problems with single files that one scan writes to the log.
+const LOGGED_PROBLEMS: usize = 20;
+/// So many books gone at once are more likely a folder that is not there than so many deletions.
+const MANY_MISSING: usize = 20;
+
+/// Say what a scan could not do, so that the counts in the log have names.
+fn report_problems(library: &str, summary: &IngestSummary) {
+    for error in summary.errors.iter().take(LOGGED_PROBLEMS) {
+        tracing::info!(library, path = ?error.path, "scan problem: {}", error.message);
+    }
+    if let Some(more) = summary.errors.len().checked_sub(LOGGED_PROBLEMS)
+        && more > 0
+    {
+        tracing::info!(library, more, "more scan problems are not shown");
+    }
+    if summary.items_missing >= MANY_MISSING {
+        tracing::warn!(
+            library,
+            books = summary.items_missing,
+            "many books are not in the library folder any more. Is a folder in it not mounted? They \
+             are forgotten in 30 days if they do not come back"
+        );
+    }
+}
+
     pub db: Db,
     pub covers: FsCoverSink,
     pub board: Arc<ScanBoard>,
@@ -131,9 +156,7 @@ impl ScanWorker {
                     seconds = started.elapsed().as_secs_f32(),
                     "scan finished: {summary}"
                 );
-                for error in summary.errors.iter().take(20) {
-                    tracing::debug!(path = %error.path, "scan problem: {}", error.message);
-                }
+                report_problems(&library.name, &summary);
                 Ok(counts(&summary))
             }
             Ok(Err(e)) => {
