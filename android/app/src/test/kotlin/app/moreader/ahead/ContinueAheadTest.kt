@@ -1,5 +1,6 @@
 package app.moreader.ahead
 
+import android.database.sqlite.SQLiteFullException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,7 +10,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import app.moreader.comic.ApiPageSource
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.comic.KnownComic
+import app.moreader.comic.KnownComics
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.net.forImages
@@ -33,10 +37,13 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -44,6 +51,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -429,6 +437,48 @@ class ContinueAheadTest {
         assertFalse(isHere(10, 37))
         look(entry(10))
         assertEquals(1, pages().size)
+    }
+
+    @Test fun `signing out waits for all that still runs, also what a turned window left behind`() {
+        at(10, 37)
+        row.value = listOf(entry(10))
+        val began = CompletableDeferred<Unit>()
+        var ended = false
+        val slow =
+            object : KnownComics by library() {
+                override suspend fun find(itemId: Long): KnownComic? {
+                    began.complete(Unit)
+                    withContext(NonCancellable) { delay(600) }
+                    ended = true
+                    return null
+                }
+            }
+        jobs += scope.launch { ahead.run(row, WINDOW, slow) }
+        runBlocking {
+            withTimeout(5_000) { began.await() }
+            shown(ComicWindow(800f, 400f, 2f))
+            delay(100)
+            withTimeout(5_000) { ahead.close() }
+        }
+        assertTrue("the first had not ended", ended)
+    }
+
+    @Test fun `a phone too full to write anything down shows its Library all the same`() {
+        at(10, 37)
+        row.value = listOf(entry(10))
+        var tried = false
+        val full =
+            object : KnownComics by library() {
+                override suspend fun keep(work: WorkDetailDto) {
+                    tried = true
+                    throw SQLiteFullException("database or disk is full")
+                }
+            }
+        val run = scope.async { runCatching { ahead.run(row, WINDOW, full) } }
+        settle()
+        assertTrue(tried)
+        assertTrue("it goes on, and nobody hears of it", run.isActive)
+        runBlocking { run.cancelAndJoin() }
     }
 
     @Test fun `a book without a place, or with one beyond its pages, is not guessed at`() {

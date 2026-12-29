@@ -12,6 +12,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -55,7 +57,9 @@ class ArrivingArchiveTest {
         override val waiting = MutableStateFlow(0)
         override val trouble = MutableStateFlow(false)
 
-        override suspend fun <T> withFile(block: suspend (File) -> T): T = block(file)
+        private val moving = Mutex()
+
+        override suspend fun <T> withFile(block: suspend (File) -> T): T = moving.withLock { block(file) }
 
         override fun request(spans: List<Span>) {
             asked += spans
@@ -70,7 +74,11 @@ class ArrivingArchiveTest {
             }
         }
 
-        override suspend fun awaitAll() = await(Span(0, size))
+        /** As the real one: all of it is here once it has been moved, which nobody may be reading it for. */
+        override suspend fun awaitAll() {
+            await(Span(0, size))
+            moving.withLock { }
+        }
 
         override fun shown() = Unit
     }
@@ -198,7 +206,55 @@ class ArrivingArchiveTest {
             val end = plain.size - 22
             assertNull("a directory that is elsewhere", ZipIndex.read(Patchy(plain.copyOf().also { it[end + 17] = 1 })))
             assertNull("more entries than it has", ZipIndex.read(Patchy(plain.copyOf().also { it[end + 10] = 99 })))
+            assertNull("fewer entries than it has", ZipIndex.read(Patchy(plain.copyOf().also { it[end + 10]-- })))
         }
+
+    /** Where the directory of [zip] says something of its entry [name]: the record's place in the file. */
+    private fun recordOf(
+        zip: ByteArray,
+        name: String,
+    ): Int {
+        val wanted = name.toByteArray()
+        return (0 until zip.size - 46 - wanted.size).single { at ->
+            zip[at] == 0x50.toByte() && zip[at + 1] == 0x4b.toByte() && zip[at + 2] == 1.toByte() && zip[at + 3] == 2.toByte() &&
+                wanted.indices.all { zip[at + 46 + it] == wanted[it] }
+        }
+    }
+
+    @Test fun `entries that lie over each other are not read one by one`() =
+        runBlocking {
+            val zip = epub()
+            val record = recordOf(zip, "OEBPS/text/chapter 7.xhtml")
+            // Its bytes would end in the middle of the next chapter, which has not come when it is read.
+            zip[record + 21] = (zip[record + 21] + 1).toByte()
+            assertNull(ZipIndex.read(Patchy(zip)))
+        }
+
+    @Test fun `a directory out of all proportion is not taken into memory`() =
+        runBlocking {
+            val bytes = ByteArray(9_000_000)
+            val end = java.nio.ByteBuffer
+                .wrap(bytes, bytes.size - 22, 22)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            end
+                .putInt(0x06054b50)
+                .putInt(0)
+                .putShort(60_000.toShort())
+                .putShort(60_000.toShort())
+                .putInt(bytes.size - 22)
+                .putInt(0)
+                .putShort(0)
+            val parts = Patchy(bytes)
+            assertNull(ZipIndex.read(parts))
+            assertTrue("asked for ${parts.came}", parts.came.sumOf { it.length } < 100_000)
+        }
+
+    @Test fun `of thousands of style sheets only some are asked for ahead`() {
+        val index = (0 until 5_000).associate { "s$it.css" to Span(it * 100_000L, it * 100_000L + 50) } + ("c.xhtml" to Span(1, 9))
+        val wanted = EpubAhead.wanted(index, "c.xhtml")
+        assertEquals(Span(1, 9), wanted.first())
+        assertTrue("${wanted.size}", wanted.size in 10..100)
+    }
 
     @Test fun `a book opened in parts is the book, and its pictures have not come yet`() {
         for (bytes in listOf(epub(), epub(stored = true), TestFiles.resource("fixtures/mini.epub").readBytes())) {

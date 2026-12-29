@@ -9,6 +9,7 @@ import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeBooks
 import app.moreader.support.FakeServer
+import app.moreader.support.stop
 import app.moreader.ui.reader.ReaderLoad
 import app.moreader.ui.reader.ReaderViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +21,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -53,7 +53,7 @@ class PositionQuestionTest {
     private var server: String? = null
 
     @Before fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(Dispatchers.Unconfined)
         books.add(1)
         fake.on("GET", "/api/v1/items/$item/progress") { FakeServer.jsonResponse(server ?: "null") }
         fake.on("PUT", "/api/v1/items/$item/progress") { request ->
@@ -79,7 +79,10 @@ class PositionQuestionTest {
             BookRepository(a.api, folder.newFolder("books"), {}, clock = { a.seconds }, downloads = a.downloads, progress = a.progress)
     }
 
+    private val models = mutableListOf<ReaderViewModel>()
+
     @After fun tearDown() {
+        stop(models)
         Dispatchers.resetMain()
         scope.cancel()
         a.close()
@@ -104,7 +107,7 @@ class PositionQuestionTest {
 
                 override suspend fun update(transform: (ReaderPrefs) -> ReaderPrefs) = Unit
             }
-        val vm = ReaderViewModel(repo, item, ItemKind.Epub, "Work 1", prefs, scope, saveDelayMs = 0)
+        val vm = ReaderViewModel(repo, item, ItemKind.Epub, "Work 1", prefs, scope, saveDelayMs = 0).also { models += it }
         runBlocking { withTimeout(10_000) { vm.load.first { it is ReaderLoad.Ready } } }
         return vm
     }

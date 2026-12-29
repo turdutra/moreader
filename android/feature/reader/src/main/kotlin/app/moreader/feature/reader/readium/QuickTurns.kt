@@ -28,6 +28,9 @@ internal class PageTurns(
  * from here to there is ours. A turn that begins during a slide starts from where that one was going, so quick taps lose no
  * page. Without those functions (another version of Readium) nothing changes. Swipes do not come through here.
  *
+ * Readium ends its own slide when it jumps somewhere (a link, a search result, the sentence that is read aloud); it does not
+ * know of this one, so [JUMPS] end it: the page that was jumped to must not slide away again.
+ *
  * Runs in the page before each turn, and does its work once per page.
  */
 internal object QuickTurns {
@@ -36,6 +39,9 @@ internal object QuickTurns {
 
     /** What Readium calls to turn a page. */
     val FUNCTIONS = listOf("scrollLeft", "scrollRight")
+
+    /** What Readium calls to go to a place in the chapter. */
+    val JUMPS = listOf("scrollToId", "scrollToLocator", "scrollToPosition", "scrollToStart", "scrollToEnd")
 
     val SCRIPT =
         """
@@ -46,14 +52,17 @@ internal object QuickTurns {
           readium.quickTurns = true;
           var frame = null;
           var target = null;
+          function stop() {
+            cancelAnimationFrame(frame);
+            target = null;
+          }
           function quick(turn) {
             return function (animated) {
               var page = document.scrollingElement;
               var from = page.scrollLeft;
               if (target !== null) {
-                cancelAnimationFrame(frame);
                 page.scrollLeft = target;
-                target = null;
+                stop();
               }
               var turned = turn.call(readium, false);
               var to = page.scrollLeft;
@@ -77,6 +86,14 @@ internal object QuickTurns {
           }
           readium.scrollLeft = quick(readium.scrollLeft);
           readium.scrollRight = quick(readium.scrollRight);
+          ${JUMPS.joinToString(",", "[", "]") { "\"$it\"" }}.forEach(function (name) {
+            var jump = readium[name];
+            if (typeof jump !== "function") return;
+            readium[name] = function () {
+              stop();
+              return jump.apply(readium, arguments);
+            };
+          });
         })();
         """.trimIndent()
 }

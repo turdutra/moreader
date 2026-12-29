@@ -417,4 +417,43 @@ class ComicOpeningTest {
         waves.json("/api/v1/works/21", work().replace("\"id\":20,\"title\":\"Vol. 2\"", "\"id\":21,\"title\":\"New\""))
         assertEquals("New", ready(open()).title)
     }
+
+    @Test fun `an item that is in another book than the phone knew is opened again as what it is, once`() {
+        account()
+        lookedAt()
+        readTo(37)
+        waves.json(
+            ITEM,
+            """{"id":200,"work_id":21,"work_title":"New","authors":[],"library_id":1,"kind":"comic","files_count":1,"missing":false}""",
+        )
+        // The old book is still there, without this comic.
+        waves.json(WORK, work().replace("\"id\":200,\"library_id\"", "\"id\":201,\"library_id\""))
+        val moved = work().replace("\"id\":20,\"title\":\"Vol. 2\"", "\"id\":21,\"title\":\"New\"")
+        waves.json("/api/v1/works/21", moved.replace("\"id\":5,\"name\":\"S\"", "\"id\":6,\"name\":\"T\""))
+        val vm = open()
+        assertEquals("Vol. 2", ready(vm).title)
+        vm.onPageShown()
+        val now = runBlocking { withTimeout(10_000) { vm.state.first { (it as? ComicLoadState.Ready)?.comic?.title == "New" } } }
+        assertEquals("at the same place", 37, (now as ComicLoadState.Ready).comic.startPage)
+        vm.onPageShown()
+        Thread.sleep(500)
+        assertEquals("New", ready(vm).title)
+        assertEquals("asked about once more, not for ever", 2, fake.requests.count { it.url.encodedPath == "/api/v1/works/21" })
+    }
+
+    @Test fun `the last page that was counted is not the end of a comic that has more`() {
+        account()
+        lookedAt(pages = 100) // before the file was replaced by a longer one
+        waves.json(WORK, work(pages = 100))
+        readTo(99)
+        val vm = open()
+        assertEquals(100, runBlocking { ready(vm).source.pages() }.size)
+        vm.onPage(100, 100)
+        vm.onPageShown() // the list of 180 comes
+        val saved = {
+            runBlocking { a.progress.local(200) }!!
+        }
+        runBlocking { withTimeout(10_000) { while (saved().percent >= 100.0 || saved().percent < 1) delay(20) } }
+        assertEquals("the next opening goes on here", 100, ComicViewModel.startPage(saved()))
+    }
 }

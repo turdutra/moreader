@@ -326,6 +326,23 @@ class SignedInRootTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp")
+    fun `a double tap on Back leaves the book, not the Library too`() {
+        show()
+        rule.waitForText("Dune")
+        rule.onNodeWithTag("work-1").performClick()
+        rule.waitForText("About Dune.")
+
+        rule.mainClock.autoAdvance = false
+        val arrow = rule.onNodeWithContentDescription(string(R.string.back))
+        arrow.performClick()
+        rule.mainClock.advanceTimeBy(60) // the page is still fading out
+        arrow.performClick()
+        rule.mainClock.autoAdvance = true
+        rule.waitForText("Emma")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
     fun `the comic that is being read is made ready while the Library shows, and a tap on a book ends it`() {
         val now = System.currentTimeMillis() / 1000
         fake.json(

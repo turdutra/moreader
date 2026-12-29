@@ -367,8 +367,9 @@ fun ShelfFilterContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         ) {
             SheetMenu(
-                // The account's default has no place for the rules of a saved filter.
-                canDefault = (options.canSaveDefault || onApply == null) && draft.rule == null && !draft.shelfGone,
+                // The account's default has no place for the rules of a saved filter, nor for a shelf the server does not
+                // know yet: without it the default would show more than was asked for.
+                canDefault = (options.canSaveDefault || onApply == null) && draft.rule == null && !draft.localOnly,
                 canSave = onApply != null && draft.asksServer && draft.rule == null && !draft.localOnly,
                 offline = offline,
                 onDefault = { onMakeDefault(draft.copy(savedFrom = false)) },

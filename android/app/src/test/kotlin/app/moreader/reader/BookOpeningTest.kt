@@ -21,11 +21,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -101,17 +104,18 @@ class BookOpeningTest {
     private fun file(id: Long) =
         """{"id":$id,"path":"D/Dune.epub","size":${book.size},"missing":false,"content_type":"application/epub+zip","content_url":"/x"}"""
 
-    private fun open(): ReaderLoad.Ready {
+    private fun open(visit: (suspend () -> BookPosition?)? = null): ReaderLoad.Ready {
         val prefs =
             object : ReaderPrefsStore {
                 override val prefs = MutableStateFlow(ReaderPrefs())
 
                 override suspend fun update(transform: (ReaderPrefs) -> ReaderPrefs) = Unit
             }
-        val repo = BookRepository(TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl), booksDir, {}, recentFiles = recent)
-        val vm = ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, scope).also { model = it }
+        val vm = ReaderViewModel(repository(), 5, ItemKind.Epub, "Dune", prefs, scope, visit = visit).also { model = it }
         return runBlocking { withTimeout(10_000) { vm.load.first { it is ReaderLoad.Ready } as ReaderLoad.Ready } }
     }
+
+    private fun repository() = BookRepository(TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl), booksDir, {}, recentFiles = recent)
 
     private fun told(id: Long) =
         recent.put(5, listOf(FileDto(id, "D/Dune.epub", book.size.toLong(), missing = false, "application/epub+zip", "/x")))
@@ -169,6 +173,54 @@ class BookOpeningTest {
             runBlocking { withTimeout(20_000) { vm.load.first { it is ReaderLoad.Ready && it.book.arriving == null } as ReaderLoad.Ready } }
         assertArrayEquals(changed, again.book.file.readBytes())
         assertEquals(0.93, vm.resumeAt(again.start)!!.totalProgression!!, 0.0)
+    }
+
+    @Test fun `a visit to a clipping that is over does not begin again when the book is fetched anew`() {
+        val parts = open(visit = { BookPosition("a.xhtml", totalProgression = 0.1) }).book.arriving!!
+        val vm = model!!
+        assertEquals("ch9.xhtml", vm.returnTo.value!!.href)
+        vm.userTurned()
+        vm.onPosition(BookPosition("a.xhtml", totalProgression = 0.2))
+        assertNull("reading on from the clipping ends it", vm.returnTo.value)
+        ranges.etag = "\"changed\""
+        parts.shown()
+        val again =
+            runBlocking { withTimeout(20_000) { vm.load.first { it is ReaderLoad.Ready && it.book.arriving == null } as ReaderLoad.Ready } }
+        assertEquals(0.2, vm.resumeAt(again.start)!!.totalProgression!!, 0.0)
+        assertNull("no way back to a place that was left", vm.returnTo.value)
+    }
+
+    @Test fun `books that are opened at the same moment leave each other's files alone`() {
+        val items = 5L..34L
+        for (id in items) {
+            fake.json("GET", "/api/v1/items/$id/files", """[${file(11)}]""")
+        }
+        val repo = repository()
+        repeat(4) {
+            runBlocking {
+                val books = items.map { id -> scope.async { repo.arrive(id, ItemKind.Epub, scope)!!.arriving!! } }.awaitAll()
+                val here = booksDir.list()!!.toSet()
+                assertEquals("each has its file", books.map { it.fileName }.toSet(), here)
+                items.forEachIndexed { n, id -> repo.leave(id, books[n]) }
+                withTimeout(10_000) { while (booksDir.list()!!.isNotEmpty()) delay(10) }
+            }
+        }
+    }
+
+    @Test fun `a reader that is left while the file is being made leaves nothing behind`() {
+        told(11)
+        val repo = repository()
+        repeat(40) { round ->
+            told(11)
+            runBlocking {
+                val reader = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val opening = reader.launch { repo.arrive(5, ItemKind.Epub, reader) }
+                if (round % 2 == 0) while (booksDir.list()!!.isEmpty() && opening.isActive) Thread.onSpinWait()
+                reader.coroutineContext.job.cancelAndJoin()
+                opening.join()
+            }
+        }
+        runBlocking { withTimeout(10_000) { while (booksDir.list()!!.isNotEmpty()) delay(10) } }
     }
 
     @Test fun `a book that is taken away while it is read closes, and nothing of it stays`() {

@@ -951,8 +951,14 @@ abstract class PersonalDao {
     @Query("DELETE FROM journal_works WHERE serverId = :serverId")
     abstract suspend fun deleteJournalWorks(serverId: Long)
 
-    /** What was cached from the server; what the user is typing (the drafts) and has not been told yet ("given_up") stays. */
-    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%' AND `key` != 'given_up'")
+    /**
+     * What was cached from the server. What the user is typing (the drafts) and has not been told yet ("given_up") stays, and
+     * what the server can do ("library_entries", "shelves"): without that the Library is the one of an older server.
+     */
+    @Query(
+        "DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%' " +
+            "AND `key` NOT IN ('given_up', 'library_entries', 'shelves')",
+    )
     abstract suspend fun deleteJournalCache(serverId: Long)
 
     @Query("DELETE FROM clippings WHERE deleted = 1 AND updatedAt < :before")

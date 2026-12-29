@@ -1,12 +1,12 @@
 package app.moreader.ahead
 
 import android.content.Context
+import android.util.Log
 import app.moreader.comic.ApiPageSource
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.comic.KnownComic
 import app.moreader.comic.KnownComics
 import app.moreader.data.api.ApiException
-import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
@@ -24,6 +24,7 @@ import coil3.decode.BlackholeDecoder
 import coil3.network.HttpException
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,7 +102,9 @@ class ContinueAhead(
 
     private val lock = Any()
     private var closed = false
-    private var running: Job? = null
+
+    /** More than one while a window that was turned makes room for the next. */
+    private val running = mutableSetOf<Job>()
 
     /**
      * Makes ready what [row] holds, for as long as it runs: while the Library is on screen. Cancelling it ends what is on its
@@ -113,27 +116,30 @@ class ContinueAhead(
         known: KnownComics,
     ) = withContext(Dispatchers.Default) {
         val job = currentCoroutineContext().job
-        val goes = synchronized(lock) { (!closed).also { if (it) running = job } }
+        val goes = synchronized(lock) { (!closed).also { if (it) running += job } }
         if (!goes) return@withContext
+        job.invokeOnCompletion { synchronized(lock) { running -= job } }
         val allowed = conditions.changes.onStart { emit(Unit) }.map { conditions.allowed() }
         combine(row.map(::recent), allowed, ::Pair).distinctUntilChanged().collectLatest { (books, may) ->
             try {
                 prepare(books, may, window, known)
-            } catch (_: IOException) {
-                // The server or the disk: a book that is not ready is opened as ever.
-            } catch (_: BadResponseException) {
-                // likewise
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The server, or a phone so full that nothing can be written down (which Room says with an exception of its
+                // own): a book that is not ready is opened as ever, and nobody asked for this.
+                Log.i("ContinueAhead", "not made ready: ${e.javaClass.simpleName}")
             }
         }
     }
 
     /** Signing out: nothing comes any more once this has returned. */
     suspend fun close() {
-        val job = synchronized(lock) {
+        val jobs = synchronized(lock) {
             closed = true
-            running
+            running.toList()
         }
-        job?.cancelAndJoin()
+        jobs.forEach { it.cancelAndJoin() }
     }
 
     /** From now on these are the reader's own pages. */

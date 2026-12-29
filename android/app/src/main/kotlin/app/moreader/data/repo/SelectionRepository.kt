@@ -22,6 +22,9 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
+ * What is selected must be what is listed: `storedOnly` where the list is the phone's own, because a change of a shelf has
+ * not reached the server (ADR 0036).
+ *
  * What "everything that matches" and "all volumes of these series" are (ADR 0028): asked of the server, else taken from
  * what is stored on the device.
  */
@@ -39,22 +42,21 @@ class SelectionRepository(
         query: String?,
         filter: LibraryFilter,
         sort: LibrarySort,
+        storedOnly: Boolean = false,
     ): List<Long> {
         val words = query.orEmpty()
         val source = local
         if (filter.onPhone && source != null) {
             return withContext(Dispatchers.Default) {
                 val order = sort.comparator
-                source
-                    .onThisPhone(filter.showHidden)
-                    .first()
-                    .matching(words, filter)
+                library
+                    .matchingOnPhone(source.onThisPhone(filter.showHidden).first(), words, filter)
                     .sortedWith { a, b -> order.compare(a.sorting, b.sorting) }
                     .map { it.id }
             }
         }
         val server =
-            orNull(filter) {
+            orNull(filter, storedOnly) {
                 // A shelf's own order is not one `/works/ids` has, and the order of the ids does not matter here.
                 val wire = sort.takeIf { it != LibrarySort.DEFAULT && it.key != SortKey.Shelf }?.wire
                 api.workIds(query, filter.serverFilter(), filter.showHidden, wire).ids
@@ -80,21 +82,19 @@ class SelectionRepository(
         query: String?,
         filter: LibraryFilter,
         sort: LibrarySort,
+        storedOnly: Boolean = false,
     ): List<Long> {
         val words = query.orEmpty()
         val source = local
         if (filter.onPhone && source != null) {
             return withContext(Dispatchers.Default) {
-                val here =
-                    source
-                        .onThisPhone(filter.showHidden)
-                        .first()
-                        .matching(words, filter, inSeriesName = true)
+                val all = source.onThisPhone(filter.showHidden).first()
+                val here = library.matchingOnPhone(all, words, filter, inSeriesName = true)
                 groupEntries(here.map { it.sorting }, sort).flatMap { it.bookIds }
             }
         }
         val server =
-            orNull(filter) {
+            orNull(filter, storedOnly) {
                 // A shelf's own order is not one `/works/ids` has, and the order of the ids does not matter here.
                 val wire = sort.takeIf { it != LibrarySort.DEFAULT && it.key != SortKey.Shelf }?.wire
                 api.libraryIds(query, filter.serverFilter(), filter.showHidden, wire).ids
@@ -117,14 +117,13 @@ class SelectionRepository(
         query: String?,
         filter: LibraryFilter,
         seriesId: Long,
+        storedOnly: Boolean = false,
     ): List<Long> {
         val source = local
         if (filter.onPhone && source != null) {
             return withContext(Dispatchers.Default) {
-                source
-                    .onThisPhone(filter.showHidden)
-                    .first()
-                    .matching(query.orEmpty(), filter, inSeriesName = true)
+                library
+                    .matchingOnPhone(source.onThisPhone(filter.showHidden).first(), query.orEmpty(), filter, inSeriesName = true)
                     .map { it.sorting }
                     .filter { it.seriesId == seriesId }
                     .sortedWith(READING_ORDER)
@@ -132,7 +131,7 @@ class SelectionRepository(
             }
         }
         val server =
-            orNull(filter) { api.libraryIds(query, filter.ofSeries(seriesId), filter.showHidden, null).ids }
+            orNull(filter, storedOnly) { api.libraryIds(query, filter.ofSeries(seriesId), filter.showHidden, null).ids }
                 ?: library.cachedSeriesBooks(query, filter, seriesId)
         val out = leftOut(filter)
         return server.filterNot { it in out }
@@ -264,13 +263,6 @@ class SelectionRepository(
         return ids.filterNot { it in out }
     }
 
-    /** What the stored library lists: what shows while a change of a shelf waits to be sent. */
-    suspend fun storedBooks(
-        query: String?,
-        filter: LibraryFilter,
-        sort: LibrarySort,
-    ): List<Long> = shownOf(library.cachedEntryIds(query, filter, sort), filter)
-
     /** Phone books cannot be hidden or put in a folder. */
     fun serverBooks(ids: Collection<Long>): List<Long> = ids.filterNot(PhoneIds::isPhone)
 
@@ -280,9 +272,10 @@ class SelectionRepository(
      */
     private suspend fun <T> orNull(
         filter: LibraryFilter? = null,
+        storedOnly: Boolean = false,
         block: suspend () -> T,
     ): T? =
-        if (filter?.localOnly == true) {
+        if (storedOnly || filter?.localOnly == true) {
             null
         } else {
             answered(block)

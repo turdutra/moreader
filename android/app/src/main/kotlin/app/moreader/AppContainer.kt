@@ -413,6 +413,8 @@ class AppContainer(
                 },
                 onUnauthorized = onUnauthorized,
             )
+        val filters =
+            AccountLibraryFilters(settings, api, database, session.serverId, libraries, admin = session.user.role == Role.Admin)
         val sync =
             SyncRepository(
                 api = api,
@@ -423,6 +425,8 @@ class AppContainer(
                 afterResync = {
                     downloads.verifyAccess()
                     downloads.checkForUpdates()
+                    // What there is to filter by went with the rest.
+                    quietly { filters.refresh() }
                 },
                 // What fails here (the disk, say) must not hold the resync back.
                 beforeResync = { quietly { downloads.checkDeleted() } },
@@ -521,15 +525,7 @@ class AppContainer(
                     booksDir = BookCache.dirFor(context.cacheDir, session.serverId),
                 ),
             settings = settings,
-            filters =
-                AccountLibraryFilters(
-                    settings,
-                    api,
-                    database,
-                    session.serverId,
-                    libraries,
-                    admin = session.user.role == Role.Admin,
-                ),
+            filters = filters,
         )
     }
 

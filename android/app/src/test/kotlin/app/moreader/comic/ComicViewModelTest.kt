@@ -10,6 +10,7 @@ import app.moreader.feature.comic.ReaderTheme
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
 import app.moreader.support.expectThrows
+import app.moreader.support.stop
 import app.moreader.ui.comic.ComicLoadState
 import app.moreader.ui.comic.ComicViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.JsonObject
@@ -47,9 +47,12 @@ class ComicViewModelTest {
     private val fake = FakeServer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    private val models = mutableListOf<ComicViewModel>()
+
+    @Before fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
 
     @After fun tearDown() {
+        stop(models)
         Dispatchers.resetMain()
         scope.cancel()
         fake.stop()
@@ -91,6 +94,7 @@ class ComicViewModelTest {
         fake.start()
         val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
         return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 }, visit = visit)
+            .also { models += it }
     }
 
     private lateinit var settings: ComicSettingsStore

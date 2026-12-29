@@ -262,8 +262,9 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
   (`firstImages`), and it must never save, send or mark anything.
 - **A book is opened once.** `ReaderBook` is a value: a screen that describes the same book again (a setting changed, a
   question came up) must not have it parsed and laid out from the start.
-- **A page turns in about 200 ms.** In an EPUB `QuickTurns` puts its slide around two functions of Readium's page script. After an
-  update of Readium look at `QuickTurnsTest`.
+- **A page turns in about 200 ms.** In an EPUB `QuickTurns` puts its slide around two functions of Readium's page script. Readium
+  does not know of that slide, so each of its functions that jumps must end it (`QuickTurns.JUMPS`). After an update of Readium look
+  at `QuickTurnsTest`.
 - **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
   and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
   side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
@@ -326,6 +327,13 @@ What keeps the app running and the user's data whole when something goes wrong, 
   token that got lost is not a sign-out and costs nobody their data (`TokenStore.cleared`). What was asked for a login is
   stored only while `SessionManager.isCurrent`.
 - **Lists are keyed by id**, and two rows with one id end the app: what comes in pages goes through `distinctBy`.
+- **A file with holes has the length of a whole one.** An `ArrivingBook` is written to the disk (`force`) before it gets the name
+  of a book, or a phone that goes dead leaves zeros that look like one. What the zip's directory says is believed only when all of
+  it fits together (`ZipIndex`); else all bytes are waited for, never the move of the file: whoever holds it waits for himself.
+- **What nobody asked for must not be heard of.** `ContinueAhead` catches everything: a full phone answers a write with an
+  exception of Room's, not with an `IOException`.
+- **What is selected is what is listed.** While a change of a shelf waits, the list is the phone's own; "Select all" and a series
+  card then ask the phone too (`SelectionSearch.shelf`). Otherwise "Hide" could reach a book that was not on screen.
 
 ## Release build and signing
 

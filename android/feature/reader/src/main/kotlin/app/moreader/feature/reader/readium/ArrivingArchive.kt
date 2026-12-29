@@ -30,8 +30,8 @@ import java.nio.ByteOrder
 
 /**
  * Where the entries of a zip are, each with everything up to where the next one begins, read from the directory at the end
- * of the file. Null when the zip is not a plain one (longer than 4 GB, something in front of it, a directory that contradicts itself): then nothing may be read
- * before all of it is there.
+ * of the file. Null when the zip is not a plain one (longer than 4 GB, something in front of it, entries that overlap, a
+ * directory that contradicts itself or is out of all proportion): then nothing may be read before all of it is there.
  */
 internal object ZipIndex {
     private const val END_BYTES = 22
@@ -45,6 +45,12 @@ internal object ZipIndex {
     private const val END_MAGIC = 0x06054b50
     private const val ENTRY_MAGIC = 0x02014b50
     private const val ENTRY_BYTES = 46
+
+    /** In front of an entry's bytes, before its name. */
+    private const val HEADER_BYTES = 30
+
+    /** It is held in memory: the directory of 10,000 files takes about 1 MB. */
+    private const val LONGEST_DIRECTORY_BYTES = 8L * 1024 * 1024
 
     /** Reads the directory, waiting for the parts of the file it is in. @throws IOException */
     suspend fun read(arriving: ArrivingFile): Map<String, Span>? =
@@ -74,7 +80,7 @@ internal object ZipIndex {
                 val length = tail.getInt(at + 12).toLong() and 0xFFFFFFFFL
                 val offset = tail.getInt(at + 16).toLong() and 0xFFFFFFFFL
                 // The numbers a zip64 has here, or bytes in front of the zip that its own offsets do not know of.
-                if (count == 0xFFFF || offset + length != end) return@use null
+                if (count == 0xFFFF || offset + length != end || length > LONGEST_DIRECTORY_BYTES) return@use null
                 arriving.await(Span(offset, end))
                 entries(file.bytes(offset, end), count, directory = offset)
             }
@@ -105,20 +111,28 @@ internal object ZipIndex {
         count: Int,
         directory: Long,
     ): Map<String, Span>? {
-        val starts = ArrayList<Pair<String, Long>>(count)
+        val starts = ArrayList<Pair<String, Long>>()
+        // Where the bytes of an entry end at the earliest, by where it starts.
+        val ends = HashMap<Long, Long>()
         var at = 0
         repeat(count) {
             if (at + ENTRY_BYTES > records.limit() || records.getInt(at) != ENTRY_MAGIC) return null
+            val packed = records.getInt(at + 20).toLong() and 0xFFFFFFFFL
             val name = records.getShort(at + 28).toInt() and 0xFFFF
             val extra = records.getShort(at + 30).toInt() and 0xFFFF
             val comment = records.getShort(at + 32).toInt() and 0xFFFF
             val start = records.getInt(at + 42).toLong() and 0xFFFFFFFFL
             if (at + ENTRY_BYTES + name > records.limit() || start >= directory) return null
             starts += String(records.array(), at + ENTRY_BYTES, name, Charsets.UTF_8) to start
+            ends.merge(start, start + HEADER_BYTES + name + packed) { a, b -> maxOf(a, b) }
             at += ENTRY_BYTES + name + extra + comment
         }
+        // More of them than were counted: whoever opens the archive may find those too.
+        if (at != records.limit()) return null
         val order = starts.map { it.second }.distinct().sorted()
         val next = order.zip(order.drop(1) + directory).toMap()
+        // An entry that goes on where another one begins would be read before its last bytes are there.
+        if (ends.any { (start, until) -> until > next.getValue(start) }) return null
         // Two entries of one name: which of them is meant is the archive's business, not ours.
         if (starts.distinctBy { it.first }.size != starts.size) return null
         return starts.associate { (name, start) -> name to Span(start, next.getValue(start)) }
@@ -138,6 +152,7 @@ object EpubAhead {
 
     /** Style sheets, contents and fonts: more than this is not what one page needs. */
     private const val MOST_BYTES = 1536L * 1024
+    private const val MOST_FILES = 64
     private const val NOT_NEEDED = 9
     private val NAVIGATION = Regex("nav|toc|contents")
     private val FONTS = listOf(".ttf", ".otf", ".woff", ".woff2")
@@ -174,6 +189,7 @@ object EpubAhead {
         val spans = mutableListOf<Span>()
         first?.let(index::get)?.let { spans += it }
         for ((name, span) in index.entries.filter { rank(it.key) < NOT_NEEDED }.sortedBy { rank(it.key) }) {
+            if (spans.size == MOST_FILES) break
             if (name == first || span.length > room) continue
             spans += span
             room -= span.length
@@ -257,9 +273,13 @@ private class ArrivingContainer(
         inner.close()
     }
 
+    /**
+     * For an entry that is not in [index] all bytes are waited for. Not [ArrivingFile.awaitAll], which returns when the book is
+     * where it stays: while the archive is being recognised nobody can move it.
+     */
     private suspend fun arrived(span: Span?) =
         supervisorScope {
-            val coming = async { if (span == null) arriving.awaitAll() else arriving.await(span) }
+            val coming = async { arriving.await(span ?: Span(0, arriving.size)) }
             select {
                 coming.onAwait {}
                 closed.onAwait {

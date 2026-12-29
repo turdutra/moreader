@@ -40,6 +40,7 @@ fun ReadStatus.label(): String =
 fun LoadError.message(): String =
     when (this) {
         LoadError.Offline -> LocalServerProblem.current?.message() ?: stringResource(R.string.error_offline)
+        LoadError.NoSpace -> stringResource(R.string.download_error_no_space)
         is LoadError.CleartextBlocked -> stringResource(R.string.error_blocked, hostKey)
         LoadError.SessionExpired -> stringResource(R.string.error_session_expired)
         LoadError.NoFiles -> stringResource(R.string.error_no_files)

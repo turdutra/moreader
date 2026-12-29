@@ -27,6 +27,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -34,6 +35,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -64,6 +66,7 @@ class ArrivingBookTest {
 
     private fun book(
         size: Long = bytes.size.toLong(),
+        toDisk: (RandomAccessFile) -> Unit = { it.channel.force(true) },
         finish: suspend (File, String) -> File = { done, etag ->
             tag = etag
             assertTrue(done.renameTo(target))
@@ -80,13 +83,14 @@ class ArrivingBookTest {
             finish,
             pausesMs = listOf(50, 100),
             chunkBytes = 400_000,
+            toDisk = toDisk,
         )
     }
 
     private suspend fun ArrivingBook.read(span: Span): ByteArray {
         await(span)
         return withFile { file ->
-            java.io.RandomAccessFile(file, "r").use {
+            RandomAccessFile(file, "r").use {
                 it.seek(span.from)
                 ByteArray(span.length.toInt()).also(it::readFully)
             }
@@ -251,6 +255,63 @@ class ArrivingBookTest {
             book.shown()
             expectThrows<IOException> { book.awaitAll() }
             assertEquals("no space", book.failure.value!!.message)
+        }
+
+    @Test fun `a request that fails for bytes another one has brought meanwhile ends nothing`() =
+        test {
+            val late = CountDownLatch(1)
+            ranges.before = { if (ranges.asked.size == 1) late.await(20, TimeUnit.SECONDS) }
+            val book = book()
+            book.request(listOf(Span(100_000, 110_000)))
+            while (ranges.asked.isEmpty()) delay(10)
+            // The small gap that is on its way is fetched along with what is around it.
+            book.await(Span(0, 200_000))
+            ranges.answers += FakeServer.jsonResponse("""{"error":"busy","message":"later"}""", 503)
+            late.countDown()
+            delay(500)
+            assertTrue("it was answered", ranges.answers.isEmpty())
+            assertNull("before the first page, where a failure ends the opening", book.failure.value)
+            book.shown()
+            book.awaitAll()
+            assertArrayEquals(bytes, target.readBytes())
+        }
+
+    @Test fun `a book is on the disk before it is one, and a disk that does not take it says so`() =
+        test {
+            var kept = false
+            val order = mutableListOf<String>()
+            val book =
+                book(toDisk = { file ->
+                    assertEquals(bytes.size.toLong(), file.length())
+                    order += "disk"
+                }) { done, _ ->
+                    order += "book"
+                    done.also { kept = true }
+                }
+            book.shown()
+            book.awaitAll()
+            assertEquals(listOf("disk", "book"), order)
+            assertTrue(kept)
+
+            val full = book(toDisk = { throw IOException("no space") }) { _, _ -> throw AssertionError("not a book") }
+            full.shown()
+            expectThrows<NotArrivingException> { full.awaitAll() }
+            assertEquals(
+                "no space",
+                full.failure.value!!
+                    .cause!!
+                    .message,
+            )
+        }
+
+    @Test fun `a file that is shorter by now is another file`() =
+        test {
+            val book = book()
+            book.await(Span(0, 1_000))
+            book.shown()
+            repeat(20) { ranges.answers += FakeServer.jsonResponse("""{"error":"range_not_satisfiable","message":"No."}""", 416) }
+            expectThrows<NotArrivingException> { book.awaitAll() }
+            assertTrue("${book.failure.value}", book.failure.value is BookChangedException)
         }
 
     @Test fun `spans are joined where they touch, and the gaps between them are what is missing`() {
