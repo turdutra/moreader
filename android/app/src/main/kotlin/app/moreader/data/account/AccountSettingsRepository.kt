@@ -40,6 +40,8 @@ data class SettingsChange(
     val dictionaries: List<String>? = null,
     val setupDone: Boolean? = null,
     val libraryFilter: LibraryFilter? = null,
+    /** The server has shelves: the filter says its shelves and tags, also when there are none. */
+    val shelved: Boolean = false,
     val librarySort: String? = null,
 ) {
     /** The body of `PATCH /me/settings`: only what changes. */
@@ -51,7 +53,7 @@ data class SettingsChange(
             dictionaries?.let { list -> put("dictionaries", JsonArray(list.map(::JsonPrimitive))) }
             setupDone?.let { put("setup_done", JsonPrimitive(it)) }
             librarySort?.let { put("library_sort", JsonPrimitive(it)) }
-            libraryFilter?.let { put("library_filter", ApiJson.encodeToJsonElement(LibraryFilterDto.serializer(), it.toDto())) }
+            libraryFilter?.let { put("library_filter", ApiJson.encodeToJsonElement(LibraryFilterDto.serializer(), it.toDto(shelved))) }
         }
 
     fun applyTo(settings: AccountSettingsDto) =
@@ -61,7 +63,7 @@ data class SettingsChange(
             translationTarget = translationTarget ?: settings.translationTarget,
             dictionaries = dictionaries ?: settings.dictionaries,
             setupDone = setupDone ?: settings.setupDone,
-            libraryFilter = libraryFilter?.toDto() ?: settings.libraryFilter,
+            libraryFilter = libraryFilter?.toDto(shelved) ?: settings.libraryFilter,
             librarySort = librarySort ?: settings.librarySort,
         )
 }

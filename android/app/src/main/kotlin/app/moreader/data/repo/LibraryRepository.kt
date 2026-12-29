@@ -24,10 +24,13 @@ import app.moreader.data.db.WorkEntity
 import app.moreader.data.db.WorkKeys
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadState
+import app.moreader.data.library.KeptAnswer
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.LibraryGroup
 import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.Membership
 import app.moreader.data.library.READING_ORDER
+import app.moreader.data.library.SavedRule
 import app.moreader.data.library.SortKey
 import app.moreader.data.library.SortValues
 import app.moreader.data.library.groupEntries
@@ -65,6 +68,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -112,6 +116,8 @@ class LibraryRepository(
         /** Unticked libraries: their books are filtered out here too (offline, or before the server knows). */
         hiddenLibraries: Set<Long> = emptySet(),
         sort: LibrarySort = LibrarySort.DEFAULT,
+        /** List what is stored and do not ask: the server has not heard of a change the filter looks at. */
+        storedOnly: Boolean = false,
     ): Flow<PagingData<WorkSummary>> {
         // An older server is never asked for an order it does not have; by title is what it does unasked.
         val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
@@ -123,6 +129,7 @@ class LibraryRepository(
             totalOf = { it.total },
             join = { all, next -> all.copy(total = next.total, items = all.items + next.items) },
             storedList = { storedWorks(query, filter, sort) },
+            storedOnly = storedOnly || filter.localOnly,
         ) { cacheOnly, first, known, onOffline, onLoaded ->
             WorksPagingSource(
                 api,
@@ -159,6 +166,7 @@ class LibraryRepository(
         filter: LibraryFilter = LibraryFilter.NONE,
         hiddenLibraries: Set<Long> = emptySet(),
         sort: LibrarySort = LibrarySort.DEFAULT,
+        storedOnly: Boolean = false,
     ): Flow<PagingData<LibraryCard>> =
         channelFlow {
             val wire = sort.takeIf { it != LibrarySort.DEFAULT }?.wire
@@ -172,6 +180,7 @@ class LibraryRepository(
                 totalOf = { it.total },
                 join = { all, next -> all.copy(total = next.total, items = all.items + next.items) },
                 storedList = { storedEntries(query, filter, sort) },
+                storedOnly = storedOnly || filter.localOnly,
             ) { cacheOnly, first, known, onOffline, onLoaded ->
                 CardPagingSource(
                     fetch = { offset, limit ->
@@ -302,6 +311,7 @@ class LibraryRepository(
         totalOf: (P) -> Long,
         join: (P, P) -> P,
         storedList: suspend () -> StoredList<T>,
+        storedOnly: Boolean,
         source: (
             cacheOnly: Boolean,
             first: () -> P?,
@@ -352,6 +362,10 @@ class LibraryRepository(
         }
         return channelFlow {
             val stored = storedList()
+            if (storedOnly) {
+                pager(cacheOnly = true, known = stored).collect { send(it) }
+                return@channelFlow
+            }
             if (stored.keys.isEmpty()) {
                 pager().collect { send(it) }
                 return@channelFlow
@@ -653,6 +667,10 @@ class LibraryRepository(
                 return@flow
             }
             val stored = cachedSeriesBooks(null, filter, seriesId)
+            if (filter.localOnly) {
+                emit(stored.toSet())
+                return@flow
+            }
             // With nothing stored of it, everything shows until the server says.
             emit(stored.takeIf { it.isNotEmpty() }?.toSet())
             try {
@@ -736,9 +754,10 @@ class LibraryRepository(
         val rows = dao.rawWorkKeys(sql)
         if (!filter.asksServer) return rows
         val statuses = statusesOf(personal.allReadsWithRemoved(session.serverId))
+        val member = Membership.load(db, session.serverId, filter)
         // "On this phone" is not a question for the cache: those books are listed from their downloads.
         val here = filter.copy(onPhone = false, showHidden = true)
-        return rows.filter { here.matches(it.facts(statuses)) }
+        return rows.filter { here.matches(member.add(it.facts(statuses), it.id)) }
     }
 
     /** The ids of the stored books the search and [filter] leave, in [sort]'s order. */
@@ -770,6 +789,7 @@ class LibraryRepository(
         filter: LibraryFilter,
         hiddenLibraries: Set<Long> = emptySet(),
     ): MatchingWorks {
+        if (filter.localOnly) return cachedMatching(filter)
         val excluded = if (filter.showHidden) emptySet() else hiddenLibraries
         return try {
             val found = mutableListOf<Pair<Long, Long?>>()
@@ -795,6 +815,92 @@ class LibraryRepository(
 
     private suspend fun cachedMatching(filter: LibraryFilter) =
         withContext(Dispatchers.Default) { MatchingWorks.of(storedKeys(null, filter).map { it.id to it.seriesId }) }
+
+    /** What [filter] asks that a book's row does not say, as far as the phone knows it (ADR 0036). */
+    suspend fun membership(filter: LibraryFilter): Membership =
+        withContext(Dispatchers.Default) { Membership.load(db, session.serverId, filter) }
+
+    /**
+     * Asks which books have each of [tags] and are in [rule], and keeps the answers, so that the filter says the same
+     * without the server. True when one of them was not known or has changed. Silent when the server cannot be asked.
+     */
+    suspend fun keepAnswers(
+        tags: Set<String>,
+        rule: SavedRule? = null,
+    ): Boolean {
+        var changed = false
+
+        suspend fun keep(
+            key: String,
+            filter: JsonObject,
+        ) {
+            val ids = api.libraryIds(null, filter, includeHidden = true, sort = null).ids
+            if (KeptAnswer.read(db, session.serverId, key)?.ids?.toSet() != ids.toSet()) changed = true
+            // Written each time: how old it is says which pages of books are newer.
+            db.journal().upsertCache(KeptAnswer(clock(), ids).row(session.serverId, key))
+        }
+        try {
+            for (tag in tags.take(MAX_KEPT_TAGS)) keep(KeptAnswer.tagKey(tag), LibraryFilter(tags = setOf(tag)).serverFilter()!!)
+            if (rule != null) {
+                val filter = runCatching { ApiJson.parseToJsonElement(rule.json) as JsonObject }.getOrNull()
+                if (filter != null) keep(KeptAnswer.ruleKey(rule.id), filter)
+            }
+        } catch (e: ApiException) {
+            if (e.isUnauthorized) onUnauthorized()
+        } catch (_: IOException) {
+            // offline: what was kept will do
+        } catch (_: BadResponseException) {
+            // likewise
+        }
+        return changed
+    }
+
+    /**
+     * The books [filter] and [query] leave, in the order of its one shelf (`sort=shelf`), from the server; null when it
+     * cannot say.
+     */
+    suspend fun shelfOrderIds(
+        query: String?,
+        filter: LibraryFilter,
+    ): List<Long>? =
+        if (filter.localOnly) {
+            null
+        } else {
+            try {
+                api.libraryIds(query, filter.serverFilter(), filter.showHidden, LibrarySort(SortKey.Shelf).wire).ids
+            } catch (e: ApiException) {
+                if (e.isUnauthorized) onUnauthorized()
+                null
+            } catch (_: IOException) {
+                null
+            } catch (_: BadResponseException) {
+                null
+            }
+        }
+
+    /** Corrects the genres and tags of a book, or hands them back ([asFound]). Online only. */
+    suspend fun correctAbout(
+        workId: Long,
+        genres: List<String>?,
+        tags: List<String>?,
+        asFound: Boolean,
+    ) = guardedValue {
+        val fields =
+            buildJsonObject {
+                genres?.let { put("genres", buildJsonArray { it.forEach { g -> add(g) } }) }
+                tags?.let { put("tags", buildJsonArray { it.forEach { t -> add(t) } }) }
+                if (asFound) {
+                    put(
+                        "unlock",
+                        buildJsonArray {
+                            add("genres")
+                            add("tags")
+                        },
+                    )
+                }
+            }
+        save(api.updateWorkAbout(workId, fields))
+    }
 
     fun continueReading(): Flow<List<ContinueItem>> = dao.observeContinue(session.serverId).map { list -> list.map(mappers::toModel) }
 
@@ -1004,6 +1110,9 @@ class LibraryRepository(
 
         /** Sets the stored list of cards apart from the one of books. */
         private const val ENTRIES = "entries"
+
+        /** How many tags are asked about at once. */
+        const val MAX_KEPT_TAGS = 10
 
         /** Series in one question for their books: the server's filter takes 50 in a group. */
         private const val SERIES_PART = 40

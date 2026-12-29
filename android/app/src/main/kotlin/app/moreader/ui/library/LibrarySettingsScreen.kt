@@ -91,7 +91,7 @@ fun LibrarySettingsScreen(
                     Text(sortLabel(sort) + "  ▾")
                 }
                 DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                    SortKey.entries.forEach { key ->
+                    SortKey.entries.filter { it != SortKey.Shelf }.forEach { key ->
                         DropdownMenuItem(
                             text = { Text(sortName(key)) },
                             trailingIcon = if (key == sort.key) ({ Text(if (sort.descending) "↓" else "↑") }) else null,

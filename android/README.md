@@ -61,6 +61,8 @@ What works now:
   appears under the space used only when something stops downloads (waiting for Wi-Fi, storage full, the app restricted in the background). "After finishing a book" asks (default), removes (with Undo) or keeps
   the download. A book open in a reader or loaded in the player is removed only when it is closed (ADR 0015,
   amendment 2).
+- **Shelves (ADR 0036)**, with a server that says `features.shelves`; see "Shelves and one filter" below. An older server
+  keeps what the next point says.
 - **Folders and hiding (ADR 0014).** A Folders tab (tree, reading lists in order, create, rename, move, delete), "Folders"
   and "Hide / Unhide" on a work, "Show hidden" in the Library's filter, and a star in the comic reader that bookmarks the
   current page (a list of the bookmarks opens from the top bar). All of it works offline.
@@ -113,6 +115,28 @@ What works now:
 **Not tested without a device:** swipe detection over the Readium and foliate views (what ends a visit), the quote
 being scrolled to and marked for a moment, the crop frame under a real finger, long press against the pinch and swipe
 gestures of a comic page, `PdfRenderer` on real PDFs, moments on a real player, the filter sheet on a real screen.
+
+## Shelves and one filter (ADR 0036)
+
+With `features.shelves` the Library is one list without tabs, and the Filter button one list too
+(`ui/library/ShelfFilterSheet.kt`). Without it everything above about Folders, Series and the six formats still applies;
+that code (`ui/folders`, `FilterSheetContent`, the folder dialogs) goes once no such server is left to support.
+
+- **Shelves** are the normal folders of ADR 0014 (`data/library/ShelfLibrary.kt`; tables, outbox and sync unchanged, no
+  Room migration). A folder inside another is shown by its path, and renaming it takes it to the top. Deleting a shelf
+  deletes no other: the folders inside move to the top, and the one queued change moves them on the server before it
+  deletes (`COLLECTION_DELETE` with `keep_inside`), so that a refused or failed move keeps the delete back.
+- **Saved filters** are smart folders. Saving one needs the server; applying, renaming and deleting do not.
+- **Without the server** shelves are answered from Room. The server's book lists carry no tags, so for the tags and saved
+  filters that are filtered by the app keeps the server's answer to "which books are these" (`data/library/Membership.kt`,
+  in `journal_cache`), refreshed when the Library starts, when the server comes back and on pull to refresh; a page of a
+  book asked for later says its tags itself. A tag that was never asked about shows "Some books could not be checked".
+- While a change of a shelf waits to be sent, a list filtered by shelves is the stored one.
+- **"Download all"** is in the Library's ⋮ while the filter has exactly one shelf (`SelectionViewModel.downloadShelf`):
+  the books shown, in the shelf's order, through the same `DownloadRequester` as a series. Off without the server.
+- **"My order"** (`ShelfOrderList.kt`): the filter has one shelf and it is a reading list. Books move only while nothing
+  else narrows the list.
+- The few shelves and genres a closed group shows are counted on the phone (`LibraryViewStore.useCounts`).
 
 ## Books from the phone (ADR 0024)
 

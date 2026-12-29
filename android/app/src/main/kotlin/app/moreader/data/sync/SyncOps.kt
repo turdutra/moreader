@@ -136,6 +136,8 @@ data class CollectionUpdateOp(
 @Serializable
 data class CollectionIdOp(
     @SerialName("collection_id") val collectionId: Long,
+    /** A shelf is deleted (ADR 0036): the folders inside it move to the top first, and nothing else goes with it. */
+    @SerialName("keep_inside") val keepInside: Boolean = false,
 )
 
 @Serializable

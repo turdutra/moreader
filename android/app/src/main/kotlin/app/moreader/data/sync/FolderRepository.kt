@@ -47,6 +47,22 @@ data class Folder(
     val filterJson: String? = null,
 )
 
+/** "Fiction / Fantasy": a folder by the names on its way from the top. A circle ends where it closes. */
+fun folderPath(
+    id: Long,
+    name: (Long) -> String?,
+    parent: (Long) -> Long?,
+): String {
+    val names = ArrayList<String>()
+    val seen = HashSet<Long>()
+    var at: Long? = id
+    while (at != null && seen.add(at)) {
+        names += name(at) ?: break
+        at = parent(at)
+    }
+    return names.asReversed().joinToString(" / ")
+}
+
 /** What went wrong with a folder change the app can refuse on its own. */
 class FolderException(
     message: String,
@@ -197,6 +213,48 @@ class FolderRepository(
         id: Long,
         name: String,
     ) = update(id, "name", JsonPrimitive(cleanName(name))) { it.copy(name = cleanName(name)) }
+
+    /**
+     * Renames a shelf (ADR 0036): a folder inside another is shown by its path, and a new name is its own, at the top of
+     * the tree.
+     */
+    suspend fun renameShelf(
+        id: Long,
+        name: String,
+    ): Unit =
+        writer.together {
+            rename(id, name)
+            if (live(id).parentId != null) move(id, null)
+        }
+
+    /**
+     * Deletes one shelf and no other (ADR 0036): the folders inside it move to the top here, and the one change that is
+     * queued moves them on the server before it deletes ([CollectionIdOp.keepInside]). Its books stay on their row, for
+     * the server to say when it is done, so that a refusal brings the shelf back with them.
+     */
+    suspend fun deleteShelf(id: Long): Unit =
+        writer.together {
+            val top = live(id)
+            val now = clock()
+            for (inner in personal.collections(serverId).filter { it.parentId == top.id && it.id != top.id && !it.deleted }) {
+                personal.upsertCollection(inner.copy(parentId = null, updatedAt = now))
+            }
+            personal.upsertCollection(top.copy(deleted = true, updatedAt = now))
+            writer.queue(OutboxKinds.COLLECTION_DELETE, CollectionIdOp.serializer(), CollectionIdOp(top.id, keepInside = true))
+        }
+
+    /** A new shelf with [workIds] on it: usable at once, also without the server. */
+    suspend fun createShelf(
+        name: String,
+        workIds: List<Long> = emptyList(),
+    ): Long {
+        val id = create(name, parentId = null)
+        if (workIds.isNotEmpty()) addWorks(id, workIds)
+        return id
+    }
+
+    /** The id the server gave each shelf made here while the app runs. */
+    val createdIds: Flow<Map<Long, Long>> get() = created
 
     suspend fun setOrdered(
         id: Long,
@@ -403,7 +461,7 @@ class FolderRepository(
     private fun cleanName(name: String): String {
         val clean = name.trim()
         if (clean.isEmpty() ||
-            clean.length > 200
+            clean.length > MAX_NAME
         ) {
             throw FolderException("A folder name is 1 to 200 characters.", R.string.folder_refused_name)
         }
@@ -425,6 +483,7 @@ class FolderRepository(
 
     companion object {
         const val MAX_DEPTH = 8
+        const val MAX_NAME = 200
         private const val PAGE = 200
         private const val QUERY_PART = 900
     }

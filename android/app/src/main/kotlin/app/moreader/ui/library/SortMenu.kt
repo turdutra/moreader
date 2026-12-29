@@ -39,6 +39,7 @@ fun sortName(key: SortKey): String =
             SortKey.Published -> R.string.sort_published
             SortKey.Series -> R.string.sort_series
             SortKey.Rating -> R.string.sort_rating
+            SortKey.Shelf -> R.string.sort_my_order
         },
     )
 
@@ -54,7 +55,8 @@ private fun seriesSortName(key: SeriesSortKey): String =
 
 /** "Title ↑": the order in words, with its direction. */
 @Composable
-fun sortLabel(sort: LibrarySort): String = sortName(sort.key) + " " + arrow(sort.descending)
+fun sortLabel(sort: LibrarySort): String =
+    if (sort.key == SortKey.Shelf) sortName(sort.key) else sortName(sort.key) + " " + arrow(sort.descending)
 
 private fun arrow(descending: Boolean) = if (descending) "↓" else "↑"
 
@@ -65,16 +67,18 @@ fun SortButton(
     newServer: Boolean,
     onChoose: (SortKey) -> Unit,
     onUseAsDefault: () -> Unit,
+    /** The filter is one reading list: its own order is offered too (ADR 0036). */
+    myOrder: Boolean = false,
 ) {
-    val choices = SortKey.entries.filter { newServer || it.old }
+    val choices = SortKey.entries.filter { if (it == SortKey.Shelf) myOrder else newServer || it.old }
     Menu { close ->
         choices.forEach { key ->
-            Choice(sortName(key), key == sort.key, sort.descending, SortTags.choice(key.wire)) {
+            Choice(sortName(key), key == sort.key, sort.descending.takeIf { key != SortKey.Shelf }, SortTags.choice(key.wire)) {
                 close()
                 onChoose(key)
             }
         }
-        if (newServer) {
+        if (newServer && sort.key != SortKey.Shelf) {
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.sort_use_as_default)) },
@@ -119,13 +123,14 @@ private fun Menu(content: @Composable (close: () -> Unit) -> Unit) {
 private fun Choice(
     label: String,
     active: Boolean,
-    descending: Boolean,
+    /** Null: an order that has no direction. */
+    descending: Boolean?,
     tag: String,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
         text = { Text(label) },
-        trailingIcon = if (active) ({ Text(arrow(descending)) }) else null,
+        trailingIcon = if (active && descending != null) ({ Text(arrow(descending)) }) else null,
         onClick = onClick,
         modifier = Modifier.testTag(tag),
     )

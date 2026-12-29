@@ -1,6 +1,12 @@
 # Progress
 
 ## Done
+- 2026-12-29: shelves and one filter, Android (ADR 0036, on `feature/shelves-android`; no Room migration): with
+  `features.shelves` the Library is one list; shelves on a book's page, in the selection menu and in the Filter sheet;
+  "My order"; genres and tags corrected on a book's page; Ebook on cards. Older servers keep the old screens. The unit
+  tests of the areas touched and ktlint pass; the full suite and Android lint are left to CI; not run on a device. Open:
+  book lists carry no tags, so a tag never filtered by cannot be fully answered offline (the server would have to send
+  `tags` with each book). A shelf has "Download all" in the Library's ⋮ menu.
 - 2026-12-29: shelves, web client (ADR 0036, on `feature/shelves-web`): the Library is one list, the Folders view and
   tree are gone, the Filter dialog is one list (saved filters, shelves, status, format as Ebook/Audiobook/Comic, genre,
   tags, language, location), a book's page has shelves and correctable genres and tags, "My order" for a reading list,

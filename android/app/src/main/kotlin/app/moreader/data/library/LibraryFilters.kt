@@ -12,17 +12,45 @@ import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.MyLibrary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import java.io.IOException
 
 /** A genre to choose, and how many books have it. */
 data class GenreCount(
     val slug: String,
     val count: Long,
+)
+
+/** A tag to choose, and how many books have it. */
+data class TagChoice(
+    val tag: String,
+    val count: Long,
+)
+
+/** A shelf as the filter and the book pages offer it (ADR 0036); [name] is its path. */
+data class ShelfChoice(
+    val id: Long,
+    val name: String,
+    val count: Int,
+    /** A reading list: it keeps an order. */
+    val ordered: Boolean = false,
+    /** The folder it is inside, if it is: it is then shown by its path. */
+    val parentId: Long? = null,
+)
+
+/** A smart folder: a filter kept under a name. */
+data class SavedFilter(
+    val id: Long,
+    val name: String,
+    val json: String,
 )
 
 /** What the filter sheet offers. */
@@ -36,7 +64,23 @@ data class FilterOptions(
     val canSaveDefault: Boolean = false,
     /** The server knows every sort and filters and keeps a default sort (an older one does not). */
     val newServer: Boolean = false,
-)
+    /** The server has shelves and one filter (ADR 0036). */
+    val shelved: Boolean = false,
+    val shelves: List<ShelfChoice> = emptyList(),
+    val saved: List<SavedFilter> = emptyList(),
+    /** The tags of most books. */
+    val tags: List<TagChoice> = emptyList(),
+    /** How often this reader filtered by each shelf and genre on this phone, by [useKey]. */
+    val uses: Map<String, Int> = emptyMap(),
+) {
+    fun shelfName(id: Long): String = shelves.firstOrNull { it.id == id }?.name ?: "#$id"
+
+    companion object {
+        fun useKey(shelf: Long) = "shelf:$shelf"
+
+        fun useKey(genre: String) = "genre:$genre"
+    }
+}
 
 /** The account's default filter and what there is to filter by. Nothing here waits for the network but [refresh]. */
 interface LibraryFilters {
@@ -54,6 +98,12 @@ interface LibraryFilters {
     val entries: Flow<Boolean?> get() = flowOf(false)
 
     suspend fun save(filter: LibraryFilter)
+
+    /** Whether the server has shelves (ADR 0036); null until it has said. Kept for offline. */
+    val shelved: Flow<Boolean?> get() = flowOf(false)
+
+    /** The tags that contain [query]: as the server says, else among those the phone knows. */
+    suspend fun findTags(query: String): List<TagChoice> = emptyList()
 
     /** Asks the server for what there is to choose; silent when it cannot. */
     suspend fun refresh()
@@ -82,7 +132,14 @@ class AccountLibraryFilters(
 
     override suspend fun saveSort(sort: LibrarySort) = settings.save(SettingsChange(librarySort = sort.wire))
 
-    override val options: Flow<FilterOptions> =
+    override val shelved: Flow<Boolean?> =
+        db
+            .journal()
+            .observeCache(serverId, SHELVES_KEY)
+            .map { it?.json?.toBooleanStrictOrNull() }
+            .distinctUntilChanged()
+
+    private val basics: Flow<FilterOptions> =
         combine(
             answered,
             db.library().observeGenres(serverId),
@@ -98,10 +155,50 @@ class AccountLibraryFilters(
                 mayIdentify = admin || mayIdentify,
                 canSaveDefault = server != null,
                 newServer = server != null,
+                tags = server?.tags?.map { TagChoice(it.tag, it.count) }.orEmpty(),
             )
         }
 
-    override suspend fun save(filter: LibraryFilter) = settings.save(SettingsChange(libraryFilter = filter.copy(onPhone = false)))
+    override val options: Flow<FilterOptions> =
+        combine(basics, shelved) { options, has ->
+            if (has != true) {
+                options
+            } else {
+                options.copy(shelved = true, tags = options.tags.ifEmpty { knownTags() })
+            }
+        }
+
+    /** The tags of the books whose page was opened: what there is without the server's list. */
+    private suspend fun knownTags(): List<TagChoice> =
+        withContext(Dispatchers.Default) {
+            val strings = ListSerializer(String.serializer())
+            val names = HashMap<String, String>()
+            val counts = HashMap<String, Long>()
+            for (row in db.journal().detailTags(serverId)) {
+                for (tag in runCatching { ApiJson.decodeFromString(strings, row.tagsJson) }.getOrDefault(emptyList())) {
+                    val key = asciiLower(tag)
+                    names.getOrPut(key) { tag }
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+            }
+            counts.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+                .map { TagChoice(names.getValue(it.key), it.value) }
+        }
+
+    override suspend fun findTags(query: String): List<TagChoice> {
+        quietly { return api.facets(query).tags.map { TagChoice(it.tag, it.count) } }
+        val wanted = foldForSort(query)
+        return knownTags().filter { wanted in foldForSort(it.tag) }
+    }
+
+    override suspend fun save(filter: LibraryFilter) =
+        settings.save(
+            SettingsChange(
+                libraryFilter = filter.copy(onPhone = false),
+                shelved = db.journal().cache(serverId, SHELVES_KEY)?.json == "true",
+            ),
+        )
 
     override val entries: Flow<Boolean?> =
         db
@@ -113,8 +210,11 @@ class AccountLibraryFilters(
     override suspend fun refresh() {
         quietly {
             // Not asked by an older server's app: a server without `features` says false.
-            val has = api.info().features?.libraryEntries == true
+            val features = api.info().features
+            val has = features?.libraryEntries == true
             db.journal().putCache(JournalCacheEntity(serverId, ENTRIES_KEY, has.toString(), clock()))
+            val shelves = features?.shelves == true
+            db.journal().putCache(JournalCacheEntity(serverId, SHELVES_KEY, shelves.toString(), clock()))
         }
         quietly {
             val facets = api.facets()
@@ -123,7 +223,7 @@ class AccountLibraryFilters(
         quietly { visibility.refresh() }
     }
 
-    private suspend fun quietly(block: suspend () -> Unit) {
+    private suspend inline fun quietly(block: () -> Unit) {
         try {
             block()
         } catch (e: CancellationException) {
@@ -148,5 +248,6 @@ class AccountLibraryFilters(
     private companion object {
         const val KEY = "facets"
         const val ENTRIES_KEY = "library_entries"
+        const val SHELVES_KEY = "shelves"
     }
 }

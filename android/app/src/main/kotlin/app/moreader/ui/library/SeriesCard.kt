@@ -29,7 +29,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.SeriesEntry
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
-import app.moreader.ui.common.label
+import app.moreader.ui.common.formatsLine
 import app.moreader.ui.common.seriesNotOnPhone
 import app.moreader.ui.series.SeriesTags
 
@@ -79,7 +79,7 @@ internal fun SeriesCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { contentDescription = spoken }.testTag("series-${series.id}-count"),
         )
-        val kinds = series.kinds.map { it.label() }.joinToString(" · ")
+        val kinds = formatsLine(series.kinds)
         val missing = if (away) stringResource(R.string.not_on_phone) else ""
         val formats = listOf(kinds, missing).filter { it.isNotEmpty() }.joinToString(" · ")
         if (formats.isNotEmpty()) {
