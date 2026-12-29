@@ -25,6 +25,7 @@ import org.readium.r2.shared.util.getOrElse
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +57,46 @@ class ReadiumBookTest {
         val error = (result as Try.Failure).value
         assertTrue(error.message, error is BookOpenError.NotSupported || error is BookOpenError.Unreadable)
         assertTrue(error.message.isNotBlank())
+    }
+
+    /** [epub] with some of its files replaced. */
+    private fun changed(
+        name: String,
+        change: (entry: String, bytes: ByteArray) -> ByteArray,
+    ): File {
+        val copy = folder.newFile(name)
+        ZipFile(epub).use { from ->
+            ZipOutputStream(copy.outputStream()).use { to ->
+                for (entry in from.entries()) {
+                    to.putNextEntry(ZipEntry(entry.name))
+                    to.write(change(entry.name, from.getInputStream(entry).use { it.readBytes() }))
+                    to.closeEntry()
+                }
+            }
+        }
+        return copy
+    }
+
+    @Test fun `contents nested without end are a book that cannot be read, not the end of the app`() {
+        val deep = 30_000
+        val nested =
+            changed("nested.epub") { entry, bytes ->
+                val text = String(bytes)
+                if ("<ol>" !in text) {
+                    bytes
+                } else {
+                    val item = "<ol><li><a href=\"ch1.xhtml\">x</a>"
+                    text
+                        .replaceFirst(
+                            "<ol>",
+                            item.repeat(deep) + "<ol>",
+                        ).replaceFirst("</ol>", "</ol>" + "</li></ol>".repeat(deep))
+                        .toByteArray()
+                }
+            }
+        val result = runBlocking { ReadiumBook.open(context, nested, BookFormat.Epub) }
+        // Readable all the same is as good: what counts is that an answer comes back.
+        (result as? Try.Success)?.value?.close()
     }
 
     @Test fun `a locator the web wrote restores to the same chapter and progression`() {

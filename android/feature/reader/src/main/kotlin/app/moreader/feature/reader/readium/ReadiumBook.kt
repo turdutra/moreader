@@ -3,12 +3,14 @@
 package app.moreader.feature.reader.readium
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.StringRes
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.R
 import app.moreader.feature.reader.safety.MarkupSanitizer
 import app.moreader.feature.reader.safety.RemoteReferences
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -142,11 +144,31 @@ class ReadiumBook internal constructor(
             format: BookFormat,
         ): Try<ReadiumBook, BookOpenError> =
             withContext(Dispatchers.Default) {
-                parse(context, file, format).also {
-                    // The reader was left meanwhile: nobody gets the book, so nobody would close it.
-                    if (!isActive) (it as? Try.Success)?.value?.close()
-                }
+                val opened =
+                    try {
+                        parse(context, file, format)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        unreadable(e)
+                    } catch (e: OutOfMemoryError) {
+                        unreadable(e)
+                    } catch (e: StackOverflowError) {
+                        unreadable(e)
+                    }
+                // The reader was left meanwhile: nobody gets the book, so nobody would close it.
+                if (!isActive) (opened as? Try.Success)?.value?.close()
+                opened
             }
+
+        /**
+         * A book is whatever file somebody made: one the parsers stumble over (contents nested without end, a table that
+         * does not fit in memory, numbers that are none) is a book that cannot be read, not the end of the app.
+         */
+        private fun unreadable(why: Throwable): Try<ReadiumBook, BookOpenError> {
+            Log.w("moreader.reader", "The book cannot be opened", why)
+            return Try.failure(BookOpenError.Unreadable("The book file cannot be read."))
+        }
 
         private suspend fun parse(
             context: Context,
@@ -216,8 +238,13 @@ class ReadiumBook internal constructor(
                 publication.close()
                 return Try.failure(BookOpenError.Protected())
             }
-            val positions = publication.positions().size
-            return Try.success(ReadiumBook(publication, format, positions))
+            var book: ReadiumBook? = null
+            try {
+                book = ReadiumBook(publication, format, publication.positions().size)
+            } finally {
+                if (book == null) publication.close()
+            }
+            return Try.success(book)
         }
 
         /**
@@ -246,7 +273,7 @@ class ReadiumBook internal constructor(
             kind: MarkupSanitizer.Kind,
             note: String,
         ): Resource =
-            TransformingResource(resource) { bytes ->
+            TransformingResource(Capped(resource)) { bytes ->
                 if (bytes.size > MAX_MARKUP_BYTES) {
                     Try.failure(ReadError.Decoding("A page of this book is too large to be checked."))
                 } else {
@@ -261,7 +288,7 @@ class ReadiumBook internal constructor(
 
         /** A style sheet of the book, without `@import` and without `url()` that points outside the book. */
         private fun scrubbing(resource: Resource): Resource =
-            TransformingResource(resource) { bytes ->
+            TransformingResource(Capped(resource)) { bytes ->
                 if (bytes.size > MAX_MARKUP_BYTES) {
                     Try.failure(ReadError.Decoding("A style sheet of this book is too large to be checked."))
                 } else {
@@ -269,6 +296,16 @@ class ReadiumBook internal constructor(
                     Try.success(RemoteReferences.scrubCss(String(bytes, Charsets.ISO_8859_1)).toByteArray(Charsets.ISO_8859_1))
                 }
             }
+
+        /**
+         * [inner], of which at most one byte more than [MAX_MARKUP_BYTES] is unpacked: a few kilobytes in the archive can
+         * be gigabytes of page, which must not all be in memory before anybody looks at the size.
+         */
+        private class Capped(
+            private val inner: Resource,
+        ) : Resource by inner {
+            override suspend fun read(range: LongRange?): Try<ByteArray, ReadError> = inner.read(range ?: 0L..MAX_MARKUP_BYTES.toLong())
+        }
 
         private val SCRIPT_TYPES =
             setOf("text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript")
