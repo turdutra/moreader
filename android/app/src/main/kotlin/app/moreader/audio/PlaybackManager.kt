@@ -303,8 +303,14 @@ class PlaybackManager(
                 settle = { progressStore?.settle(loaded.itemId) },
                 // Another device is further: the place is on the phone, the send waits for the answer.
                 onStale = { current ->
-                    offered = current
-                    _state.update { it.copy(serverPositionS = current.positionS) }
+                    main.launch {
+                        // The last save of a book is answered after it was closed. Its place means nothing in the book that
+                        // is open now: a jump there would be stored as this one's. The next opening asks again.
+                        if (book === loaded) {
+                            offered = current
+                            _state.update { it.copy(serverPositionS = current.positionS) }
+                        }
+                    }
                 },
                 clock = clock,
             )

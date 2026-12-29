@@ -5,7 +5,11 @@ import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.api.PutProgressResult
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -16,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProgressSaverTest {
@@ -60,6 +65,27 @@ class ProgressSaverTest {
             assertEquals(listOf(0L, 15_000L, 30_000L), sent.map { it.first })
             assertEquals(listOf(1.0, 16.0, 31.0), sent.map { it.second })
         }
+
+    @Test fun `the last position is never lost between the thread that offers and the one that sends`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            repeat(300) { round ->
+                val sent = ConcurrentLinkedQueue<Double>()
+                val saver =
+                    ProgressSaver(scope, { b ->
+                        sent += b.positionS!!
+                        saved()
+                    }, intervalMs = 0)
+                for (i in 1..40) saver.offer(body(i.toDouble()))
+                // Without a flush: what was offered last goes by itself.
+                val end = System.nanoTime() + 5_000_000_000
+                while (sent.lastOrNull() != 40.0 && System.nanoTime() < end) Thread.sleep(1)
+                assertEquals("round $round", 40.0, sent.last(), 0.0)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test fun `flush sends the waiting position now and ignores the interval (pause, stop)`() =
         runTest {

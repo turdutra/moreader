@@ -173,7 +173,7 @@ class OutboxOpsTest {
             )
         }
 
-    @Test fun `a queued position behind this device's own newer one is dropped, not sent again`() =
+    @Test fun `a position that is overtaken by a later one of this device while it is sent is dropped, not sent again`() =
         runBlocking {
             fake.json("PUT", "/api/v1/items/5/progress", """{"error":"offline","message":"x"}""", 503)
             val locator = JsonObject(mapOf("href" to JsonPrimitive("ch1")))
@@ -188,6 +188,8 @@ class OutboxOpsTest {
             var puts = 0
             fake.on("PUT", "/api/v1/items/5/progress") {
                 puts++
+                // The reader on screen has sent a later one meanwhile, and with it this one stopped waiting.
+                runBlocking { a.db.outbox().deleteAll() }
                 FakeServer.jsonResponse("""{"error":"stale_progress","message":"newer","current":$own}""", 409)
             }
 

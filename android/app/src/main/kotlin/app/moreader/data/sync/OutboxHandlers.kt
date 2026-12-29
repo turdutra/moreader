@@ -203,10 +203,11 @@ class OutboxHandlers(
         val mine = ProgressInfoDto(op.itemId, op.locator, op.percent, op.updatedAt, 0, null, op.positionS)
         if (rule.movedBy(rule.serverRow(op.itemId), mine) != null) throw HeldForTheUser()
         var result = api.putProgress(op.itemId, body)
-        if (result is PutProgressResult.Stale && rule.writtenHere(result.current)) {
-            // This device saved a later one meanwhile: the queued one is old news.
-            personal.mergeProgress(result.current.toEntity(serverId))
+        if (result is PutProgressResult.Stale && !stillWaits(op) && rule.writtenHere(result.current)) {
+            // This device saved a later one meanwhile: the queued one is old news. (One that still waits is the latest of
+            // this device, whatever the times say: the clock was set back in between. It goes after the server's.)
             rule.setBase(op.itemId, result.current)
+            merge(op, result.current)
             return
         }
         if (result is PutProgressResult.Stale && rule.movedBy(result.current, mine) == null) {
@@ -215,7 +216,7 @@ class OutboxHandlers(
         }
         when (result) {
             is PutProgressResult.Saved -> {
-                personal.mergeProgress(result.info.toEntity(serverId))
+                merge(op, result.info)
                 rule.setBase(op.itemId, result.info)
                 onProgressSent(op.itemId)
             }
@@ -224,6 +225,21 @@ class OutboxHandlers(
                 throw HeldForTheUser()
             }
         }
+    }
+
+    private fun progressKey(op: ProgressPutOp) = "progress:${op.itemId}"
+
+    /** Whether [op] is what the outbox holds for its item: no later position replaced it, and none was sent. */
+    private suspend fun stillWaits(op: ProgressPutOp): Boolean =
+        outbox.payload(serverId, userId, progressKey(op)) == ApiJson.encodeToString(ProgressPutOp.serializer(), op)
+
+    /** The server's row, unless a later position of this phone than [op] waits: that one is not replaced. */
+    private suspend fun merge(
+        op: ProgressPutOp,
+        row: ProgressInfoDto,
+    ) = transaction {
+        val waiting = outbox.payload(serverId, userId, progressKey(op))
+        if (waiting == null || stillWaits(op)) personal.mergeProgress(row.toEntity(serverId))
     }
 
     private class HeldForTheUser : Exception()
