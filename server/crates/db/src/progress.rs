@@ -19,6 +19,11 @@ use crate::{Db, ItemKind, Result};
 /// Clients save 100 when they reach the end.
 pub const FINISHED_PERCENT: f64 = 99.0;
 
+/// The Continue row is about what somebody reads now: what was read in the last two weeks (seconds)...
+pub const CONTINUE_RECENT_SECS: i64 = 14 * 24 * 60 * 60;
+/// ...and at least this many of the latest, so that it is not empty after a holiday.
+pub const CONTINUE_ALWAYS: usize = 3;
+
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct Progress {
     pub user_id: i64,
@@ -165,12 +170,14 @@ struct ContinueRow {
 }
 
 /// The items `user_id` has started and not finished (above 0% and below [`FINISHED_PERCENT`]),
-/// most recently read first. Items whose files are all missing are left out.
+/// most recently read first: those of the last two weeks before `now`, and always the
+/// [`CONTINUE_ALWAYS`] latest. Items whose files are all missing are left out.
 pub async fn continue_list(
     db: &Db,
     access: &Access,
     include_hidden: bool,
     limit: i64,
+    now: i64,
 ) -> Result<Vec<ContinueEntry>> {
     let mut tx = db.pool().begin().await?;
     let hidden = if include_hidden {
@@ -178,7 +185,7 @@ pub async fn continue_list(
     } else {
         access.shown_cond("w")
     };
-    let rows: Vec<ContinueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let mut rows: Vec<ContinueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.*, i.work_id, i.kind, i.duration_s AS item_duration_s, w.title, w.subtitle,
                 EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
                 NOT ({shown}) AS hidden
@@ -198,6 +205,12 @@ pub async fn continue_list(
     .bind(limit)
     .fetch_all(&mut *tx)
     .await?;
+    // The latest come first: from the first one that is too old on, all are.
+    let recent = rows
+        .iter()
+        .take_while(|r| r.progress.updated_at >= now - CONTINUE_RECENT_SECS)
+        .count();
+    rows.truncate(recent.max(CONTINUE_ALWAYS));
 
     let ids = format!(
         "[{}]",

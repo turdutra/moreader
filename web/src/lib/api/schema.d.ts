@@ -352,7 +352,10 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** Items the signed-in user has started and not finished, most recently read first. */
+		/**
+		 * Items the signed-in user has started and not finished, most recently read first: those read in
+		 *     the last 14 days, and always the 3 latest.
+		 */
 		get: operations['list_continue'];
 		put?: never;
 		post?: never;

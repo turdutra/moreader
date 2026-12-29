@@ -340,7 +340,7 @@ async fn progress_reads_reviews_stats_and_changes_follow_access() {
     }
     let unlimited = w.access(w.alice).await;
     assert_eq!(
-        progress::continue_list(&w.db, &unlimited, false, 10)
+        progress::continue_list(&w.db, &unlimited, false, 10, 0)
             .await
             .unwrap()
             .len(),
@@ -387,7 +387,9 @@ async fn progress_reads_reviews_stats_and_changes_follow_access() {
     .await
     .unwrap();
     let a = w.access(w.alice).await;
-    let cont = progress::continue_list(&w.db, &a, false, 10).await.unwrap();
+    let cont = progress::continue_list(&w.db, &a, false, 10, 0)
+        .await
+        .unwrap();
     assert_eq!(
         cont.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
         ["Teen book"]

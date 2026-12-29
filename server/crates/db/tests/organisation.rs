@@ -123,12 +123,14 @@ async fn hiding_removes_a_work_from_every_list_of_the_user_only() {
     .await
     .unwrap();
     assert!(
-        progress::continue_list(&w.db, &a, false, 10)
+        progress::continue_list(&w.db, &a, false, 10, 0)
             .await
             .unwrap()
             .is_empty()
     );
-    let c = progress::continue_list(&w.db, &a, true, 10).await.unwrap();
+    let c = progress::continue_list(&w.db, &a, true, 10, 0)
+        .await
+        .unwrap();
     assert_eq!((c.len(), c[0].hidden), (1, true));
     // Series pages.
     let sid = works::series_get_or_create(&w.db, "Saga").await.unwrap();
