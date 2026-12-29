@@ -19,6 +19,10 @@ page of a book.
 - An old folder inside another is a shelf with its path as its name ("Fiction / Fantasy"). Renaming it gives it a name
   of its own.
 - A reading list is a shelf that keeps an order: filtered by that shelf alone, the Sort button also offers "My order".
+- Deleting a shelf never deletes another one: what is directly inside its folder moves to the top first, and nothing is
+  deleted if a move fails.
+- A saved filter that names a shelf that is gone is not applied without it (that would show more books): the client says
+  so and the reader edits or deletes it.
 - A smart folder is a **saved filter**. The Filter button lists them above the groups; "Save this filter" makes one.
 - The clients no longer offer sharing. A folder that is shared already stays readable by its followers through the API.
 - A book's page shows its shelves with "+ Add" (a list to tick, and a field for a new one). Selecting several books

@@ -389,7 +389,7 @@ export const en = {
 	'common.noShelves': 'No shelves yet.',
 	'common.addToShelf': 'Add to shelf',
 	'common.deleteShelfQuestion': 'Delete “{name}”? Its books stay in the library.',
-	'common.deleteShelfInside': 'The shelves inside it are deleted too: {names}.',
+	'common.deleteShelfInside': 'What is inside it stays too: {names}.',
 	'common.deleteFilterQuestion': 'Delete “{name}”? No book changes.',
 	'common.deleteNamed': 'Delete {name}',
 	'common.renameNamed': 'Rename {name}',
@@ -412,6 +412,8 @@ export const en = {
 	'common.editGenresAndTags': 'Edit genres and tags',
 	'common.changesForEveryone': 'This changes the book for everyone.',
 	'common.asFound': 'As found',
+	'common.shelfNotDeleted': 'Nothing was deleted. {error}',
+	'common.savedFilterShelfGone': 'A shelf in “{name}” is gone, so the filter was not applied.',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -1648,7 +1650,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.noShelves': 'Nenhuma estante ainda.',
 	'common.addToShelf': 'Adicionar à estante',
 	'common.deleteShelfQuestion': 'Excluir “{name}”? Os livros continuam na biblioteca.',
-	'common.deleteShelfInside': 'As estantes dentro dela também são excluídas: {names}.',
+	'common.deleteShelfInside': 'O que está dentro dela também continua: {names}.',
 	'common.deleteFilterQuestion': 'Excluir “{name}”? Nenhum livro muda.',
 	'common.deleteNamed': 'Excluir {name}',
 	'common.renameNamed': 'Renomear {name}',
@@ -1671,6 +1673,8 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.editGenresAndTags': 'Editar gêneros e etiquetas',
 	'common.changesForEveryone': 'Isto muda o livro para todos.',
 	'common.asFound': 'Como encontrado',
+	'common.shelfNotDeleted': 'Nada foi excluído. {error}',
+	'common.savedFilterShelfGone': 'Uma estante de “{name}” não existe mais; o filtro não foi aplicado.',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -2589,6 +2593,8 @@ export interface MessageArgs {
 	'common.removeNamed': 'name';
 	'common.moreCount': 'count';
 	'common.tagsUpTo': 'max';
+	'common.shelfNotDeleted': 'error';
+	'common.savedFilterShelfGone': 'name';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

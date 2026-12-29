@@ -40,7 +40,7 @@ export const shelvesOf = (all: readonly CollectionInfo[]): Shelf[] => mineOf(all
 /** My saved filters, by name. */
 export const savedFiltersOf = (all: readonly CollectionInfo[]): Shelf[] => mineOf(all, 'smart');
 
-/** The names of what is inside a folder, at any depth: deleting it takes them along. */
+/** The names of what is inside a folder, at any depth. */
 export function insideOf(all: readonly CollectionInfo[], id: number): string[] {
 	const found = new Set([id]);
 	for (let grew = true; grew;) {
@@ -54,6 +54,24 @@ export function insideOf(all: readonly CollectionInfo[], id: number): string[] {
 	}
 	found.delete(id);
 	return all.filter((f) => found.has(f.id)).map((f) => pathName(f, all));
+}
+
+/** The ids of the shelves a filter of the server names, at any depth. */
+function shelfIds(json: unknown): number[] {
+	if (Array.isArray(json)) return json.flatMap(shelfIds);
+	if (typeof json !== 'object' || json === null) return [];
+	return Object.entries(json).flatMap(([key, value]) =>
+		key === 'in_collection' ? [value].flat().filter((v) => typeof v === 'number') : shelfIds(value)
+	);
+}
+
+/**
+ * Does a saved filter name a shelf that is gone? It must then not be applied without it: that would
+ * show more books than it meant.
+ */
+export function namesGoneShelf(filter: unknown, all: readonly CollectionInfo[]): boolean {
+	const known = new Set(all.map((c) => c.id));
+	return shelfIds(filter).some((id) => !known.has(id));
 }
 
 /** The name of a shelf or folder of the list, for the line of filters. */

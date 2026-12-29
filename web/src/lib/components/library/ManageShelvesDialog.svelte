@@ -1,13 +1,9 @@
 <script lang="ts">
 	// Rename and delete my shelves, or my saved filters (ADR 0036). Opened from the Filter dialog.
-	import {
-		deleteCollection,
-		moveCollection,
-		updateCollection,
-		type CollectionInfo
-	} from '../../api/organise';
+	import { moveCollection, updateCollection, type CollectionInfo } from '../../api/organise';
 	import { errorMessage } from '../../format';
 	import { t } from '../../i18n/index.svelte';
+	import { deleteAlone } from '../../library/deleteShelf';
 	import { insideOf, savedFiltersOf, shelvesOf, type Shelf } from '../../library/shelves';
 	import { folders, refreshFolders } from '../../organise/folders.svelte';
 	import Modal from '../Modal.svelte';
@@ -18,8 +14,8 @@
 		/** Shelves (`folder`) or saved filters (`smart`). */
 		kind: 'folder' | 'smart';
 		onclose: () => void;
-		/** These are gone (a folder takes what is inside it along). */
-		ondeleted?: (ids: number[]) => void;
+		/** It is gone; what was inside it stays. */
+		ondeleted?: (id: number) => void;
 	}
 
 	let { kind, onclose, ondeleted }: Props = $props();
@@ -81,14 +77,9 @@
 
 	function remove(shelf: Shelf) {
 		void run(async () => {
-			const gone = folders.list.filter((f) => {
-				for (let at: CollectionInfo | undefined = f; at; at = info(at.parent_id ?? -1))
-					if (at.id === shelf.id) return true;
-				return false;
-			});
-			await deleteCollection(shelf.id);
+			await deleteAlone(shelf.id);
 			deleting = null;
-			ondeleted?.(gone.map((f) => f.id));
+			ondeleted?.(shelf.id);
 		});
 	}
 </script>

@@ -20,7 +20,13 @@
 	import { byName, FEW, folded } from '../../library/fold';
 	import { genreName } from '../../library/genres';
 	import { languageName, statusName } from '../../library/labels';
-	import { savedFiltersOf, shelvesOf } from '../../library/shelves';
+	import {
+		knownShelves,
+		namesGoneShelf,
+		savedFiltersOf,
+		shelvesOf,
+		type Shelf
+	} from '../../library/shelves';
 	import type { Uses } from '../../library/uses';
 	import { formatName } from '../../organise/filter';
 	import FilterBuilder, { type BuilderState } from '../FilterBuilder.svelte';
@@ -120,6 +126,26 @@
 	}
 
 	const saved = $derived(defaultOnly ? [] : savedFiltersOf(folders));
+
+	/** The saved filter that was tapped and names a shelf that is gone. */
+	let broken = $state<number | null>(null);
+	const brokenEntry = $derived(saved.find((s) => s.id === broken));
+	const filterOf = (id: number) => folders.find((f) => f.id === id)?.filter;
+
+	function applySaved(entry: Shelf) {
+		const filter = filterOf(entry.id);
+		if (namesGoneShelf(filter, folders)) broken = entry.id;
+		else onapply?.(filtersFromJson(filter));
+	}
+
+	/** What is left of it, in the dialog: to change and apply or save by the reader's own choice. */
+	function editBroken(id: number) {
+		draft = knownShelves(filtersFromJson(filterOf(id)), folders);
+		builderUsed = unfolded = draft.custom !== null;
+		builder = { json: null, valid: true, matches: null };
+		builderKey += 1;
+		broken = null;
+	}
 
 	const shelfRows = $derived(
 		shelvesOf(folders).map((s) => ({ key: s.id, name: s.name, count: choices.shelves[s.id] ?? 0 }))
@@ -239,15 +265,25 @@
 				onedit={() => (managing = 'smart')}
 			>
 				{#each saved as entry (entry.id)}
-					<button
-						class="saved"
-						type="button"
-						onclick={() =>
-							onapply?.(filtersFromJson(folders.find((f) => f.id === entry.id)?.filter))}
-					>
+					<button class="saved" type="button" onclick={() => applySaved(entry)}>
 						{entry.name}
 					</button>
 				{/each}
+				{#if brokenEntry}
+					<div class="gone">
+						<p role="alert">{t('common.savedFilterShelfGone', { name: brokenEntry.name })}</p>
+						<button
+							class="btn secondary small"
+							type="button"
+							onclick={() => editBroken(brokenEntry.id)}
+						>
+							{t('common.edit')}
+						</button>
+						<button class="btn secondary small" type="button" onclick={() => (managing = 'smart')}>
+							{t('common.delete')}
+						</button>
+					</div>
+				{/if}
 			</FilterGroup>
 		{/if}
 		{#if shelfRows.length > 0}
@@ -455,7 +491,7 @@
 	<ManageShelvesDialog
 		kind={managing}
 		onclose={() => (managing = null)}
-		ondeleted={(ids) => (draft.shelves = draft.shelves.filter((id) => !ids.includes(id)))}
+		ondeleted={(gone) => (draft.shelves = draft.shelves.filter((id) => id !== gone))}
 	/>
 {/if}
 
@@ -473,6 +509,21 @@
 
 	.saved:hover {
 		background: var(--accent-soft);
+	}
+
+	.gone {
+		display: flex;
+		flex: 1 0 100%;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+	}
+
+	.gone p {
+		flex: 1 0 100%;
+		margin: 0;
+		color: var(--warning);
+		font-size: var(--text-sm);
 	}
 
 	.find {

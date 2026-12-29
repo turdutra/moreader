@@ -6,7 +6,8 @@
   tags, language, location), a book's page has shelves and correctable genres and tags, "My order" for a reading list,
   old folder addresses redirect. Choices the ADR leaves open: whether a shelf keeps an order is set where it is renamed
   ("Edit shelves"); folder descriptions and sharing are no longer shown (the data stays); deleting a folder that has
-  others inside names them, as they go too. Unit tests and the browser test (40 steps) pass. Not run: `just test`,
+  others inside moves them to the top first, so that it never deletes another shelf; a saved filter naming a gone
+  shelf is not applied. Unit tests and the browser test (40 steps) pass. Not run: `just test`,
   `just android-test`. Next: Android.
 - 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
   and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,

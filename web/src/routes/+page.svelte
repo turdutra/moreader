@@ -190,6 +190,8 @@
 	function openDialog() {
 		shelfUses = usesOf('shelf');
 		genreUses = usesOf('genre');
+		// A shelf may have gone on another device: a saved filter that names it must not be applied.
+		void refreshFolders();
 		dialogOpen = true;
 		if (!mayIdentify) return;
 		reviewCount(usable).then(

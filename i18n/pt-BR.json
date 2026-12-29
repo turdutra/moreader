@@ -399,7 +399,7 @@
 		"noShelves": "Nenhuma estante ainda.",
 		"addToShelf": "Adicionar à estante",
 		"deleteShelfQuestion": "Excluir “{name}”? Os livros continuam na biblioteca.",
-		"deleteShelfInside": "As estantes dentro dela também são excluídas: {names}.",
+		"deleteShelfInside": "O que está dentro dela também continua: {names}.",
 		"deleteFilterQuestion": "Excluir “{name}”? Nenhum livro muda.",
 		"deleteNamed": "Excluir {name}",
 		"renameNamed": "Renomear {name}",
@@ -421,7 +421,9 @@
 		"genresAndTags": "Gêneros e etiquetas",
 		"editGenresAndTags": "Editar gêneros e etiquetas",
 		"changesForEveryone": "Isto muda o livro para todos.",
-		"asFound": "Como encontrado"
+		"asFound": "Como encontrado",
+		"shelfNotDeleted": "Nada foi excluído. {error}",
+		"savedFilterShelfGone": "Uma estante de “{name}” não existe mais; o filtro não foi aplicado."
 	},
 	"web": {
 		"language": {

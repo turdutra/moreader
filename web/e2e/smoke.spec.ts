@@ -1147,9 +1147,28 @@ test('shelves: add by multi-select, a reading list in "My order", rename, delete
 	await expect(confirm).toHaveCount(0);
 	await edit.getByRole('button', { name: 'Delete Fantasy' }).click();
 	await confirm.getByRole('button', { name: 'Delete' }).click();
+	await expect
+		.poll(async () => (await page.request.get(`/api/v1/collections/${fantasy}`)).status())
+		.toBe(404);
 	await expect(edit.getByRole('button', { name: 'Rename Fantasy' })).toHaveCount(0);
-	expect((await page.request.get(`/api/v1/collections/${fantasy}`)).status()).toBe(404);
 	expect(await folderWorkIds(page.request, fiction)).toHaveLength(2);
+
+	// --- A shelf with others inside: only it goes -------------------------------------------------
+	const outer = await newFolder(page.request, 'Outer');
+	const inner = await newFolder(page.request, 'Inner', outer);
+	const innermost = await newFolder(page.request, 'Innermost', inner);
+	await page.reload();
+	edit = await manage(page, 'Edit shelves');
+	await edit.getByRole('button', { name: 'Delete Outer', exact: true }).click();
+	const asked = edit.getByRole('group', { name: 'Delete Outer', exact: true });
+	await expect(asked).toContainText('stays too: Outer / Inner, Outer / Inner / Innermost.');
+	await asked.getByRole('button', { name: 'Delete' }).click();
+	await expect(edit.getByRole('button', { name: 'Rename Inner / Innermost' })).toBeVisible();
+	const rows = await folderRows(page.request);
+	expect(rows.find((f) => f.id === inner)?.parent_id).toBeNull();
+	expect(rows.find((f) => f.id === innermost)?.parent_id).toBe(inner);
+	expect(rows.some((f) => f.id === outer)).toBe(false);
+	await page.request.delete(`/api/v1/collections/${inner}`, { headers: CSRF });
 });
 
 test('a book page: shelves to tick, genres and tags to correct', async () => {
@@ -1249,6 +1268,26 @@ test('a filter (ebook and "raven"): live count, saved, applied again', async () 
 	await edit.getByLabel('Name', { exact: true }).fill('Ravens');
 	await edit.getByRole('button', { name: 'Save' }).click();
 	await expect(edit.getByRole('button', { name: 'Delete Ravens' })).toBeVisible();
+
+	// A saved filter whose shelf is gone is not applied without it.
+	const shelf = await newFolder(page.request, 'Passing');
+	const made = await page.request.post('/api/v1/collections', {
+		headers: CSRF,
+		data: { name: 'Passing filter', kind: 'smart', filter: { in_collection: shelf } }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+	const smart = ((await made.json()) as { id: number }).id;
+	await page.request.delete(`/api/v1/collections/${shelf}`, { headers: CSRF });
+	await page.goto('/');
+	const filters = await openFilter(page);
+	await filters.getByRole('button', { name: 'Passing filter' }).click();
+	await expect(filters.getByRole('alert')).toHaveText(
+		'A shelf in “Passing filter” is gone, so the filter was not applied.'
+	);
+	await expect(page).not.toHaveURL(/shelf=/);
+	await page.goto(`/folders/${smart}`);
+	await expect(page.getByRole('alert')).toContainText('is gone');
+	await page.request.delete(`/api/v1/collections/${smart}`, { headers: CSRF });
 });
 
 test('series among the books, under the filter', async () => {

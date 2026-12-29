@@ -399,7 +399,7 @@
 		"noShelves": "No shelves yet.",
 		"addToShelf": "Add to shelf",
 		"deleteShelfQuestion": "Delete “{name}”? Its books stay in the library.",
-		"deleteShelfInside": "The shelves inside it are deleted too: {names}.",
+		"deleteShelfInside": "What is inside it stays too: {names}.",
 		"deleteFilterQuestion": "Delete “{name}”? No book changes.",
 		"deleteNamed": "Delete {name}",
 		"renameNamed": "Rename {name}",
@@ -421,7 +421,9 @@
 		"genresAndTags": "Genres and tags",
 		"editGenresAndTags": "Edit genres and tags",
 		"changesForEveryone": "This changes the book for everyone.",
-		"asFound": "As found"
+		"asFound": "As found",
+		"shelfNotDeleted": "Nothing was deleted. {error}",
+		"savedFilterShelfGone": "A shelf in “{name}” is gone, so the filter was not applied."
 	},
 	"web": {
 		"language": {

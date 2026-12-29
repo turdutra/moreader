@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { CollectionInfo } from '../api/organise';
+import { deleteAlone } from './deleteShelf';
 import { emptyFilters, parseFilters } from './filters';
 import { folded } from './fold';
 import { folderAddress } from './oldAddress';
 import {
 	insideOf,
 	knownShelves,
+	namesGoneShelf,
 	orderedShelf,
 	pathName,
 	savedFiltersOf,
@@ -173,5 +175,60 @@ describe('genres and tags of a book', () => {
 		expect(termsEdit(before, { genres: ['war'], tags: ['Troy'] })).toEqual({ genres: ['war'] });
 		expect(termsEdit(before, { genres: before.genres, tags: [] })).toEqual({ tags: [] });
 		expect(AS_FOUND).toEqual({ unlock: ['genres', 'tags'] });
+	});
+});
+
+describe('deleting a shelf', () => {
+	const tree = [
+		folder(1, 'Fiction'),
+		folder(2, 'Fantasy', { parent_id: 1 }),
+		folder(3, 'Old', { parent_id: 2 }),
+		folder(4, 'Ravens', { kind: 'smart', parent_id: 1 }),
+		folder(5, 'Other')
+	];
+	const ops = (failing?: number) => {
+		const calls: string[] = [];
+		return {
+			calls,
+			list: async () => tree,
+			move: async (id: number, parent: null) => {
+				if (id === failing) throw new Error('no network');
+				calls.push(`move ${id} ${parent}`);
+			},
+			remove: async (id: number) => void calls.push(`delete ${id}`)
+		};
+	};
+
+	it('moves what is directly inside to the top first, saved filters too', async () => {
+		const done = ops();
+		await deleteAlone(1, done);
+		// The grandchild comes along with its parent.
+		expect(done.calls).toEqual(['move 2 null', 'move 4 null', 'delete 1']);
+	});
+
+	it('deletes nothing when a move fails', async () => {
+		const done = ops(4);
+		await expect(deleteAlone(1, done)).rejects.toThrow('Nothing was deleted. no network');
+		expect(done.calls).toEqual(['move 2 null']);
+	});
+
+	it('deletes nothing when the list cannot be read', async () => {
+		const done = ops();
+		done.list = () => Promise.reject(new Error('no network'));
+		await expect(deleteAlone(1, done)).rejects.toThrow('Nothing was deleted.');
+		expect(done.calls).toEqual([]);
+	});
+});
+
+describe('a saved filter that names a shelf', () => {
+	const all = [folder(1, 'Fiction')];
+
+	it('knows when the shelf is gone, at any depth', () => {
+		expect(namesGoneShelf({ in_collection: 1 }, all)).toBe(false);
+		expect(namesGoneShelf({ in_collection: 9 }, all)).toBe(true);
+		expect(namesGoneShelf({ all: [{ kind: 'audio' }, { in_collection: [1, 9] }] }, all)).toBe(true);
+		expect(namesGoneShelf({ any: [{ all: [{ in_collection: 9 }] }] }, all)).toBe(true);
+		expect(namesGoneShelf({ tag: 'x' }, all)).toBe(false);
+		expect(namesGoneShelf(undefined, all)).toBe(false);
 	});
 });
