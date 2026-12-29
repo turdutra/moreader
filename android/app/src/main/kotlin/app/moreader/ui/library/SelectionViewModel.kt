@@ -30,6 +30,8 @@ data class SelectionSearch(
     val filter: LibraryFilter = LibraryFilter.NONE,
     val sort: LibrarySort = LibrarySort.DEFAULT,
     val seriesSort: SeriesSort = SeriesSort(),
+    /** Books and series are one list (ADR 0034): what is selected are books. */
+    val entries: Boolean = false,
 )
 
 /** What is asked before an action goes on. */
@@ -88,6 +90,12 @@ class SelectionViewModel(
     /** How many "Select all" would take; null while that is not known. */
     val matchCount: StateFlow<Int?> = _matchCount
 
+    private val _seriesBooks = MutableStateFlow<Map<Long, List<Long>>>(emptyMap())
+
+    /** The books each series card stands for, under the search in force; known for those asked about. */
+    val seriesBooks: StateFlow<Map<Long, List<Long>>> = _seriesBooks
+    private val askingSeries = HashSet<Long>()
+
     private val _dialog = MutableStateFlow<SelectionDialog?>(null)
     val dialog: StateFlow<SelectionDialog?> = _dialog
 
@@ -138,6 +146,7 @@ class SelectionViewModel(
         asking?.cancel()
         matching = null
         _matchCount.value = null
+        forgetSeries()
         // Switching between Books and Series ends the selection.
         if (_selection.value.active && next.view != _selection.value.view) clear()
     }
@@ -146,8 +155,64 @@ class SelectionViewModel(
 
     fun toggle(id: Long) = set(_selection.value.toggle(search.view, id))
 
+    /** While selecting, a series card on screen: finds out which books it stands for, to say how many are selected. */
+    fun needSeries(seriesId: Long) {
+        if (seriesId !in _seriesBooks.value) askSeries(seriesId, toggle = false)
+    }
+
+    /** A long press, or a tap while selecting, on a series card (ADR 0034). */
+    fun toggleSeries(seriesId: Long) {
+        val known = _seriesBooks.value[seriesId]
+        if (known != null) {
+            set(_selection.value.toggleAll(search.view, known))
+            return
+        }
+        // Selecting starts at once; the books follow.
+        if (!_selection.value.active) start()
+        askSeries(seriesId, toggle = true)
+    }
+
+    /** The series that are to be toggled when their books are known. */
+    private val toToggle = HashSet<Long>()
+
+    private fun askSeries(
+        seriesId: Long,
+        toggle: Boolean,
+    ) {
+        if (toggle) toToggle += seriesId
+        if (!askingSeries.add(seriesId)) return
+        val asked = search
+        val started = generation
+
+        fun stale() = asked != search || started != generation
+        viewModelScope.launch {
+            val ids =
+                attempt(report = { !stale() && seriesId in toToggle }) {
+                    repository.seriesBooks(asked.query.trim().ifEmpty { null }, asked.filter, seriesId)
+                }
+            if (stale()) return@launch
+            askingSeries -= seriesId
+            val wanted = toToggle.remove(seriesId)
+            if (ids == null) return@launch
+            if (ids.isEmpty()) {
+                if (wanted) _message.value = SelectionMessage(unknownSeries = true)
+                return@launch
+            }
+            _seriesBooks.update { it + (seriesId to ids) }
+            if (wanted && _selection.value.active) set(_selection.value.toggleAll(asked.view, ids))
+        }
+    }
+
+    private fun forgetSeries() {
+        _seriesBooks.value = emptyMap()
+        askingSeries.clear()
+        toToggle.clear()
+    }
+
     fun clear() {
         generation++
+        toToggle.clear()
+        askingSeries.clear()
         _dialog.value = null
         set(Selection())
     }
@@ -186,9 +251,21 @@ class SelectionViewModel(
     private suspend fun ask(asked: SelectionSearch): List<Long> {
         val query = asked.query.trim().ifEmpty { null }
         return when (asked.view) {
-            LibraryView.Books -> repository.bookIds(query, asked.filter, asked.sort)
-            LibraryView.Series -> repository.seriesIds(query, asked.filter, asked.seriesSort)
-            LibraryView.Folders -> emptyList()
+            LibraryView.Books -> {
+                if (asked.entries) {
+                    repository.entryBookIds(query, asked.filter, asked.sort)
+                } else {
+                    repository.bookIds(query, asked.filter, asked.sort)
+                }
+            }
+
+            LibraryView.Series -> {
+                repository.seriesIds(query, asked.filter, asked.seriesSort)
+            }
+
+            LibraryView.Folders -> {
+                emptyList()
+            }
         }
     }
 
@@ -304,6 +381,7 @@ class SelectionViewModel(
         if (stamp == changes) clear()
         matching = null
         _matchCount.value = null
+        forgetSeries()
         onChanged()
         _message.value = message
     }

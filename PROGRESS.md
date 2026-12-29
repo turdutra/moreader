@@ -1,6 +1,11 @@
 # Progress
 
 ## Done
+- 2026-12-29: books and series in one list, Android (ADR 0034, no migration): with a server that says
+  `features.library_entries` the Library is Books · Folders and series are cards among the books, also offline, on "On
+  this phone" and with books from the phone (`data/library/LibraryEntries.kt`). Selecting counts books. Older servers
+  keep Books · Series · Folders. Series formats need the server's `kinds` (`feature/series-kinds`). Not tried on a
+  phone.
 - 2026-12-29: books and series in one list, server (ADR 0034, on `feature/library-entries-server`; no migration):
   `GET /api/v1/library` and `/library/ids`, `features.library_entries`. The old routes are unchanged. 20,000 books,
   release build: a page 36 to 73 ms, select all 100 ms. Next: web client and Android drop the "Series" tab.

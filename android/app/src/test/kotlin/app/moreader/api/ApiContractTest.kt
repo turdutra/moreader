@@ -32,7 +32,7 @@ import java.io.File
 @OptIn(ExperimentalSerializationApi::class)
 class ApiContractTest {
     /** Fields of a wire type the server is adding (the app has them with a default): schema name to field names. */
-    private val pendingServerFields = mapOf("ChangesInfo" to setOf("resync"))
+    private val pendingServerFields = mapOf("ChangesInfo" to setOf("resync"), "SeriesSummary" to setOf("kinds"))
 
     private val spec: JsonObject =
         run {

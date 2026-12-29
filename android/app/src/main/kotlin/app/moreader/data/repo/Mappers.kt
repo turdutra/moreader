@@ -257,6 +257,9 @@ class Mappers(
         size: String,
     ): String? = path?.let { api.resolve(it, mapOf("size" to size)).toString() }
 
+    /** A server's cover path as the grid loads it. */
+    fun thumbUrl(path: String): String = api.resolve(path, mapOf("size" to THUMB)).toString()
+
     /** Every address the app shows a cover at: the keys of its cached images. */
     fun coverUrls(path: String): List<String> = listOfNotNull(coverUrl(path, THUMB), coverUrl(path, FULL))
 
