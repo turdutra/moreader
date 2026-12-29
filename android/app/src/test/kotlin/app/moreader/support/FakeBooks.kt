@@ -7,7 +7,7 @@ import okio.Buffer
 
 /**
  * Ebooks on a [FakeServer]: work `n` has the EPUB item `100 + n` with the one file `200 + n`, of [SIZE] bytes. File
- * answers honour `Range`, and can be made to break off part way.
+ * answers honour `Range` and `If-None-Match`, and can be made to break off part way.
  */
 class FakeBooks(
     private val fake: FakeServer,
@@ -54,15 +54,17 @@ class FakeBooks(
         val data = bytes(work)
         fake.on("GET", filePath(work)) { request ->
             before(request)
-            val from = request.headers["Range"]
-                ?.removePrefix("bytes=")
-                ?.removeSuffix("-")
-                ?.toInt()
-            val builder = MockResponse.Builder().code(if (from == null) 200 else 206).addHeader("ETag", "\"e$work\"")
-            if (from != null) builder.addHeader("Content-Range", "bytes $from-${data.size - 1}/${data.size}")
+            // `bytes=5-` (the rest of a download) or `bytes=0-0` (only whether the file changed).
+            val range = request.headers["Range"]?.removePrefix("bytes=")
+            val from = range?.substringBefore('-')?.toInt()
+            val end = range?.substringAfter('-')?.toIntOrNull() ?: (data.size - 1)
+            val builder = MockResponse.Builder().addHeader("ETag", "\"e$work\"")
+            if (request.headers["If-None-Match"] == "\"e$work\"") return@on builder.code(304).build()
+            builder.code(if (from == null) 200 else 206)
+            if (from != null) builder.addHeader("Content-Range", "bytes $from-$end/${data.size}")
             val start = from ?: 0
             if (cutAfter == null) {
-                builder.body(Buffer().write(data, start, data.size - start))
+                builder.body(Buffer().write(data, start, end - start + 1))
             } else {
                 builder.body(Buffer().write(data, start, cutAfter))
                 builder.setHeader("Content-Length", (data.size - start).toString())

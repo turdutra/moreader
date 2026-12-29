@@ -118,6 +118,8 @@ fun downloadErrorText(error: String?): String {
             DownloadError.RESUME_REFUSED -> R.string.download_error_resume_refused
             DownloadError.STOPPED_EARLY -> R.string.download_error_stopped_early
             DownloadError.SIZE_MISMATCH -> R.string.download_error_size_mismatch
+            DownloadError.NO_SPACE -> R.string.download_error_no_space
+            DownloadError.UNREADABLE_ANSWER -> R.string.download_error_unreadable_answer
             else -> serverErrorRes(error)
         }
     return res?.let { stringResource(it) } ?: error.orEmpty()

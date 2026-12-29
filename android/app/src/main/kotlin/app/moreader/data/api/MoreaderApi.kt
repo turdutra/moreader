@@ -386,10 +386,12 @@ class MoreaderApi(
                 .Builder()
                 .url(url)
                 .header("Accept", "*/*")
-        if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch)
-        val response = open(builder.get().build(), client.forTransfers(), accept304 = ifNoneMatch != null)
+        // Read back from a file: one that was damaged is no ETag, and nothing to send.
+        val known = ifNoneMatch?.takeIf(::isHeaderText)
+        if (known != null) builder.header("If-None-Match", known)
+        val response = open(builder.get().build(), client.forTransfers(), accept304 = known != null)
         return response.use {
-            if (it.code == 304) return@use FileDownload(notModified = true, etag = ifNoneMatch)
+            if (it.code == 304) return@use FileDownload(notModified = true, etag = known)
             val total = it.body.contentLength()
             val part = File(destination.path + ".part")
             withContext(Dispatchers.IO) {
@@ -960,6 +962,9 @@ class MoreaderApi(
         const val MAX_DICTIONARY_BYTES = 4L * 1024 * 1024 * 1024
     }
 }
+
+/** Whether [text] can be the value of a request header (OkHttp throws at anything else). */
+fun isHeaderText(text: String): Boolean = text.isNotEmpty() && text.all { it in ' '..'~' }
 
 /** A language as dictionaries are named: `en`, `pt`, `pt-BR`, `zh-Hant`. It goes into a path and a file name. */
 val LANGUAGE_CODE = Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")

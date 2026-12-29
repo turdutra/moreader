@@ -512,6 +512,8 @@
     <string name="download_error_resume_refused">The server keeps refusing to resume the download.</string>
     <string name="download_error_stopped_early">The download stopped early.</string>
     <string name="download_error_size_mismatch">The file does not have the size the server listed.</string>
+    <string name="download_error_no_space">This device has no room left. Free some storage, then try again.</string>
+    <string name="download_error_unreadable_answer">The server answered in a way this app cannot read. One of the two may need an update.</string>
     <string name="folder_refused_cannot_hold">That folder cannot hold folders.</string>
     <string name="folder_refused_depth">Folders nest at most %1$d levels deep.</string>
     <string name="folder_refused_smart_parent">A smart folder cannot hold folders.</string>

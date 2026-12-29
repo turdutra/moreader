@@ -296,6 +296,8 @@ class BookRepository(
             null
         } catch (_: ApiException) {
             null
+        } catch (_: BadResponseException) {
+            null // the question is asked without the name
         }
     }
 
@@ -325,8 +327,10 @@ class BookRepository(
     ): LocalBook? =
         withContext(Dispatchers.IO) {
             booksDir
-                .listFiles { f -> f.isFile && f.name.startsWith("$itemId-") && !f.name.endsWith(".etag") && !f.name.endsWith(".part") }
-                ?.maxByOrNull { it.lastModified() }
+                // One the phone lost power over can be left empty: that is no copy.
+                .listFiles { f ->
+                    f.name.startsWith("$itemId-") && !f.name.endsWith(".etag") && !f.name.endsWith(".part") && f.length() > 0
+                }?.maxByOrNull { it.lastModified() }
                 ?.let { LocalBook(it, format, "book." + it.name.substringAfter('.')) }
         }
 
