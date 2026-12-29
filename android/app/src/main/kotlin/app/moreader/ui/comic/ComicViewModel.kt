@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,7 +168,7 @@ class ComicViewModel(
     private val pageShown = MutableStateFlow(false)
 
     /** What is asked of the server beside the opening, or after it. */
-    private var asks: Job = SupervisorJob(viewModelScope.coroutineContext.job)
+    private var asks = questions()
 
     /** Set when the comic opened from the device: its stored place, to ask the server about afterwards. */
     private var opened: StoredPlace? = null
@@ -187,7 +188,7 @@ class ComicViewModel(
         _state.value = ComicLoadState.Loading
         // What an earlier try is still told says nothing about this one.
         asks.cancel()
-        asks = SupervisorJob(viewModelScope.coroutineContext.job)
+        asks = questions()
         pageShown.value = false
         opened = null
         seriesToAsk = null
@@ -202,7 +203,7 @@ class ComicViewModel(
                 _state.value = ComicLoadState.Ready(comic)
                 opened?.let { refreshLocal(it.row) }
                 seriesToAsk?.let { (seriesId, workId) ->
-                    viewModelScope.launch(asks) {
+                    asks.launch {
                         afterThePage()
                         refreshNext(seriesId, workId)
                     }
@@ -292,9 +293,12 @@ class ComicViewModel(
         withTimeoutOrNull(PAGE_FIRST_MS) { pageShown.first { it } }
     }
 
+    /** For one opening: trying again ends what the one before still asks. */
+    private fun questions() = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job))
+
     /** Asks for the page list; the reader takes it from [source] when it is there. */
     private fun askList(source: ApiPageSource) {
-        viewModelScope.launch(asks) {
+        asks.launch {
             afterThePage()
             try {
                 source.list()
@@ -309,7 +313,7 @@ class ComicViewModel(
     /** The question about the place tells first that the server is away: with nothing to see the comic closes and says so. */
     private fun closeWhenAway() {
         val server = series.reachability ?: return
-        viewModelScope.launch(asks) {
+        asks.launch {
             combine(server.online, pageShown) { online, shown -> !online || shown }.first { it }
             if (!pageShown.value) close(LoadError.Offline)
         }
@@ -325,7 +329,7 @@ class ComicViewModel(
         was: ReadingDirection?,
         follow: Boolean,
     ) {
-        viewModelScope.launch(asks) {
+        asks.launch {
             afterThePage()
             val work =
                 try {
