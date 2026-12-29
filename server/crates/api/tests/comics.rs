@@ -75,6 +75,12 @@ fn cache_dirs(lib: &Library) -> Vec<std::path::PathBuf> {
     }
 }
 
+/// How many archives were extracted into the cache.
+fn extractions(lib: &Library) -> usize {
+    let dirs = cache_dirs(lib);
+    dirs.iter().filter(|d| d.join("done").exists()).count()
+}
+
 fn dimensions(bytes: &[u8]) -> (u32, u32) {
     let img = image::load_from_memory(bytes).unwrap();
     (img.width(), img.height())
@@ -114,7 +120,7 @@ async fn every_format_lists_its_pages_and_serves_them() {
         assert!(listing.json["pages"][1]["width"].is_null());
         assert!(listing.json["pages"][1]["height"].is_null());
 
-        let before = cache_dirs(&lib).len();
+        let before = extractions(&lib);
         for (i, (_, bytes)) in p.iter().enumerate() {
             let r = lib.get(&format!("/api/v1/items/{item}/pages/{i}")).await;
             assert_eq!(r.status, StatusCode::OK, "{file} page {i}");
@@ -123,8 +129,8 @@ async fn every_format_lists_its_pages_and_serves_them() {
             assert!(r.header("etag").starts_with('"'));
             assert_eq!(r.header("cache-control"), "private, max-age=86400");
         }
-        let extracted = cache_dirs(&lib).len() - before;
-        assert_eq!(extracted, usize::from(solid_cache), "{file}: cache folders");
+        let extracted = extractions(&lib) - before;
+        assert_eq!(extracted, usize::from(solid_cache), "{file}: extractions");
     }
 }
 
@@ -147,7 +153,11 @@ async fn solid_archives_are_extracted_once_for_concurrent_requests() {
     }
     let dirs = cache_dirs(&lib);
     assert_eq!(dirs.len(), 1, "one extraction: {dirs:?}");
-    for name in ["done", "names", "p00000", "p00001", "p00002"] {
+    // The last page was served as soon as it was there; the note that all are comes after it.
+    while extractions(&lib) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for name in ["index", "done", "p00000", "p00001", "p00002"] {
         assert!(dirs[0].join(name).exists(), "{name}");
     }
     assert!(
@@ -211,11 +221,12 @@ fn heavy_pages(kb: usize) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// The bytes of everything in the page cache.
+/// The bytes of all pages in the page cache.
 fn cache_size(lib: &Library) -> u64 {
     cache_dirs(lib)
         .iter()
         .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|f| f.file_name().to_string_lossy().starts_with('p'))
         .map(|f| f.metadata().map_or(0, |m| m.len()))
         .sum()
 }
@@ -394,6 +405,179 @@ async fn pages_can_be_scaled_and_are_cached_and_revalidated() {
         StatusCode::OK,
         "the tag of the original is not the scaled one's"
     );
+}
+
+/// Overwrite `at..at + bytes.len()` of a file of the library and put its time back: a test that
+/// something is not read again.
+fn spoil(path: &Path, at: u64, bytes: &[u8]) {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut file = std::fs::File::options().write(true).open(path).unwrap();
+    let time = file.metadata().unwrap().modified().unwrap();
+    file.seek(SeekFrom::Start(at)).unwrap();
+    file.write_all(bytes).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+#[tokio::test]
+async fn an_archive_is_opened_once_and_its_index_kept() {
+    let lib = Library::new().await;
+    let p = pages();
+    write_zip(&lib.dir.path().join("Zip v01.cbz"), &borrowed(&p));
+    write_tar(&lib.dir.path().join("Tar v02.cbt"), &borrowed(&p));
+    ingest(&lib).await;
+    for file in ["Zip v01.cbz", "Tar v02.cbt"] {
+        let path = lib.dir.path().join(file);
+        let item = item_at(&lib, file).await;
+        let uri = format!("/api/v1/items/{item}/pages");
+        let listing = lib.get(&uri).await;
+        assert_eq!(listing.json["count"], 3, "{file}");
+
+        // Without its directory the file cannot be opened as an archive any more: the list and
+        // the pages come from what was kept.
+        let size = std::fs::metadata(&path).unwrap().len();
+        let directory = if file.ends_with("cbz") { size - 100 } else { 0 };
+        spoil(&path, directory, &[0; 100]);
+        assert_eq!(lib.get(&uri).await.json, listing.json, "{file}");
+        for (i, (_, bytes)) in p.iter().enumerate() {
+            assert_eq!(&lib.get(&format!("{uri}/{i}")).await.body, bytes, "{file}");
+        }
+        assert_eq!(
+            lib.get(&format!("{uri}/3")).await.error_code(),
+            "no_such_page"
+        );
+
+        // Without the index it is opened again, and that shows.
+        for dir in cache_dirs(&lib) {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        let r = lib.get(&uri).await;
+        assert_eq!(
+            (r.status, r.error_code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, "not_a_comic"),
+            "{file}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_was_replaced_is_read_anew_also_before_a_scan() {
+    let lib = Library::new().await;
+    let path = lib.dir.path().join("Zip v01.cbz");
+    let p = pages();
+    write_zip(&path, &borrowed(&p));
+    ingest(&lib).await;
+    let item = item_at(&lib, "Zip v01.cbz").await;
+    let uri = format!("/api/v1/items/{item}/pages");
+    assert_eq!(lib.get(&uri).await.json["count"], 3);
+    let scaled = lib.get(&format!("{uri}/1?width=20")).await;
+    assert_eq!(dimensions(&scaled.body), (20, 30));
+
+    let new = [
+        ("a.png".to_owned(), png(50, 60, 4)),
+        ("b.png".to_owned(), png(70, 80, 5)),
+    ];
+    write_zip(&path, &borrowed(&new));
+    let listing = lib.get(&uri).await;
+    assert_eq!(listing.json["count"], 2);
+    assert_eq!(listing.json["pages"][1]["name"], "b.png");
+    assert_eq!(lib.get(&format!("{uri}/1")).await.body, new[1].1);
+    let scaled = lib.get(&format!("{uri}/1?width=20")).await;
+    assert_eq!(dimensions(&scaled.body), (20, 23), "made from the new one");
+    let r = lib.get(&format!("{uri}/2")).await;
+    assert_eq!(r.error_code(), "no_such_page");
+}
+
+#[tokio::test]
+async fn a_damaged_page_does_not_take_the_others_with_it() {
+    let lib = Library::new().await;
+    let path = lib.dir.path().join("Zip v01.cbz");
+    let p = pages();
+    write_zip(&path, &borrowed(&p));
+    ingest(&lib).await;
+    // The first bytes of the first page's header.
+    spoil(&path, 0, b"PK\x03\x04junkjunk");
+    spoil(&path, 40, &[0xAA; 20]);
+    let item = item_at(&lib, "Zip v01.cbz").await;
+    let uri = format!("/api/v1/items/{item}/pages");
+    assert_eq!(lib.get(&uri).await.json["count"], 3);
+    let r = lib.get(&format!("{uri}/0?width=300")).await;
+    assert_eq!(
+        (r.status, r.error_code()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "not_a_comic")
+    );
+    assert_eq!(lib.get(&format!("{uri}/1")).await.body, p[1].1);
+}
+
+/// Noise that a PNG cannot make small, in shades of gray or not.
+fn heavy_png(w: u32, h: u32, gray: bool) -> Vec<u8> {
+    let mut seed = 7u32;
+    let image = RgbaImage::from_fn(w, h, |x, y| {
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 29) as u8
+        };
+        let v = ((x / 8 + y / 8) % 200) as u8;
+        let r = v + next();
+        if gray {
+            Rgba([r, r, r, 255])
+        } else {
+            Rgba([r, v + next(), 220 - v + next(), 255])
+        }
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn a_heavy_page_that_is_not_wider_becomes_a_jpeg_of_the_same_size() {
+    let lib = Library::new().await;
+    let p = [
+        ("1.png".to_owned(), heavy_png(1000, 1200, false)),
+        ("2.png".to_owned(), png(1000, 1200, 2)),
+    ];
+    assert!(p[0].1.len() > 1024 * 1024, "{}", p[0].1.len());
+    write_zip(&lib.dir.path().join("Zip v01.cbz"), &borrowed(&p));
+    ingest(&lib).await;
+    let item = item_at(&lib, "Zip v01.cbz").await;
+    let uri = format!("/api/v1/items/{item}/pages");
+
+    let made = lib.get(&format!("{uri}/0?width=1280")).await;
+    assert_eq!(made.status, StatusCode::OK);
+    assert_eq!(made.header("content-type"), "image/jpeg");
+    assert_eq!(dimensions(&made.body), (1000, 1200), "never enlarged");
+    assert!(
+        made.body.len() * 3 <= p[0].1.len() * 2,
+        "{}",
+        made.body.len()
+    );
+    assert!(cache_dirs(&lib)[0].join("w1280-00000.jpg").exists());
+    let again = lib.get(&format!("{uri}/0?width=1280")).await;
+    assert_eq!(again.body, made.body);
+    assert_eq!(again.header("etag"), made.header("etag"));
+
+    // The original is another representation: it has another tag, also without a width.
+    let original = lib.get(&format!("{uri}/0")).await;
+    assert_eq!(original.header("content-type"), "image/png");
+    assert_eq!(original.body, p[0].1);
+    assert_ne!(original.header("etag"), made.header("etag"));
+    // A client that has the original under this URL, from a server that sent it so, keeps it.
+    let old = made.header("etag").replace("-made", "");
+    for tag in [made.header("etag"), &old] {
+        let request = Req::get(&format!("{uri}/0?width=1280"))
+            .bearer(&lib.user)
+            .header("if-none-match", tag);
+        let r = lib.app.send(request).await;
+        assert_eq!(
+            (r.status, r.header("etag")),
+            (StatusCode::NOT_MODIFIED, tag)
+        );
+    }
+
+    // A light page stays what it is.
+    let light = lib.get(&format!("{uri}/1?width=1280")).await;
+    assert_eq!(light.header("content-type"), "image/png");
+    assert_eq!(light.body, p[1].1);
 }
 
 #[tokio::test]

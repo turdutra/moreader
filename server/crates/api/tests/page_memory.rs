@@ -56,6 +56,21 @@ fn page(w: u32, h: u32, format: ImageFormat) -> Vec<u8> {
     out.into_inner()
 }
 
+/// A page with the grain of paint and paper, which a PNG keeps exactly: many MB.
+fn grainy(w: u32, h: u32) -> Vec<u8> {
+    let mut seed = 1u32;
+    let image = ImageBuffer::from_fn(w, h, |x, y| {
+        let v = u8::try_from((x / 24 + y / 32) % 240).unwrap();
+        Rgb([0, 4, 8].map(|tint| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            v + tint + u8::try_from(seed >> 29).unwrap()
+        }))
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
 /// Ask for a page and read the answer without keeping it, as a client's socket would.
 async fn fetch(app: &App, token: &str, uri: &str) -> (StatusCode, usize) {
     let request = Request::get(uri)
@@ -76,15 +91,16 @@ async fn fetch(app: &App, token: &str, uri: &str) -> (StatusCode, usize) {
 #[ignore = "measures peak RSS: release build, on its own (just rss-check)"]
 async fn serving_large_pages_stays_within_the_memory_budget() {
     let lib = Library::new().await;
-    // (name, width, height, format)
     let cases = [
-        ("strip.png", 6000, 9000, ImageFormat::Png),
-        ("scan.jpg", 4000, 6000, ImageFormat::Jpeg),
-        ("scan.png", 3000, 4500, ImageFormat::Png),
+        ("strip.png", page(6000, 9000, ImageFormat::Png)),
+        ("scan.jpg", page(4000, 6000, ImageFormat::Jpeg)),
+        ("scan.png", page(3000, 4500, ImageFormat::Png)),
+        // Heavy enough to become a JPEG of the same size.
+        ("paint.png", grainy(2600, 3900)),
     ];
-    for (i, (name, w, h, format)) in cases.into_iter().enumerate() {
-        let bytes = page(w, h, format);
-        println!("{name}: {w}x{h}, {} KB", bytes.len() / 1024);
+    let names = cases.each_ref().map(|(name, _)| *name);
+    for (i, (name, bytes)) in cases.into_iter().enumerate() {
+        println!("{name}: {} KB", bytes.len() / 1024);
         write_zip(
             &lib.dir.path().join(format!("Large v{:02}.cbz", i + 1)),
             &[(name, bytes.as_slice())],
@@ -110,13 +126,18 @@ async fn serving_large_pages_stays_within_the_memory_budget() {
     let mut worst_one = 0;
     let mut worst_eight = 0;
     let start = status("VmRSS");
-    for (i, (name, ..)) in cases.into_iter().enumerate() {
+    for (i, name) in names.into_iter().enumerate() {
         let (item,): (i64,) = sqlx::query_as("SELECT id FROM items WHERE root_path = ?")
             .bind(format!("Large v{:02}.cbz", i + 1))
             .fetch_one(lib.app.db().pool())
             .await
             .unwrap();
-        for (what, query) in [("original", ""), ("width=1200", "?width=1200")] {
+        for (what, query) in [
+            ("original", ""),
+            ("width=1200", "?width=1200"),
+            // Not wider than that: a JPEG of the same size, where that is worth it.
+            ("width=4096", "?width=4096"),
+        ] {
             let uri = format!("/api/v1/items/{item}/pages/0{query}");
             // No cached copy: every round does the whole work.
             let _ = std::fs::remove_dir_all(lib.app.config.path().join("cache"));
@@ -128,11 +149,14 @@ async fn serving_large_pages_stays_within_the_memory_budget() {
             println!("{name} {what}: peak +{grew} MB, sent {} KB", length / 1024);
             worst_one = worst_one.max(grew);
         }
-        let uri = format!("/api/v1/items/{item}/pages/0?width=1200");
+        // Each another width: two requests for the same one share the work.
+        let uris: Vec<String> = (1200..1208)
+            .map(|width| format!("/api/v1/items/{item}/pages/0?width={width}"))
+            .collect();
         let _ = std::fs::remove_dir_all(lib.app.config.path().join("cache"));
         let before = status("VmRSS");
         reset_peak();
-        let codes = futures_join(&lib.app, &lib.admin, &uri, 8).await;
+        let codes = futures_join(&lib.app, &lib.admin, &uris).await;
         let grew = status("VmHWM").saturating_sub(before);
         assert!(
             codes.iter().all(|c| *c == StatusCode::OK),
@@ -156,10 +180,10 @@ async fn serving_large_pages_stays_within_the_memory_budget() {
     assert!(retained < RETAINED_MB, "{retained} MB stayed");
 }
 
-async fn futures_join(app: &App, token: &str, uri: &str, n: usize) -> Vec<StatusCode> {
+async fn futures_join(app: &App, token: &str, uris: &[String]) -> Vec<StatusCode> {
     let mut tasks = tokio::task::JoinSet::new();
-    for _ in 0..n {
-        let (router, token, uri) = (app.router.clone(), token.to_owned(), uri.to_owned());
+    for uri in uris {
+        let (router, token, uri) = (app.router.clone(), token.to_owned(), uri.clone());
         tasks.spawn(async move {
             let request = Request::get(uri)
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))

@@ -1,16 +1,17 @@
-//! Scaling comic pages and covers down to JPEG within a memory budget (ADR 0018, "Memory").
+//! Making comic pages and covers smaller: scaled down to JPEG within a memory budget (ADR 0018,
+//! "Memory"), or only turned into a JPEG when the original is heavy for its size (ADR 0037).
 //!
 //! The decoded image is the big allocation, so its size is worked out from the header first and
 //! an image that does not fit [`BUDGET_BYTES`] is not decoded at all. Scaling is a plain area
-//! average that reads the decoded image once and needs two rows of working memory: no
+//! average that reads the decoded image once and needs a few rows of working memory: no
 //! intermediate image (`image::imageops::resize` keeps one of *source width × target height* at
 //! 16 bytes a pixel, 170 MB for a 6000 px wide page).
 
 use std::io::Cursor;
 
 use image::{
-    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage,
-    codecs::jpeg::JpegEncoder,
+    DynamicImage, GenericImageView, GrayImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb,
+    RgbImage, codecs::jpeg::JpegEncoder,
 };
 
 /// The most memory one decode may need: the compressed bytes, the decoded image and the scaled
@@ -20,12 +21,24 @@ pub(crate) const BUDGET_BYTES: u64 = 88 * 1024 * 1024;
 const MAX_SOURCE_WIDTH: u32 = 16_000;
 const MAX_SOURCE_HEIGHT: u32 = 32_000;
 
-/// What became of a request to scale an image down.
+/// The quality of a page that is scaled down. Scaling takes away the finest detail anyway.
+const SCALED_QUALITY: u8 = 85;
+/// The quality of a page that keeps its size, where screentones and small text show more.
+const SAME_SIZE_QUALITY: u8 = 90;
+/// An image that is not wider than asked is tried as a JPEG from this size on: below it the
+/// original is quick enough, and it is exact.
+const HEAVY_BYTES: usize = 1024 * 1024;
+
+/// What became of a request for an image of at most some width. All but the first mean: send the
+/// original.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Scaled {
+pub(crate) enum Fitted {
     Jpeg(Vec<u8>),
-    /// The image is not wider than asked: send it as it is.
+    /// The image is not wider than asked, nor heavy.
     NotWider,
+    /// It is not wider, and a JPEG of it was made but does not save a third: clean line art and
+    /// flat colours are smaller as a PNG.
+    NotSmaller,
     /// Decoding it would not fit the budget: send it as it is.
     TooLarge,
 }
@@ -77,19 +90,38 @@ fn frame_samples(frame: &[u8]) -> u64 {
     factors.iter().map(|(h, v)| units * h * v * 64).sum()
 }
 
-/// Scale the image in `bytes` down to `width` pixels and encode it as a JPEG. The image is
-/// decoded straight from the borrowed bytes. An error means they are not an image the decoder
-/// can read.
-pub(crate) fn scale_down(bytes: &[u8], width: u32, quality: u8) -> Result<Scaled, String> {
+/// Whether a PNG or JPEG of this many bytes may become a JPEG of the same size. An animated PNG may
+/// not: only its first picture would be left.
+fn may_be_reencoded(bytes: &[u8], format: Option<ImageFormat>) -> bool {
+    let animated = || {
+        bytes[..bytes.len().min(4096)]
+            .windows(4)
+            .any(|w| w == b"acTL")
+    };
+    bytes.len() >= HEAVY_BYTES
+        && match format {
+            Some(ImageFormat::Jpeg) => true,
+            Some(ImageFormat::Png) => !animated(),
+            _ => false,
+        }
+}
+
+/// Make a JPEG of the image in `bytes` that is at most `width` pixels wide: scaled down, or, when it
+/// is not wider, of the same size if that saves at least a third of a heavy image. The image is
+/// decoded straight from the borrowed bytes. An error means they are not an image the decoder can
+/// read.
+pub(crate) fn fit(bytes: &[u8], width: u32) -> Result<Fitted, String> {
     let reader = reader(bytes)?;
     let format = reader.format();
     let decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let (w, h) = decoder.dimensions();
-    if w <= width {
-        return Ok(Scaled::NotWider);
+    let same_size = w <= width;
+    if same_size && !may_be_reencoded(bytes, format) {
+        return Ok(Fitted::NotWider);
     }
+    let width = width.min(w);
     if w > MAX_SOURCE_WIDTH || h > MAX_SOURCE_HEIGHT {
-        return Ok(Scaled::TooLarge);
+        return Ok(Fitted::TooLarge);
     }
     let height = height_for(w, h, width);
     // What the decoder holds: the decoded image, and for some formats its own working copy.
@@ -105,12 +137,25 @@ pub(crate) fn scale_down(bytes: &[u8], width: u32, quality: u8) -> Result<Scaled
         .saturating_add(working)
         .saturating_add(u64::from(width) * u64::from(height) * 3);
     if need > BUDGET_BYTES {
-        return Ok(Scaled::TooLarge);
+        return Ok(Fitted::TooLarge);
     }
     let image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    let scaled = flatten_scaled(&image, width, height);
-    drop(image);
-    encode(&scaled, quality).map(Scaled::Jpeg)
+    if !same_size {
+        let scaled = flatten_scaled(&image, width, height);
+        drop(image);
+        return encode(scaled, SCALED_QUALITY).map(Fitted::Jpeg);
+    }
+    let jpeg = match image {
+        flat @ (DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_)) => {
+            encode(flat, SAME_SIZE_QUALITY)?
+        }
+        other => encode(flatten_scaled(&other, w, h), SAME_SIZE_QUALITY)?,
+    };
+    Ok(if jpeg.len() / 2 <= bytes.len() / 3 {
+        Fitted::Jpeg(jpeg)
+    } else {
+        Fitted::NotSmaller
+    })
 }
 
 /// A reader over borrowed bytes, with limits on what a header may ask for.
@@ -126,7 +171,19 @@ pub(crate) fn reader(bytes: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, String>
     Ok(reader)
 }
 
-pub(crate) fn encode(image: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
+/// A JPEG of `image` (gray, or without transparency): in shades of gray if it has no colour (most
+/// pages of a manga, also those that were scanned in colour), which takes half the time.
+pub(crate) fn encode(image: DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
+    let gray = |p: &Rgb<u8>| p.0[0] == p.0[1] && p.0[1] == p.0[2];
+    let image = match image {
+        DynamicImage::ImageRgb8(image) if image.pixels().all(gray) => {
+            let shades = image.pixels().map(|p| p.0[0]).collect();
+            GrayImage::from_raw(image.width(), image.height(), shades)
+                .map(DynamicImage::ImageLuma8)
+                .ok_or("an image of the wrong size")?
+        }
+        image => image,
+    };
     let mut jpeg = Vec::new();
     image
         .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, quality))
@@ -142,68 +199,91 @@ fn on_white([r, g, b, alpha]: [u8; 4]) -> [u8; 3] {
     [mix(r), mix(g), mix(b)]
 }
 
-/// `image` on a white background, scaled to `width` × `height`, which must not be larger than it.
-pub(crate) fn flatten_scaled(image: &DynamicImage, width: u32, height: u32) -> RgbImage {
-    let size = image.dimensions();
-    let target = (width, height);
-    match image {
-        DynamicImage::ImageRgb8(b) => area_average(size, target, |x, y| b.get_pixel(x, y).0),
+/// `image` on a white background, scaled to `width` × `height`, which must not be larger than it:
+/// gray if it is stored so, else RGB.
+pub(crate) fn flatten_scaled(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
+    let (from, to) = (image.dimensions(), (width, height));
+    let rgb = |samples| RgbImage::from_raw(width, height, samples).map(DynamicImage::ImageRgb8);
+    let scaled = match image {
         DynamicImage::ImageLuma8(b) => {
-            area_average(size, target, |x, y| [b.get_pixel(x, y).0[0]; 3])
+            let shades = area_average(from, to, b.rows().map(|row| row.map(|p| p.0)));
+            GrayImage::from_raw(width, height, shades).map(DynamicImage::ImageLuma8)
+        }
+        DynamicImage::ImageRgb8(b) => {
+            let rows = b.rows().map(|row| row.map(|p| p.0));
+            rgb(area_average(from, to, rows))
         }
         DynamicImage::ImageRgba8(b) => {
-            area_average(size, target, |x, y| on_white(b.get_pixel(x, y).0))
+            let rows = b.rows().map(|row| row.map(|p| on_white(p.0)));
+            rgb(area_average(from, to, rows))
         }
-        other => area_average(size, target, |x, y| on_white(other.get_pixel(x, y).0)),
-    }
+        other => {
+            let row = |y| (0..from.0).map(move |x| on_white(other.get_pixel(x, y).0));
+            rgb(area_average(from, to, (0..from.1).map(row)))
+        }
+    };
+    // `area_average` returns as many samples as the target has.
+    scaled.unwrap_or_default()
 }
 
 /// Every target pixel is the mean of the source area it covers. Positions are counted in units
 /// of 1/target of a source pixel, so all weights are whole numbers. A source pixel falls into at
 /// most two target pixels in each direction, because the target is not larger.
-fn area_average(
+///
+/// This is the longest step of making a page (the decoder and the encoder are written for speed),
+/// so what is the same for every row is worked out once and nothing is divided in the loops.
+fn area_average<const C: usize>(
     (sw, sh): (u32, u32),
     (tw, th): (u32, u32),
-    pixel: impl Fn(u32, u32) -> [u8; 3],
-) -> RgbImage {
-    let mut out = RgbImage::new(tw, th);
-    let (sw64, sh64) = (u64::from(sw), u64::from(sh));
-    let (tw64, th64) = (u64::from(tw), u64::from(th));
-    // One source row squeezed to the target width, and the sum of such rows.
-    let mut row = vec![0u64; tw as usize * 3];
-    let mut sum = vec![0u64; tw as usize * 3];
-    let total = sw64 * sh64;
-    let mut ty = 0u32;
-    for y in 0..sh {
-        row.fill(0);
-        for x in 0..sw {
-            let p = pixel(x, y);
-            let start = u64::from(x) * tw64;
-            let tx = start / sw64;
-            let first = ((tx + 1) * sw64 - start).min(tw64);
-            let at = tx as usize * 3;
-            for (c, value) in p.into_iter().enumerate() {
-                row[at + c] += u64::from(value) * first;
-                if first < tw64 {
-                    row[at + 3 + c] += u64::from(value) * (tw64 - first);
-                }
+    rows: impl Iterator<Item = impl Iterator<Item = [u8; C]>>,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(tw as usize * th as usize * C);
+    // For each source column: the target column it falls into, how much of it (of `tw`) does, and
+    // how much falls into the next one.
+    let columns: Vec<(usize, u32, u32)> = (0..u64::from(sw))
+        .map(|x| {
+            let (sw, tw) = (u64::from(sw), u64::from(tw));
+            let start = x * tw;
+            let into = start / sw;
+            let first = ((into + 1) * sw - start).min(tw);
+            // None is larger than `tw`.
+            (into as usize, first as u32, (tw - first) as u32)
+        })
+        .collect();
+    let (sh64, th64) = (u64::from(sh), u64::from(th));
+    // One source row squeezed to the target width (at most 255 * MAX_SOURCE_WIDTH), with room for
+    // the "next one" of the last column, which gets nothing; and the sum of such rows.
+    let mut squeezed = vec![[0u32; C]; tw as usize + 1];
+    let mut sum = vec![[0u64; C]; tw as usize];
+    // The mean is (sum + total / 2) / total, rounded down. All these numbers are far below 2^53,
+    // and two different quotients are at least 1 / total > 1e-9 apart: with a nudge smaller than
+    // that, and larger than any rounding error, the product with 1 / total rounds down the same.
+    let total = u64::from(sw) * sh64;
+    let (half, inverse) = (total / 2, 1.0 / total as f64);
+    let mean = |sum: u64| ((sum + half) as f64 * inverse + 1e-10) as u8;
+    let mut ty = 0u64;
+    for (y, row) in (0u64..).zip(rows) {
+        squeezed.fill([0; C]);
+        for (pixel, &(into, first, rest)) in row.zip(&columns) {
+            for c in 0..C {
+                squeezed[into][c] += u32::from(pixel[c]) * first;
+                squeezed[into + 1][c] += u32::from(pixel[c]) * rest;
             }
         }
-        let start = u64::from(y) * th64;
-        let first = ((u64::from(ty) + 1) * sh64 - start).min(th64);
-        for (s, r) in sum.iter_mut().zip(&row) {
-            *s += r * first;
-        }
-        if start + th64 >= (u64::from(ty) + 1) * sh64 {
-            for tx in 0..tw {
-                let at = tx as usize * 3;
-                let mean =
-                    |c: usize| u8::try_from((sum[at + c] + total / 2) / total).unwrap_or(u8::MAX);
-                out.put_pixel(tx, ty, image::Rgb([mean(0), mean(1), mean(2)]));
+        let start = y * th64;
+        let first = ((ty + 1) * sh64 - start).min(th64);
+        for (sum, row) in sum.iter_mut().zip(&squeezed) {
+            for c in 0..C {
+                sum[c] += u64::from(row[c]) * first;
             }
+        }
+        if start + th64 >= (ty + 1) * sh64 {
+            out.extend(sum.as_flattened().iter().map(|&sum| mean(sum)));
             ty += 1;
-            for (s, r) in sum.iter_mut().zip(&row) {
-                *s = r * (th64 - first);
+            for (sum, row) in sum.iter_mut().zip(&squeezed) {
+                for c in 0..C {
+                    sum[c] = u64::from(row[c]) * (th64 - first);
+                }
             }
         }
     }
@@ -213,7 +293,7 @@ fn area_average(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{ImageBuffer, Rgb, Rgba, RgbaImage};
+    use image::{ImageBuffer, Rgba, RgbaImage};
 
     fn png(image: &RgbaImage) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
@@ -221,22 +301,73 @@ mod tests {
         out.into_inner()
     }
 
+    fn scaled(image: &DynamicImage, width: u32, height: u32) -> RgbImage {
+        flatten_scaled(image, width, height).into_rgb8()
+    }
+
+    #[test]
+    fn scaling_is_the_exact_mean() {
+        let mut seed = 3;
+        for (sw, sh, tw, th) in [
+            (97u32, 61u32, 40u32, 25u32),
+            (64, 64, 64, 64),
+            (100, 7, 99, 6),
+            (33, 90, 1, 1),
+            (50, 41, 25, 41),
+        ] {
+            let mut sample = || noise(&mut seed, 8);
+            let image = RgbImage::from_fn(sw, sh, |_, _| Rgb([sample(), sample(), sample()]));
+            // How much of source pixel i is in target pixel t, times both sizes.
+            let overlap = |i: u32, s: u32, t: u32, n: u32| {
+                let (from, to) = ((i * n).max(t * s), ((i + 1) * n).min((t + 1) * s));
+                u64::from(to.saturating_sub(from))
+            };
+            let mean = |tx, ty, c: usize| {
+                let mut sum = 0;
+                for (x, y, p) in image.enumerate_pixels() {
+                    sum += u64::from(p.0[c]) * overlap(x, sw, tx, tw) * overlap(y, sh, ty, th);
+                }
+                let total = u64::from(sw * sh);
+                u8::try_from((sum + total / 2) / total).unwrap()
+            };
+            let got = scaled(&DynamicImage::ImageRgb8(image.clone()), tw, th);
+            for tx in (0..tw).step_by(7) {
+                for ty in (0..th).step_by(5) {
+                    let want = [0, 1, 2].map(|c| mean(tx, ty, c));
+                    assert_eq!(got.get_pixel(tx, ty).0, want, "{sw}x{sh} to {tw}x{th}");
+                }
+            }
+            // A gray image gives what the same one in RGB gives, and stays gray.
+            let gray = DynamicImage::ImageRgb8(image).to_luma8();
+            let as_rgb = DynamicImage::ImageLuma8(gray.clone()).into_rgb8();
+            let small = flatten_scaled(&DynamicImage::ImageLuma8(gray), tw, th);
+            assert!(matches!(small, DynamicImage::ImageLuma8(_)));
+            assert_eq!(
+                small.into_rgb8(),
+                scaled(&DynamicImage::ImageRgb8(as_rgb), tw, th)
+            );
+        }
+        // White stays white, whatever the sizes.
+        let white = DynamicImage::ImageLuma8(GrayImage::from_pixel(1601, 907, image::Luma([255])));
+        assert!(scaled(&white, 1280, 725).pixels().all(|p| p.0 == [255; 3]));
+    }
+
     #[test]
     fn pixels_are_averaged_over_the_area_they_cover() {
         // 4 x 2 to 2 x 1: each target pixel is the mean of a 2 x 2 block.
         let src = ImageBuffer::from_fn(4, 2, |x, y| Rgb([(x * 40 + y * 20) as u8; 3]));
-        let out = flatten_scaled(&DynamicImage::ImageRgb8(src), 2, 1);
+        let out = scaled(&DynamicImage::ImageRgb8(src), 2, 1);
         assert_eq!(out.get_pixel(0, 0).0, [30; 3]);
         assert_eq!(out.get_pixel(1, 0).0, [110; 3]);
         // 3 to 2: the middle pixel is shared half and half (weights 2:1 and 1:2).
         let src = ImageBuffer::from_fn(3, 1, |x, _| Rgb([[0u8, 90, 180][x as usize]; 3]));
-        let out = flatten_scaled(&DynamicImage::ImageRgb8(src), 2, 1);
+        let out = scaled(&DynamicImage::ImageRgb8(src), 2, 1);
         assert_eq!(out.get_pixel(0, 0).0, [30; 3]);
         assert_eq!(out.get_pixel(1, 0).0, [150; 3]);
         // The same size changes nothing; odd ratios keep a flat colour flat.
         let flat = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(1013, 757, Rgb([9, 200, 77])));
         for (w, h) in [(1013, 757), (1000, 700), (333, 1), (1, 757)] {
-            let out = flatten_scaled(&flat, w, h);
+            let out = scaled(&flat, w, h);
             assert_eq!(out.dimensions(), (w, h));
             assert!(out.pixels().all(|p| p.0 == [9, 200, 77]), "{w}x{h}");
         }
@@ -245,40 +376,103 @@ mod tests {
     #[test]
     fn transparency_goes_on_white() {
         let src = DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 0])));
-        assert!(flatten_scaled(&src, 2, 2).pixels().all(|p| p.0 == [255; 3]));
+        assert!(scaled(&src, 2, 2).pixels().all(|p| p.0 == [255; 3]));
         let half = DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 128])));
-        assert!(
-            flatten_scaled(&half, 2, 2)
-                .pixels()
-                .all(|p| p.0 == [127; 3])
-        );
+        assert!(scaled(&half, 2, 2).pixels().all(|p| p.0 == [127; 3]));
         // A 16-bit image takes the general path.
         let deep = DynamicImage::ImageRgb16(ImageBuffer::from_pixel(4, 4, Rgb([65535u16, 0, 0])));
-        assert!(
-            flatten_scaled(&deep, 2, 2)
-                .pixels()
-                .all(|p| p.0 == [255, 0, 0])
-        );
+        assert!(scaled(&deep, 2, 2).pixels().all(|p| p.0 == [255, 0, 0]));
     }
 
     #[test]
     fn pages_are_scaled_down_never_up_and_junk_is_an_error() {
         let big = png(&RgbaImage::from_pixel(1200, 800, Rgba([10, 20, 30, 255])));
-        let Scaled::Jpeg(jpeg) = scale_down(&big, 300, 85).unwrap() else {
+        let Fitted::Jpeg(jpeg) = fit(&big, 300).unwrap() else {
             panic!("not scaled")
         };
         let scaled = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((scaled.width(), scaled.height()), (300, 200));
-        assert_eq!(scale_down(&big, 1200, 85).unwrap(), Scaled::NotWider);
-        assert_eq!(scale_down(&big, 4000, 85).unwrap(), Scaled::NotWider);
-        assert!(scale_down(b"not an image", 100, 85).is_err());
+        assert_eq!(fit(&big, 1200).unwrap(), Fitted::NotWider);
+        assert_eq!(fit(&big, 4000).unwrap(), Fitted::NotWider);
+        assert!(fit(b"not an image", 100).is_err());
+    }
+
+    /// `n` pseudo-random bits.
+    fn noise(seed: &mut u32, n: u32) -> u8 {
+        *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        u8::try_from(*seed >> (32 - n)).unwrap()
+    }
+
+    #[test]
+    fn a_heavy_page_keeps_its_size_and_loses_weight_only_if_that_saves_a_third() {
+        let mut seed = 1;
+        // Paint with some grain: a PNG stores the grain exactly.
+        let mut paint = |w, h| {
+            RgbaImage::from_fn(w, h, |x, y| {
+                let v = ((x / 8 + y / 8) % 200) as u8;
+                Rgba([
+                    v + noise(&mut seed, 3),
+                    v + noise(&mut seed, 3),
+                    220 - v,
+                    255,
+                ])
+            })
+        };
+        let heavy = png(&paint(900, 1100));
+        assert!(heavy.len() > HEAVY_BYTES, "{}", heavy.len());
+        let Fitted::Jpeg(jpeg) = fit(&heavy, 900).unwrap() else {
+            panic!("not made smaller")
+        };
+        assert!(jpeg.len() * 3 <= heavy.len() * 2);
+        let image = image::load_from_memory(&jpeg).unwrap().into_rgb8();
+        assert_eq!(image.dimensions(), (900, 1100));
+        // The same picture: the mean error of a sample is a few steps of 256.
+        let before = image::load_from_memory(&heavy).unwrap().into_rgb8();
+        let error: u64 = before
+            .as_raw()
+            .iter()
+            .zip(image.as_raw())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        assert!(error / (before.as_raw().len() as u64) < 4);
+
+        // The same page as an animated PNG (a chunk that says so in front of the picture).
+        let mut animated = heavy.clone();
+        animated.splice(33..33, *b"\0\0\0\x08acTL\0\0\0\x01\0\0\0\0\xb4\x2d\xe9\xa0");
+        assert_eq!(fit(&animated, 900).unwrap(), Fitted::NotWider);
+        // A light one is not even decoded.
+        assert_eq!(fit(&png(&paint(100, 100)), 900).unwrap(), Fitted::NotWider);
+
+        // Dots in eight colours: exact and small as a PNG, blurred and bigger as a JPEG.
+        let mut seed = 5;
+        let dots = png(&RgbaImage::from_fn(1800, 1800, |_, _| {
+            let mut dot = || noise(&mut seed, 1) * 255;
+            Rgba([dot(), dot(), dot(), 255])
+        }));
+        assert!(dots.len() > HEAVY_BYTES, "{}", dots.len());
+        assert_eq!(fit(&dots, 1800).unwrap(), Fitted::NotSmaller);
+    }
+
+    #[test]
+    fn a_page_without_colour_is_a_gray_jpeg() {
+        let gray = RgbImage::from_fn(64, 48, |x, y| Rgb([(x * 3 + y) as u8; 3]));
+        let mut blot = gray.clone();
+        blot.put_pixel(60, 40, Rgb([200, 10, 10]));
+        for (image, colour) in [(gray, false), (blot, true)] {
+            let jpeg = encode(DynamicImage::ImageRgb8(image), 90).unwrap();
+            let back = image::load_from_memory(&jpeg).unwrap();
+            assert_eq!(back.color().has_color(), colour);
+            assert_eq!(back.dimensions(), (64, 48));
+            let near = back.into_rgb8().get_pixel(10, 10).0[0].abs_diff(40);
+            assert!(near < 8, "{near}");
+        }
     }
 
     #[test]
     fn an_image_that_does_not_fit_the_budget_is_not_decoded() {
         // 6000 x 5200 RGBA is 119 MiB decoded. A flat PNG of it is tiny.
         let huge = png(&RgbaImage::from_pixel(6000, 5200, Rgba([1, 2, 3, 255])));
-        assert_eq!(scale_down(&huge, 1200, 85).unwrap(), Scaled::TooLarge);
+        assert_eq!(fit(&huge, 1200).unwrap(), Fitted::TooLarge);
     }
 
     #[test]

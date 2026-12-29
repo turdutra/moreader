@@ -4417,7 +4417,7 @@
           {
             "name": "width",
             "in": "query",
-            "description": "Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). Without it,\nwhen the page is not wider, or when it is too large to scale within the server's memory\nbudget (about 24 megapixels), the original image is sent.",
+            "description": "Send the page scaled down to at most this many pixels wide (JPEG, 1 to 4096). A page that is\nnot wider is sent as the original image, unless that has more than 1 MB and a JPEG of the\nsame size is much smaller. Without `width`, or when the page is too large to scale within\nthe server's memory budget (about 24 megapixels), it is always the original.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -4439,7 +4439,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The image: the original (`image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/gif`), or a JPEG scaled to `width`",
+            "description": "The image: the original (`image/jpeg`, `image/png`, `image/webp`, `image/avif` or `image/gif`), or a JPEG made for `width`",
             "content": {
               "image/*": {
                 "schema": {

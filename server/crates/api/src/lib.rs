@@ -18,6 +18,7 @@ mod bootstrap;
 mod clippings;
 mod collections;
 mod covers;
+mod decoding;
 mod dictionaries;
 mod dictionary_jobs;
 mod editing;

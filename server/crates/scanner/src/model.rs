@@ -33,7 +33,7 @@ pub struct UnchangedFile {
 }
 
 /// What the file system says about a file without opening it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileStat {
     /// For a folder of images: the sum of the sizes of the images.
     pub size: u64,
