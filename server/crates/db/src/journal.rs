@@ -14,7 +14,7 @@ use domain::link::fold;
 use sqlx::FromRow;
 
 use crate::access::Access;
-use crate::clippings::{self, Preview, WorkClippings};
+use crate::clippings::{self, Preview};
 use crate::reads::{self, DatePrecision, Read, ReadFormat, ReadStatus};
 use crate::reviews::{self, NewReview, Review};
 use crate::works::Contributor;
@@ -283,34 +283,6 @@ async fn progress_by_work(db: &Db, access: &Access) -> Result<HashMap<i64, Journ
         .collect())
 }
 
-/// Everything the Journal is made of, before filtering.
-struct Book {
-    work: JournalWork,
-    review: Option<Review>,
-    clippings: WorkClippings,
-    /// The newest clipping whose quote or note says what is searched for.
-    matched: Option<Preview>,
-}
-
-impl Book {
-    fn names(&self, q: &str) -> bool {
-        fold(&self.work.title).contains(q)
-            || self.work.authors.iter().any(|a| fold(&a.name).contains(q))
-    }
-
-    /// The review or a clipping says it.
-    fn says(&self, q: &str) -> bool {
-        self.review
-            .as_ref()
-            .is_some_and(|r| fold(&r.body).contains(q))
-            || self.matched.is_some()
-    }
-
-    fn has_text(&self) -> bool {
-        self.review.as_ref().is_some_and(|r| !r.body.is_empty())
-    }
-}
-
 fn year_of(date: &str) -> Option<i32> {
     date.get(..4)?.parse().ok()
 }
@@ -342,10 +314,10 @@ pub async fn timeline(
 ) -> Result<Option<Timeline>> {
     // Newest first; the reads of unknown date sort as '' and so come last.
     let all: Vec<Read> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.* FROM reads r JOIN works w ON w.id = r.work_id
+        "SELECT r.* FROM reads r
          WHERE r.user_id = ? AND r.deleted_at IS NULL AND r.status <> 'want' AND {}
          ORDER BY {} DESC, r.id DESC",
-        access.own_work_cond("w"),
+        access.kept_row_cond("r"),
         reads::sort_date_of("r")
     )))
     .bind(access.user_id)
@@ -359,43 +331,47 @@ pub async fn timeline(
     }
 
     let reviews: Vec<Review> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.* FROM reviews r JOIN works w ON w.id = r.work_id
+        "SELECT r.* FROM reviews r
          WHERE r.user_id = ? AND r.deleted_at IS NULL AND {}
          ORDER BY r.created_at DESC, r.work_id DESC",
-        access.own_work_cond("w")
+        access.kept_row_cond("r")
     )))
     .bind(access.user_id)
     .fetch_all(db.pool())
     .await?;
     let q = filter.q.filter(|q| !q.trim().is_empty()).map(fold);
-    let mut kept = clippings::by_work(db, access).await?;
+    let kept = clippings::counts_by_work(db, access).await?;
     let mut matched = match q.as_deref().filter(|q| !q.is_empty()) {
         Some(q) => clippings::matching_by_work(db, access, q).await?,
         None => HashMap::new(),
     };
-    let ids: BTreeSet<i64> = all
-        .iter()
-        .map(|r| r.work_id)
-        .chain(reviews.iter().map(|r| r.work_id))
-        .chain(kept.keys().copied().filter(|_| filter.include_clipped))
-        .collect();
-    let ids: Vec<i64> = ids.into_iter().collect();
     let read_works: HashSet<i64> = all.iter().map(|r| r.work_id).collect();
     let review_order: Vec<i64> = reviews.iter().map(|r| r.work_id).collect();
     let mut reviews: HashMap<i64, Review> = reviews.into_iter().map(|r| (r.work_id, r)).collect();
-    let books: HashMap<i64, Book> = works(db, access, &ids)
-        .await?
-        .into_iter()
-        .map(|(id, work)| {
-            let book = Book {
-                work,
-                review: reviews.remove(&id),
-                clippings: kept.remove(&id).unwrap_or_default(),
-                matched: matched.remove(&id),
-            };
-            (id, book)
+
+    // A search looks at the title and the authors of every book. Without one only the books that
+    // are shown are loaded, at the end.
+    let mut books: HashMap<i64, JournalWork> = if q.is_some() {
+        let ids: BTreeSet<i64> = read_works
+            .iter()
+            .chain(&review_order)
+            .chain(kept.keys().filter(|_| filter.include_clipped))
+            .copied()
+            .collect();
+        works(db, access, &ids.into_iter().collect::<Vec<_>>()).await?
+    } else {
+        HashMap::new()
+    };
+    let named = |id: i64, q: &str| {
+        books.get(&id).is_some_and(|book| {
+            fold(&book.title).contains(q) || book.authors.iter().any(|a| fold(&a.name).contains(q))
         })
-        .collect();
+    };
+    // The review or a clipping says it.
+    let says = |id: i64, q: &str| {
+        reviews.get(&id).is_some_and(|r| fold(&r.body).contains(q)) || matched.contains_key(&id)
+    };
+    let has_text = |id: i64| reviews.get(&id).is_some_and(|r| !r.body.is_empty());
 
     // The read that carries each book's review: the newest finished or abandoned one, else the
     // open one.
@@ -406,23 +382,7 @@ pub async fn timeline(
     for read in &all {
         carrier.entry(read.work_id).or_insert(read.id);
     }
-
-    let entry = |read: &Read| -> Option<Entry> {
-        let book = books.get(&read.work_id)?;
-        let carries = carrier.get(&read.work_id) == Some(&read.id);
-        Some(Entry {
-            read: read.clone(),
-            work: book.work.clone(),
-            date: date_of(read),
-            review: book.review.clone().filter(|_| carries),
-            has_review: book.review.is_some(),
-            clippings: book.clippings.count,
-            previews: book.clippings.previews.clone(),
-            matched: book.matched.clone(),
-            position: 0,
-            progress: None,
-        })
-    };
+    let carries = |read: &Read| carrier.get(&read.work_id) == Some(&read.id);
 
     // A search of punctuation alone folds to nothing and finds nothing.
     let nothing = q.as_deref() == Some("");
@@ -433,78 +393,60 @@ pub async fn timeline(
         let date = date_of(read);
         let year = date.as_deref().and_then(year_of);
         years.extend(year);
-        let Some(book) = books.get(&read.work_id) else {
-            continue;
-        };
-        let carries = carrier.get(&read.work_id) == Some(&read.id);
+        let work = read.work_id;
         let keep = !nothing
             && filter.year.is_none_or(|y| year == Some(y))
             && filter.status.is_none_or(|s| read.status == s)
-            && (!filter.has_review || (carries && book.has_text()))
+            && (!filter.has_review || (carries(read) && has_text(work)))
             && q.as_deref()
-                .is_none_or(|q| book.names(q) || (carries && book.says(q)));
+                .is_none_or(|q| named(work, q) || (carries(read) && says(work, q)));
         if keep {
             matching.push(read);
         }
     }
 
-    // The books with clippings and no read, newest clipping first.
-    let mut clipped: Vec<Clipped> = Vec::new();
+    // One timeline of the reads and of the books with clippings and no read.
+    enum Line<'a> {
+        Read(&'a Read),
+        Clipped { work: i64, date: String, at: i64 },
+    }
+    let mut clipped: Vec<(String, i64, i64)> = Vec::new();
     if filter.include_clipped {
-        let mut unread_books: Vec<&Book> = books
+        let mut unread_books: Vec<(i64, i64)> = kept
             .iter()
-            .filter(|(id, b)| !read_works.contains(id) && b.clippings.count > 0)
-            .map(|(_, b)| b)
+            .filter(|(work, _)| !read_works.contains(work))
+            .map(|(&work, &(_, newest))| (newest, work))
             .collect();
-        unread_books.sort_by_key(|b| {
-            std::cmp::Reverse((
-                b.clippings.previews.first().map(|p| p.created_at),
-                b.work.id,
-            ))
-        });
-        for book in unread_books {
-            let Some(clipped_at) = book.clippings.previews.first().map(|p| p.created_at) else {
-                continue;
-            };
+        // Newest clipping first.
+        unread_books.sort_unstable_by(|a, b| b.cmp(a));
+        for (clipped_at, work) in unread_books {
             let date = dates::date_of_unix(clipped_at);
             let year = year_of(&date);
             years.extend(year);
             let keep = !nothing
                 && filter.status.is_none()
                 && filter.year.is_none_or(|y| year == Some(y))
-                && (!filter.has_review || book.has_text())
-                && q.as_deref().is_none_or(|q| book.names(q) || book.says(q));
+                && (!filter.has_review || has_text(work))
+                && q.as_deref().is_none_or(|q| named(work, q) || says(work, q));
             if keep {
-                clipped.push(Clipped {
-                    work: book.work.clone(),
-                    date,
-                    clipped_at,
-                    review: book.review.clone(),
-                    clippings: book.clippings.count,
-                    previews: book.clippings.previews.clone(),
-                    matched: book.matched.clone(),
-                    position: 0,
-                });
+                clipped.push((date, clipped_at, work));
             }
         }
     }
 
-    // One timeline of both, newest first; on the same day the clipped book comes first.
-    enum Line<'a> {
-        Read(&'a Read),
-        Clipped(Box<Clipped>),
-    }
+    // Newest first; on the same day the clipped book comes first.
     let total = matching.len() + clipped.len();
     let mut lines: Vec<Line<'_>> = Vec::with_capacity(total);
+    let line = |(date, at, work)| Line::Clipped { work, date, at };
     let mut clipped = clipped.into_iter().peekable();
     for read in matching {
         let date = date_of(read).unwrap_or_default();
-        while let Some(c) = clipped.next_if(|c| c.date >= date) {
-            lines.push(Line::Clipped(Box::new(c)));
+        while let Some(c) = clipped.next_if(|(day, _, _)| *day >= date) {
+            lines.push(line(c));
         }
         lines.push(Line::Read(read));
     }
-    lines.extend(clipped.map(|c| Line::Clipped(Box::new(c))));
+    lines.extend(clipped.map(line));
 
     let size = usize::try_from(limit).unwrap_or(usize::MAX).max(1);
     let mut start = usize::try_from(offset).unwrap_or(0);
@@ -515,20 +457,82 @@ pub async fn timeline(
     {
         start = at / size * size;
     }
+    let page: Vec<(i64, Line<'_>)> = (0_i64..).zip(lines).skip(start).take(size).collect();
+    let open: Vec<&Read> = all
+        .iter()
+        .filter(|r| r.status == ReadStatus::Reading)
+        .collect();
+    let without_read: Vec<i64> = if filter.year.is_some() || filter.status.is_some() || nothing {
+        Vec::new()
+    } else {
+        review_order
+            .into_iter()
+            .filter(|id| !read_works.contains(id))
+            // With `include_clipped`, a book with clippings is in the timeline instead.
+            .filter(|id| !filter.include_clipped || !kept.contains_key(id))
+            .filter(|&id| !filter.has_review || has_text(id))
+            .filter(|&id| q.as_deref().is_none_or(|q| named(id, q) || says(id, q)))
+            .collect()
+    };
+
+    // What is shown is known: load the books it is about.
+    let shown: BTreeSet<i64> = page
+        .iter()
+        .map(|(_, line)| match line {
+            Line::Read(read) => read.work_id,
+            Line::Clipped { work, .. } => *work,
+        })
+        .chain(open.iter().map(|r| r.work_id))
+        .chain(without_read.iter().copied())
+        .collect();
+    let shown: Vec<i64> = shown.into_iter().collect();
+    if q.is_none() {
+        books = works(db, access, &shown).await?;
+    }
+    let previews = clippings::previews(db, access, &shown).await?;
+    let clippings_of = |id: i64| kept.get(&id).map_or(0, |(count, _)| *count);
+    let previews_of = |id: i64| previews.get(&id).cloned().unwrap_or_default();
+
+    let entry = |read: &Read, position: i64| -> Option<Entry> {
+        let work = read.work_id;
+        let review = reviews.get(&work);
+        Some(Entry {
+            read: read.clone(),
+            work: books.get(&work)?.clone(),
+            date: date_of(read),
+            review: review.filter(|_| carries(read)).cloned(),
+            has_review: review.is_some(),
+            clippings: clippings_of(work),
+            previews: previews_of(work),
+            matched: matched.get(&work).cloned(),
+            position,
+            progress: None,
+        })
+    };
     let mut entries = Vec::new();
     let mut clipped = Vec::new();
-    for (position, line) in (0_i64..).zip(lines).skip(start).take(size) {
+    for (position, line) in page {
         match line {
-            Line::Read(read) => entries.extend(entry(read).map(|e| Entry { position, ..e })),
-            Line::Clipped(c) => clipped.push(Clipped { position, ..*c }),
+            Line::Read(read) => entries.extend(entry(read, position)),
+            Line::Clipped { work, date, at } => {
+                clipped.extend(books.get(&work).map(|book| Clipped {
+                    work: book.clone(),
+                    date,
+                    clipped_at: at,
+                    review: reviews.get(&work).cloned(),
+                    clippings: clippings_of(work),
+                    previews: previews_of(work),
+                    matched: matched.get(&work).cloned(),
+                    position,
+                }))
+            }
         }
     }
 
     let progress = progress_by_work(db, access).await?;
-    let mut reading_now: Vec<Entry> = all
-        .iter()
-        .filter(|r| r.status == ReadStatus::Reading)
-        .filter_map(&entry)
+    let mut reading_now: Vec<Entry> = open
+        .into_iter()
+        .filter_map(|read| entry(read, 0))
         .map(|mut e| {
             e.progress = progress.get(&e.work.id).cloned();
             e
@@ -543,28 +547,18 @@ pub async fn timeline(
         std::cmp::Reverse((last, e.read.id))
     });
 
-    let without_read = if filter.year.is_some() || filter.status.is_some() || nothing {
-        Vec::new()
-    } else {
-        review_order
-            .iter()
-            .filter(|id| !read_works.contains(id))
-            .filter_map(|id| books.get(id))
-            // With `include_clipped`, a book with clippings is in the timeline instead.
-            .filter(|b| !filter.include_clipped || b.clippings.count == 0)
-            .filter(|b| !filter.has_review || b.has_text())
-            .filter(|b| q.as_deref().is_none_or(|q| b.names(q) || b.says(q)))
-            .filter_map(|b| {
-                Some(Unread {
-                    work: b.work.clone(),
-                    review: b.review.clone()?,
-                    clippings: b.clippings.count,
-                    previews: b.clippings.previews.clone(),
-                    matched: b.matched.clone(),
-                })
+    let without_read = without_read
+        .into_iter()
+        .filter_map(|id| {
+            Some(Unread {
+                work: books.get(&id)?.clone(),
+                review: reviews.remove(&id)?,
+                clippings: clippings_of(id),
+                previews: previews_of(id),
+                matched: matched.remove(&id),
             })
-            .collect()
-    };
+        })
+        .collect();
 
     Ok(Some(Timeline {
         total: i64::try_from(total).unwrap_or(i64::MAX),
@@ -581,9 +575,9 @@ pub async fn timeline(
 /// read that exists.)
 async fn is_wanted(db: &Db, access: &Access, id: i64) -> Result<bool> {
     let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM reads r JOIN works w ON w.id = r.work_id
+        "SELECT EXISTS (SELECT 1 FROM reads r
                         WHERE r.id = ? AND r.user_id = ? AND r.deleted_at IS NULL AND {})",
-        access.own_work_cond("w")
+        access.kept_row_cond("r")
     )))
     .bind(id)
     .bind(access.user_id)

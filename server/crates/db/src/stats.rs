@@ -18,9 +18,9 @@
 //! **Hours listened** come from `listening_sessions`, which does not exist yet:
 //! see [`listening_seconds`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use sqlx::SqliteConnection;
+use sqlx::{FromRow, SqliteConnection};
 
 use crate::access::Access;
 use crate::{Db, Result, dates};
@@ -124,18 +124,38 @@ fn format_sql(access: &Access) -> String {
     )
 }
 
-/// The user's finished reads of works they may see, with their format, as a CTE named `finished`
-/// (`?1` is the user).
-fn finished_cte(access: &Access) -> String {
-    format!(
-        "WITH finished AS (
-            SELECT r.work_id, r.finished_on, {} AS format
-            FROM reads r JOIN works w ON w.id = r.work_id
-            WHERE r.user_id = ?1 AND r.status = 'finished' AND r.deleted_at IS NULL
-              AND r.finished_on IS NOT NULL AND {})",
+/// A finished read of a work the user may see.
+#[derive(FromRow)]
+struct Finished {
+    work_id: i64,
+    finished_on: String,
+    /// `ebook`, `audiobook` or `None`: not known.
+    format: Option<String>,
+}
+
+/// The user's finished reads of works they may see. Read once: every number starts from them.
+async fn finished(conn: &mut SqliteConnection, access: &Access) -> Result<Vec<Finished>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT r.work_id, r.finished_on, {} AS format
+         FROM reads r
+         WHERE r.user_id = ? AND r.status = 'finished' AND r.deleted_at IS NULL
+           AND r.finished_on IS NOT NULL AND {}",
         format_sql(access),
-        access.own_work_cond("w")
-    )
+        access.kept_row_cond("r")
+    )))
+    .bind(access.user_id)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// `[[work_id, how many of these reads], ...]`, for `json_each`.
+fn times_read<'a>(reads: impl Iterator<Item = &'a Finished>) -> String {
+    let mut times: BTreeMap<i64, i64> = BTreeMap::new();
+    for read in reads {
+        *times.entry(read.work_id).or_default() += 1;
+    }
+    serde_json::to_string(&times.into_iter().collect::<Vec<_>>())
+        .unwrap_or_else(|_| "[]".to_owned())
 }
 
 /// The offsets [`compute_with_offset`] accepts, in minutes east of UTC (UTC-14:00 to UTC+14:00).
@@ -158,43 +178,23 @@ pub async fn compute_with_offset(
     year: i32,
     tz_offset_minutes: i32,
 ) -> Result<Stats> {
-    let user_id = access.user_id;
     // One read transaction: every number comes from the same snapshot.
     let mut tx = db.pool().begin().await?;
     let (from, to) = dates::year_bounds(year);
+    let reads = finished(&mut tx, access).await?;
+    let of_year = |read: &&Finished| (&from..&to).contains(&&read.finished_on);
 
-    let month_rows: Vec<(i64, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT CAST(substr(finished_on, 6, 2) AS INTEGER), format, COUNT(*) FROM finished
-         WHERE finished_on >= ?2 AND finished_on < ?3 GROUP BY 1, 2",
-        finished_cte(access)
-    )))
-    .bind(user_id)
-    .bind(&from)
-    .bind(&to)
-    .fetch_all(&mut *tx)
-    .await?;
     let mut months = vec![FormatCounts::default(); 12];
-    for (month, format, n) in month_rows {
-        if let Some(slot) = usize::try_from(month - 1)
-            .ok()
-            .and_then(|m| months.get_mut(m))
-        {
-            slot.add(format.as_deref(), n);
+    for read in reads.iter().filter(of_year) {
+        let month = read.finished_on.get(5..7).and_then(|m| m.parse().ok());
+        if let Some(slot) = month.and_then(|m: usize| months.get_mut(m.checked_sub(1)?)) {
+            slot.add(read.format.as_deref(), 1);
         }
     }
-
-    let year_rows: Vec<(i64, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT CAST(substr(finished_on, 1, 4) AS INTEGER), format, COUNT(*) FROM finished
-         GROUP BY 1, 2",
-        finished_cte(access)
-    )))
-    .bind(user_id)
-    .fetch_all(&mut *tx)
-    .await?;
     let mut by_year: BTreeMap<i32, FormatCounts> = BTreeMap::new();
-    for (y, format, n) in year_rows {
-        if let Ok(y) = i32::try_from(y) {
-            by_year.entry(y).or_default().add(format.as_deref(), n);
+    for read in &reads {
+        if let Some(y) = read.finished_on.get(..4).and_then(|y| y.parse().ok()) {
+            by_year.entry(y).or_default().add(read.format.as_deref(), 1);
         }
     }
     let available_years: Vec<i32> = by_year.keys().copied().collect();
@@ -205,21 +205,13 @@ pub async fn compute_with_offset(
         _ => Vec::new(),
     };
 
-    let mut selected = scope(&mut tx, access, Some((&from, &to))).await?;
-    let mut all_time = scope(&mut tx, access, None).await?;
+    let mut selected = scope(&mut tx, access, reads.iter().filter(of_year), true).await?;
+    let mut all_time = scope(&mut tx, access, reads.iter(), false).await?;
     tx.commit().await?;
 
     // After the commit: the in-memory test database has one connection, which the transaction
     // held until now.
-    let shift = i64::from(tz_offset_minutes) * 60;
-    selected.hours_listened = listening_seconds(
-        db,
-        access,
-        unix_of_date(&from) - shift,
-        unix_of_date(&to) - shift,
-    )
-    .await?
-        / 3600.0;
+    selected.hours_listened = hours_of_year(db, access, year, tz_offset_minutes).await?;
     all_time.hours_listened = listening_seconds(db, access, i64::MIN, i64::MAX).await? / 3600.0;
 
     Ok(Stats {
@@ -232,55 +224,68 @@ pub async fn compute_with_offset(
     })
 }
 
-/// The numbers of one scope: finished reads with `finished_on` in `[from, to)`, or all of them.
-async fn scope(
+/// Only [`Stats::selected`] of [`compute_with_offset`].
+pub async fn year_with_offset(
+    db: &Db,
+    access: &Access,
+    year: i32,
+    tz_offset_minutes: i32,
+) -> Result<ScopeStats> {
+    let mut tx = db.pool().begin().await?;
+    let (from, to) = dates::year_bounds(year);
+    let reads = finished(&mut tx, access).await?;
+    let of_year = reads
+        .iter()
+        .filter(|read| (&from..&to).contains(&&read.finished_on));
+    let mut stats = scope(&mut tx, access, of_year, true).await?;
+    tx.commit().await?;
+    stats.hours_listened = hours_of_year(db, access, year, tz_offset_minutes).await?;
+    Ok(stats)
+}
+
+/// Hours listened between the midnights of a reader `tz_offset_minutes` east of UTC.
+async fn hours_of_year(db: &Db, access: &Access, year: i32, tz_offset_minutes: i32) -> Result<f64> {
+    let (from, to) = dates::year_bounds(year);
+    let shift = i64::from(tz_offset_minutes) * 60;
+    let (from, to) = (unix_of_date(&from) - shift, unix_of_date(&to) - shift);
+    Ok(listening_seconds(db, access, from, to).await? / 3600.0)
+}
+
+/// The numbers of one scope: of these finished reads. Ratings: of the works among them
+/// (`only_read`), or every rating given.
+async fn scope<'a>(
     tx: &mut SqliteConnection,
     access: &Access,
-    range: Option<(&str, &str)>,
+    reads: impl Iterator<Item = &'a Finished> + Clone,
+    only_read: bool,
 ) -> Result<ScopeStats> {
-    let user_id = access.user_id;
-    // `?2 IS NULL` means no range. Dates compare as text.
-    let (from, to) = range.unzip();
-    let in_range = "(?2 IS NULL OR (finished_on >= ?2 AND finished_on < ?3))";
+    let books_finished = i64::try_from(reads.clone().count()).unwrap_or(i64::MAX);
+    let works: BTreeSet<i64> = reads.clone().map(|r| r.work_id).collect();
+    let distinct_works = i64::try_from(works.len()).unwrap_or(i64::MAX);
+    let times = times_read(reads.clone());
 
-    let (books_finished, distinct_works): (i64, i64) =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{} SELECT COUNT(*), COUNT(DISTINCT work_id) FROM finished WHERE {in_range}",
-            finished_cte(access)
-        )))
-        .bind(user_id)
-        .bind(from)
-        .bind(to)
-        .fetch_one(&mut *tx)
-        .await?;
-
+    let ebooks = times_read(reads.filter(|r| r.format.as_deref() == Some("ebook")));
     let (pages_read,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT COALESCE(SUM((SELECT MAX(i.pages) FROM items i
-                                 WHERE i.work_id = finished.work_id
-                                   AND i.kind IN ('epub', 'pdf') AND {})), 0)
-         FROM finished WHERE format = 'ebook' AND {in_range}",
-        finished_cte(access),
+        "SELECT COALESCE(SUM((f.value ->> 1) *
+                             (SELECT MAX(i.pages) FROM items i
+                              WHERE i.work_id = (f.value ->> 0)
+                                AND i.kind IN ('epub', 'pdf') AND {})), 0)
+         FROM json_each(?) f",
         access.kept_item_cond("i")
     )))
-    .bind(user_id)
-    .bind(from)
-    .bind(to)
+    .bind(ebooks)
     .fetch_one(&mut *tx)
     .await?;
 
-    // Ratings: of the works finished in range, or (all time) every rating given.
     let rated: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT rv.rating_half_stars, COUNT(*) FROM reviews rv
-         JOIN works rw ON rw.id = rv.work_id
+        "SELECT rv.rating_half_stars, COUNT(*) FROM reviews rv
          WHERE {} AND rv.user_id = ?1 AND rv.deleted_at IS NULL AND rv.rating_half_stars IS NOT NULL
-           AND (?2 IS NULL OR rv.work_id IN (SELECT work_id FROM finished WHERE {in_range}))
+           AND (?2 IS NULL OR rv.work_id IN (SELECT value FROM json_each(?2)))
          GROUP BY 1",
-        finished_cte(access),
-        access.own_work_cond("rw")
+        access.kept_row_cond("rv")
     )))
-    .bind(user_id)
-    .bind(from)
-    .bind(to)
+    .bind(access.user_id)
+    .bind(only_read.then(|| serde_json::to_string(&works).unwrap_or_else(|_| "[]".to_owned())))
     .fetch_all(&mut *tx)
     .await?;
     let mut rating_distribution = [0_i64; 10];
@@ -300,32 +305,24 @@ async fn scope(
     let average_rating = (rating_count > 0)
         .then(|| (half_star_sum as f64 / rating_count as f64 / 2.0 * 100.0).round() / 100.0);
 
-    let top: Vec<(i64, String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT a.id, a.name, COUNT(*) AS books
-         FROM finished f
-         JOIN work_authors wa ON wa.work_id = f.work_id AND wa.role = 'author'
+    let top: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT a.id, a.name, SUM(f.value ->> 1) AS books
+         FROM json_each(?) f
+         JOIN work_authors wa ON wa.work_id = (f.value ->> 0) AND wa.role = 'author'
          JOIN authors a ON a.id = wa.author_id
-         WHERE (?2 IS NULL OR (f.finished_on >= ?2 AND f.finished_on < ?3))
-         GROUP BY a.id ORDER BY books DESC, a.name COLLATE NOCASE, a.id LIMIT ?4",
-        finished_cte(access)
-    )))
-    .bind(user_id)
-    .bind(from)
-    .bind(to)
+         GROUP BY a.id ORDER BY books DESC, a.name COLLATE NOCASE, a.id LIMIT ?",
+    )
+    .bind(&times)
     .bind(TOP_AUTHORS)
     .fetch_all(&mut *tx)
     .await?;
 
-    let genres: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT g.value, COUNT(*) AS books
-         FROM finished f JOIN works gw ON gw.id = f.work_id JOIN json_each(gw.genres) g
-         WHERE (?2 IS NULL OR (f.finished_on >= ?2 AND f.finished_on < ?3))
+    let genres: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT g.value, SUM(f.value ->> 1) AS books
+         FROM json_each(?) f JOIN works gw ON gw.id = (f.value ->> 0) JOIN json_each(gw.genres) g
          GROUP BY g.value ORDER BY books DESC, g.value",
-        finished_cte(access)
-    )))
-    .bind(user_id)
-    .bind(from)
-    .bind(to)
+    )
+    .bind(&times)
     .fetch_all(&mut *tx)
     .await?;
 

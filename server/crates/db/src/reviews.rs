@@ -148,10 +148,10 @@ pub async fn changed_since(
     since: i64,
 ) -> Result<Vec<Review>> {
     let reviews = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.* FROM reviews r JOIN works w ON w.id = r.work_id
+        "SELECT r.* FROM reviews r
          WHERE r.user_id = ? AND r.updated_at >= ? AND {}
          ORDER BY r.updated_at, r.work_id",
-        access.synced_work_cond("w")
+        access.kept_row_cond("r")
     )))
     .bind(access.user_id)
     .bind(since)

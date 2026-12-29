@@ -85,22 +85,21 @@ const COLUMNS: &str = "c.id, c.user_id, c.work_id, c.kind, c.locator_json, c.quo
     c.created_at, c.updated_at, c.deleted_at,
     CASE WHEN i.trashed_at IS NULL THEN c.item_id END AS item_id,
     i.kind AS item_kind, i.pages AS item_pages";
-const FROM: &str = "FROM clippings c JOIN works w ON w.id = c.work_id
-    LEFT JOIN items i ON i.id = c.item_id";
+const FROM: &str = "FROM clippings c LEFT JOIN items i ON i.id = c.item_id";
 
-/// The clipping's work is visible (`work` is the condition on `w`), and its item while there is
-/// one; once it is gone, the library it was in (`w` and `c` as in [`FROM`]).
-fn visible_with(access: &Access, work: &str) -> String {
+/// The work of the viewer's clipping `c` is visible, and its item while there is one; once it is
+/// gone, the library it was in.
+fn visible(access: &Access) -> String {
+    if access.is_unrestricted() {
+        return "1".to_owned();
+    }
     format!(
         "{work} AND ((c.item_id IS NULL AND {library})
               OR EXISTS (SELECT 1 FROM items ci WHERE ci.id = c.item_id AND {item}))",
+        work = access.kept_row_cond("c"),
         library = access.library_cond("c.library_id"),
         item = access.kept_item_cond("ci")
     )
-}
-
-fn visible(access: &Access) -> String {
-    visible_with(access, &access.own_work_cond("w"))
 }
 
 /// What the text search looks at.
@@ -266,14 +265,28 @@ pub async fn page(
     if q.as_deref() == Some("") {
         return Ok((0, offset, Vec::new()));
     }
+    // Only what is asked for, so that SQLite can use the index on the work, and does not look at
+    // the works at all when nothing is asked about them.
+    let when = |asked: bool, cond: &'static str, param: &'static str| {
+        if asked {
+            cond.to_owned()
+        } else {
+            format!("{param} IS NULL")
+        }
+    };
     let from = format!(
-        "{FROM} WHERE c.user_id = ?1 AND c.deleted_at IS NULL
-             AND (?2 IS NULL OR c.kind = ?2)
-             AND (?3 IS NULL OR c.work_id = ?3)
-             AND (?5 IS NULL OR w.series_id = ?5)
-             AND (?4 IS NULL OR instr(c.search_text, ?4) > 0)
-             AND {}",
-        visible(access)
+        "{FROM} {works} WHERE c.user_id = ?1 AND c.deleted_at IS NULL
+             AND {kind} AND {work} AND {text} AND {series} AND {visible}",
+        works = if filter.series_id.is_some() {
+            "JOIN works w ON w.id = c.work_id"
+        } else {
+            ""
+        },
+        kind = when(filter.kind.is_some(), "c.kind = ?2", "?2"),
+        work = when(filter.work_id.is_some(), "c.work_id = ?3", "?3"),
+        text = when(q.is_some(), "instr(c.search_text, ?4) > 0", "?4"),
+        series = when(filter.series_id.is_some(), "w.series_id = ?5", "?5"),
+        visible = visible(access),
     );
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {from}")))
         .bind(access.user_id)
@@ -365,40 +378,44 @@ pub struct Preview {
     pub created_at: i64,
 }
 
-/// The clippings of one work, in short.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct WorkClippings {
-    pub count: i64,
-    /// The newest [`PREVIEWS`], newest first.
-    pub previews: Vec<Preview>,
-}
-
-#[derive(FromRow)]
-struct Numbered {
-    n: i64,
-    #[sqlx(flatten)]
-    preview: Preview,
-}
-
-/// For every work the viewer has visible clippings of: how many, and the newest ones. One query.
-pub(crate) async fn by_work(db: &Db, access: &Access) -> Result<HashMap<i64, WorkClippings>> {
-    let rows: Vec<Numbered> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT * FROM (
-             SELECT {PREVIEW_COLUMNS},
-                 ROW_NUMBER() OVER (PARTITION BY c.work_id ORDER BY {NEWEST_FIRST}) AS rn,
-                 COUNT(*) OVER (PARTITION BY c.work_id) AS n
-             {FROM} WHERE c.user_id = ? AND c.deleted_at IS NULL AND {}
-         ) WHERE rn <= {PREVIEWS} ORDER BY work_id, rn",
+/// How many visible clippings the viewer has of each work, and when the newest was made.
+pub(crate) async fn counts_by_work(db: &Db, access: &Access) -> Result<HashMap<i64, (i64, i64)>> {
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT c.work_id, COUNT(*), MAX(c.created_at) {FROM}
+         WHERE c.user_id = ? AND c.deleted_at IS NULL AND {} GROUP BY c.work_id",
         visible(access)
     )))
     .bind(access.user_id)
     .fetch_all(db.pool())
     .await?;
-    let mut map: HashMap<i64, WorkClippings> = HashMap::new();
-    for row in rows {
-        let work = map.entry(row.preview.work_id).or_default();
-        work.count = row.n;
-        work.previews.push(row.preview);
+    Ok(rows
+        .into_iter()
+        .map(|(work, count, newest)| (work, (count, newest)))
+        .collect())
+}
+
+/// The newest [`PREVIEWS`] visible clippings of the viewer of each of these works, newest first.
+pub(crate) async fn previews(
+    db: &Db,
+    access: &Access,
+    work_ids: &[i64],
+) -> Result<HashMap<i64, Vec<Preview>>> {
+    let rows: Vec<Preview> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM (
+             SELECT {PREVIEW_COLUMNS},
+                 ROW_NUMBER() OVER (PARTITION BY c.work_id ORDER BY {NEWEST_FIRST}) AS rn
+             {FROM} WHERE c.user_id = ? AND c.deleted_at IS NULL
+                 AND c.work_id IN (SELECT value FROM json_each(?)) AND {}
+         ) WHERE rn <= {PREVIEWS} ORDER BY work_id, rn",
+        visible(access)
+    )))
+    .bind(access.user_id)
+    .bind(serde_json::to_string(work_ids).unwrap_or_else(|_| "[]".to_owned()))
+    .fetch_all(db.pool())
+    .await?;
+    let mut map: HashMap<i64, Vec<Preview>> = HashMap::new();
+    for preview in rows {
+        map.entry(preview.work_id).or_default().push(preview);
     }
     Ok(map)
 }
@@ -490,7 +507,7 @@ pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<C
         "SELECT {COLUMNS} {FROM}
          WHERE c.user_id = ? AND c.updated_at >= ? AND {}
          ORDER BY c.updated_at, c.id",
-        visible_with(access, &access.synced_work_cond("w"))
+        visible(access)
     )))
     .bind(access.user_id)
     .bind(since)
