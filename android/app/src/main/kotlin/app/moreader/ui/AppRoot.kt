@@ -648,7 +648,7 @@ fun SignedInRoot(
     val seriesListViewModel: SeriesListViewModel =
         viewModel(
             key = "series-list-${session.serverId}-${session.user.id}-${session.signedInAt}",
-            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository) } },
+            factory = viewModelFactory { initializer { SeriesListViewModel(seriesRepository, started = false) } },
         )
     val foldersViewModel: FoldersViewModel? =
         deps.account?.let { account ->
@@ -2509,6 +2509,8 @@ private fun SeriesLibraryView(
     LaunchedEffect(seriesSort) { series.setSort(seriesSort) }
     LaunchedEffect(query) { series.onQueryChange(query) }
     LaunchedEffect(filter.showHidden) { series.setIncludeHidden(filter.showHidden) }
+    // After the order and the filter are set, so that it is asked for once.
+    LaunchedEffect(series) { series.shown() }
     SeriesListScreen(
         state =
             if (filter.showHidden || hiddenHere.isEmpty()) {

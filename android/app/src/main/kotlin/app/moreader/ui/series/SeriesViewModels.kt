@@ -45,6 +45,8 @@ data class SeriesListState(
 @OptIn(FlowPreview::class)
 class SeriesListViewModel(
     private val repository: SeriesRepository,
+    /** False: nothing is asked for until the list is first [shown]. */
+    private var started: Boolean = true,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SeriesListState())
     val state: StateFlow<SeriesListState> = _state
@@ -79,6 +81,13 @@ class SeriesListViewModel(
                 .distinctUntilChanged()
                 .collect { load(reset = true) }
         }
+    }
+
+    /** The list is on screen. */
+    fun shown() {
+        if (started) return
+        started = true
+        load(reset = true)
     }
 
     fun onQueryChange(value: String) {
@@ -116,6 +125,7 @@ class SeriesListViewModel(
     fun reload() = load(reset = true)
 
     private fun load(reset: Boolean) {
+        if (!started) return
         retry.cancel()
         job?.cancel()
         _state.update {

@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import com.google.mlkit.common.MlKit as MlKitEngine
 import com.google.mlkit.nl.translate.Translation as MlKit
 import com.google.mlkit.nl.translate.Translator as MlKitClient
 
@@ -32,9 +33,14 @@ class MlKitTranslator(
 ) : Translator {
     private val app = context.applicationContext
 
+    // Everything of ML Kit is behind this, so it is also where ML Kit starts: its own provider, which would do that
+    // whenever the app starts, is taken out of the manifest.
     override val available: Boolean by lazy {
-        runCatching { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) == ConnectionResult.SUCCESS }
-            .getOrDefault(false)
+        runCatching {
+            val served = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) == ConnectionResult.SUCCESS
+            if (served) MlKitEngine.initialize(app)
+            served
+        }.getOrDefault(false)
     }
 
     private var client: Pair<Pair<String, String>, MlKitClient>? = null
