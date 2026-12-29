@@ -265,7 +265,7 @@ before, the library restriction to the remembered libraries; a restriction can t
 gone work from its owner, and a purge never shows anyone what they could not see before it.
 
 In `db::access`: `work_cond` (catalogue) excludes gone works; `own_work_cond` and
-`synced_work_cond` (the changes feed, where deleted rows count) add them for their keepers, and are
+`kept_row_cond` (for rows that are themselves what they keep; ADR 0031) add them for their keepers, and are
 for queries about the viewer's own rows only. An item arriving for the work (scan, merge) clears
 the mark. A clipping whose file was purged is checked against the library that file was in.
 

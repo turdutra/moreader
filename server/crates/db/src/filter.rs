@@ -625,6 +625,12 @@ fn json_list<T: Clone + Into<Value>>(items: &[T]) -> String {
     Value::Array(items.iter().cloned().map(Into::into).collect()).to_string()
 }
 
+/// `w.id IN (the works with a tag that, in lower case, ...`, to be completed and closed. The tags are
+/// in the index `works_shelf`, not in the one lists read (`works_browse`), so they are looked
+/// through once and apart.
+const TAGGED: &str = "w.id IN (SELECT tw.id FROM works tw INDEXED BY works_shelf, \
+     json_each(tw.tags) ft WHERE lower(ft.value)";
+
 fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
     let me = viewer.user_id;
     match cond {
@@ -632,7 +638,7 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             qb.push(format!(
                 "EXISTS (SELECT 1 FROM items fi WHERE fi.work_id = w.id AND {} \
                  AND fi.kind IN (SELECT value FROM json_each(",
-                viewer.item_cond("fi")
+                viewer.item_of_visible_work_cond("fi")
             ))
             .push_bind(json_list(
                 &kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
@@ -643,7 +649,7 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             qb.push(format!(
                 "EXISTS (SELECT 1 FROM items fi WHERE fi.work_id = w.id AND {} \
                  AND fi.library_id IN (SELECT value FROM json_each(",
-                viewer.item_cond("fi")
+                viewer.item_of_visible_work_cond("fi")
             ))
             .push_bind(json_list(ids))
             .push(")))");
@@ -675,15 +681,19 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
                  WHERE fg.value IN (SELECT value FROM json_each(",
             )
             .push_bind(json_list(&slugs))
-            .push(
-                "))) OR EXISTS (SELECT 1 FROM json_each(w.tags) ft \
-                 WHERE lower(ft.value) IN (SELECT value FROM json_each(",
-            )
-            .push_bind(Value::from(words).to_string())
-            .push("))))");
+            .push(")))");
+            if !words.is_empty() {
+                qb.push(" OR ")
+                    .push(TAGGED)
+                    .push(" IN (SELECT value FROM json_each(")
+                    .push_bind(Value::from(words).to_string())
+                    .push(")))");
+            }
+            qb.push(")");
         }
         Cond::Tag(t) => {
-            qb.push("EXISTS (SELECT 1 FROM json_each(w.tags) ft WHERE lower(ft.value) = lower(")
+            qb.push(TAGGED)
+                .push(" = lower(")
                 .push_bind(t.clone())
                 .push("))");
         }
@@ -728,18 +738,18 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
             ))
             .push("))");
         }
+        // What the viewer did is a list of a few works, made once; asked per work, SQLite may look
+        // through all of it for each.
         Cond::Rating(RatingTest::None) => {
             qb.push(format!(
-                "NOT EXISTS (SELECT 1 FROM reviews fv WHERE fv.user_id = {me} \
-                 AND fv.work_id = w.id AND fv.deleted_at IS NULL \
-                 AND fv.rating_half_stars IS NOT NULL)"
+                "w.id NOT IN (SELECT fv.work_id FROM reviews fv WHERE fv.user_id = {me} \
+                 AND fv.deleted_at IS NULL AND fv.rating_half_stars IS NOT NULL)"
             ));
         }
         Cond::Rating(RatingTest::Between { min, max }) => {
             qb.push(format!(
-                "EXISTS (SELECT 1 FROM reviews fv WHERE fv.user_id = {me} \
-                 AND fv.work_id = w.id AND fv.deleted_at IS NULL \
-                 AND fv.rating_half_stars BETWEEN "
+                "w.id IN (SELECT fv.work_id FROM reviews fv WHERE fv.user_id = {me} \
+                 AND fv.deleted_at IS NULL AND fv.rating_half_stars BETWEEN "
             ))
             .push_bind(*min)
             .push(" AND ")
@@ -748,7 +758,7 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
         }
         Cond::FinishedOn { from, to } => {
             qb.push(format!(
-                "EXISTS (SELECT 1 FROM reads fr WHERE fr.user_id = {me} AND fr.work_id = w.id \
+                "w.id IN (SELECT fr.work_id FROM reads fr WHERE fr.user_id = {me} \
                  AND fr.deleted_at IS NULL AND fr.status = 'finished'"
             ));
             if let Some(from) = from {
@@ -773,16 +783,16 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
         }
         Cond::HasProgress(want) => {
             qb.push(format!(
-                "{}EXISTS (SELECT 1 FROM progress fp JOIN items fpi ON fpi.id = fp.item_id \
-                 WHERE fp.user_id = {me} AND fpi.work_id = w.id AND fp.percent > 0)",
+                "w.id {}IN (SELECT fpi.work_id FROM progress fp JOIN items fpi \
+                 ON fpi.id = fp.item_id WHERE fp.user_id = {me} AND fp.percent > 0)",
                 if *want { "" } else { "NOT " }
             ));
         }
         Cond::InCollection(id) => {
             qb.push(format!(
-                "EXISTS (SELECT 1 FROM collection_works fcw JOIN collections fc \
-                 ON fc.id = fcw.collection_id WHERE fcw.work_id = w.id \
-                 AND fcw.deleted_at IS NULL AND fc.deleted_at IS NULL AND fc.kind = 'folder' \
+                "w.id IN (SELECT fcw.work_id FROM collection_works fcw JOIN collections fc \
+                 ON fc.id = fcw.collection_id \
+                 WHERE fcw.deleted_at IS NULL AND fc.deleted_at IS NULL AND fc.kind = 'folder' \
                  AND (fc.user_id = {me} OR fc.visibility = 'shared') AND fcw.collection_id = "
             ))
             .push_bind(*id)

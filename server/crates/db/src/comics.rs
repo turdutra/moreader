@@ -129,7 +129,8 @@ pub async fn get(db: &Db, target: Target) -> Result<Option<ComicMatch>> {
 /// disk, in a library with online lookups.
 pub async fn due(db: &Db, now: i64, limit: i64) -> Result<Vec<Target>> {
     let rows: Vec<(Option<i64>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT w.series_id, MIN(w.id) FROM works w LEFT JOIN series s ON s.id = w.series_id {JOIN}
+        "SELECT w.series_id, MIN(w.id) FROM works w INDEXED BY works_shelf
+         LEFT JOIN series s ON s.id = w.series_id {JOIN}
          WHERE {COMIC} AND {UNDECIDED} AND {LOOKUPS_ALLOWED}
            AND (m.id IS NULL
                 OR (m.state = 'unmatched'

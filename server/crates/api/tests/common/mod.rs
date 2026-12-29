@@ -177,6 +177,18 @@ impl App {
         }
     }
 
+    /// Send a request from a task of its own; gives the size of the body of a `200`.
+    pub fn answer(&self, req: Req) -> impl Future<Output = usize> + Send + 'static {
+        let request = req.builder.body(req.body).unwrap();
+        let router = self.router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap();
+            body.to_bytes().len()
+        }
+    }
+
     /// First-run setup of an admin named `admin`; returns the bearer token.
     pub async fn setup_admin(&self) -> String {
         let r = self

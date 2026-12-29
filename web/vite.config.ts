@@ -9,7 +9,14 @@ export default defineConfig({
 	plugins: [
 		sveltekit({
 			// Static SPA: every unknown path falls back to index.html (no SSR, ADR 0001).
-			adapter: adapter({ pages: 'build', assets: 'build', fallback: 'index.html', strict: false }),
+			// `precompress`: a .br and a .gz copy of what shrinks, which the server sends as they are.
+			adapter: adapter({
+				pages: 'build',
+				assets: 'build',
+				fallback: 'index.html',
+				strict: false,
+				precompress: true
+			}),
 			// Content-Security-Policy (ADR 0009). The static build has one inline bootstrap
 			// <script>; mode 'hash' allows exactly that script by hash, so script-src needs no
 			// 'unsafe-inline'. adapter-static writes the policy into index.html as a <meta> tag

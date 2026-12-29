@@ -338,6 +338,7 @@ async fn write_patch(
         qb.push(", title = ").push_bind(v.clone());
         qb.push(", title_key = ")
             .push_bind(domain::link::title_key(v));
+        qb.push(", sort_title = ").push_bind(crate::sort_key(v));
     }
     if let Some(v) = &patch.subtitle {
         qb.push(", subtitle = ").push_bind(v.clone());
@@ -415,11 +416,14 @@ pub(crate) async fn series_get_or_create_tx(
     if let Some(id) = existing {
         return Ok(id);
     }
-    let id = sqlx::query_scalar("INSERT INTO series (name, name_key) VALUES (?, ?) RETURNING id")
-        .bind(name)
-        .bind(&key)
-        .fetch_one(&mut **tx)
-        .await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO series (name, name_key, sort_name) VALUES (?, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(&key)
+    .bind(crate::sort_key(name))
+    .fetch_one(&mut **tx)
+    .await?;
     Ok(id)
 }
 
@@ -666,10 +670,10 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language,
                             isbn, asin, published_year, locked_fields, volume_number,
                             chapter_number, reading_direction, age_rating, genres, tags, title_key,
-                            created_at, updated_at)
+                            sort_title, created_at, updated_at)
          SELECT title, subtitle, description, series_id, series_index, language, isbn, asin,
                 published_year, locked_fields, volume_number, chapter_number, reading_direction,
-                age_rating, genres, tags, title_key, ?1, ?1 FROM works WHERE id = ?2
+                age_rating, genres, tags, title_key, sort_title, ?1, ?1 FROM works WHERE id = ?2
          RETURNING id",
     )
     .bind(now)

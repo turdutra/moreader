@@ -20,7 +20,7 @@ use sqlx::{FromRow, Row};
 
 use crate::access::Access;
 use crate::filter::Filter;
-use crate::works::{Extra, Sort, SortKey, WorkFilter, WorkMatch, WorkPage, push_match};
+use crate::works::{BROWSE, Extra, Sort, SortKey, WorkFilter, WorkMatch, WorkPage, push_match};
 use crate::{Db, Error, Result};
 
 /// Folders nest at most this deep (a root folder is level 1).
@@ -573,7 +573,7 @@ pub async fn count_matches(
             expr.push_sql(&mut qb, access);
             qb.push(format!(") AS m{i}"));
         }
-        qb.push(format!(" FROM works w WHERE {visible} LIMIT -1)"));
+        qb.push(format!(" FROM {BROWSE} WHERE {visible} LIMIT -1)"));
         let counted = qb.build().fetch_one(db.pool()).await?;
         for (i, (at, _)) in batch.iter().enumerate() {
             rows[*at].work_count = Some(counted.try_get(3 * i)?);

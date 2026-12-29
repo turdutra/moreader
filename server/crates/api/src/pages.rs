@@ -38,6 +38,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use db::covers::Flush;
 use db::items::ItemFile;
 use db::{ItemKind, items, libraries};
 use scanner::archive::{ComicArchive, ExtractError, image_mime};
@@ -62,6 +63,8 @@ const RESIZE_QUALITY: u8 = 85;
 const CACHE_CONTROL: &str = "private, max-age=86400";
 /// A cache folder used in the last minute is never evicted (it may be in the middle of a read).
 const EVICT_GRACE: Duration = Duration::from_secs(60);
+/// How often the use of a cache folder is noted again. Well below [`EVICT_GRACE`].
+const TOUCH_EVERY: Duration = Duration::from_secs(20);
 /// How often the size of the cache is checked.
 const EVICT_EVERY_SECS: i64 = 30;
 /// Default size limit of the page cache: 2 GiB.
@@ -151,8 +154,16 @@ fn sha256_hex(bytes: &[u8]) -> String {
         })
 }
 
+/// Note that a cache folder is used. Not again within [`TOUCH_EVERY`]: somebody who reads turns a
+/// page every few seconds, and each note is a write to a disk that could sleep.
 fn touch(dir: &Path) {
-    let _ = std::fs::write(dir.join(".used"), b"");
+    let note = dir.join(".used");
+    let noted = std::fs::metadata(&note)
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < TOUCH_EVERY));
+    if !noted {
+        let _ = std::fs::write(note, b"");
+    }
 }
 
 /// One folder of the cache: its bytes and when it was last used.
@@ -572,7 +583,7 @@ pub(crate) async fn serve_page(
             let dir2 = dir.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 if std::fs::create_dir_all(&dir2).is_ok() {
-                    let _ = db::covers::write_atomic(&target, &to_write);
+                    let _ = db::covers::write_atomic(&target, &to_write, Flush::Later);
                     touch(&dir2);
                 }
             })
@@ -856,8 +867,8 @@ fn extract_into(file: std::fs::File, dir: &Path, limit: u64) -> Result<Extractio
     let written = archive
         .extract_pages(limit, &|i| dir.join(format!("p{i:05}")))
         .and_then(|()| {
-            db::covers::write_atomic(&dir.join("names"), names.as_bytes())
-                .and_then(|()| db::covers::write_atomic(&dir.join("done"), b""))
+            db::covers::write_atomic(&dir.join("names"), names.as_bytes(), Flush::Later)
+                .and_then(|()| db::covers::write_atomic(&dir.join("done"), b"", Flush::Later))
                 .map_err(|e| ExtractError::Failed(format!("cannot write the page cache: {e}")))
         });
     match written {
@@ -974,6 +985,35 @@ mod tests {
             .set_modified(std::time::SystemTime::now() - Duration::from_secs(age_secs))
             .unwrap();
         dir
+    }
+
+    #[test]
+    fn the_use_of_a_folder_is_noted_now_and_then() {
+        let root = tempfile::tempdir().unwrap();
+        let noted = |dir: &Path| {
+            std::fs::metadata(dir.join(".used"))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let recent = fill(root.path(), "recent", 10, 5);
+        let before = noted(&recent);
+        touch(&recent);
+        assert_eq!(noted(&recent), before, "5 seconds ago is good enough");
+
+        let earlier = fill(root.path(), "earlier", 10, 30);
+        let before = noted(&earlier);
+        touch(&earlier);
+        assert!(noted(&earlier) > before);
+
+        let new = root.path().join("new");
+        std::fs::create_dir(&new).unwrap();
+        touch(&new);
+        noted(&new);
+        assert!(
+            TOUCH_EVERY * 2 < EVICT_GRACE,
+            "a folder in use is never evicted"
+        );
     }
 
     #[test]

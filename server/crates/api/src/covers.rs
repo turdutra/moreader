@@ -14,14 +14,14 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use db::covers::{self, Cover};
+use db::covers::{self, Cover, Flush};
 use image::{ImageReader, Limits};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
 use crate::resize;
-use crate::serve::{ResolveError, ServeOptions, open_in_root, serve_file};
+use crate::serve::{ResolveError, ServeOptions, open_in_root, open_in_root_blocking, serve_file};
 use crate::session::AuthUser;
 use crate::state::AppState;
 
@@ -143,11 +143,11 @@ fn thumbnail_job(
         Ok(jpeg) => jpeg,
         Err(e) => {
             tracing::warn!(path = %original_path.display(), error = %e, "cannot make a cover thumbnail");
-            let _ = covers::write_atomic(failed, stamp.text().as_bytes());
+            let _ = covers::write_atomic(failed, stamp.text().as_bytes(), Flush::Later);
             return Thumbnail::Failed;
         }
     };
-    if let Err(e) = covers::write_atomic(dest, &jpeg) {
+    if let Err(e) = covers::write_atomic(dest, &jpeg, Flush::Later) {
         tracing::warn!(error = %e, "cannot write a cover thumbnail");
         return Thumbnail::Failed;
     }
@@ -162,8 +162,29 @@ fn thumbnail_job(
     Thumbnail::Ready
 }
 
+/// When the file was written; `None` if it is not there or empty (cut short by a power cut).
 fn mtime(path: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    let meta = std::fs::metadata(path).ok().filter(|m| m.len() > 0)?;
+    meta.modified().ok()
+}
+
+/// The thumbnail of `cover`, if there is one at least as new as the cover. Blocking. Almost every
+/// request ends here: it does not wait behind the decodes of others, and takes one trip to the
+/// blocking threads for the two files.
+fn ready_thumbnail(
+    config_dir: &Path,
+    cover: &Cover,
+) -> Result<Option<std::fs::File>, ResolveError> {
+    // Empty: cut short by a power cut.
+    let written = |file: &std::fs::File| {
+        let meta = file.metadata().ok().filter(|m| m.len() > 0)?;
+        meta.modified().ok()
+    };
+    let original = open_in_root_blocking(config_dir, &cover.path)?;
+    let thumb = open_in_root_blocking(config_dir, &covers::thumbnail_relative(cover.work_id));
+    Ok(thumb.ok().filter(
+        |thumb| matches!((written(thumb), written(&original)), (Some(t), Some(o)) if t >= o),
+    ))
 }
 
 /// Make sure the thumbnail of `cover` exists and is up to date. Returns false if it could not be
@@ -174,13 +195,6 @@ async fn ensure_thumbnail(state: &AppState, cover: &Cover, original: tokio::fs::
     let failed = covers::thumbnail_failed_path(config_dir, cover.work_id);
     let original_path = config_dir.join(&cover.path);
     let original = original.into_std().await;
-    // A thumbnail that is there does not wait behind the decodes of others.
-    if let (Some(thumb), Ok(modified)) =
-        (mtime(&dest), original.metadata().and_then(|m| m.modified()))
-        && thumb >= modified
-    {
-        return true;
-    }
     // At most a couple of decodes at once: a grid of covers asks for dozens together.
     let Ok(permit) = Arc::clone(&state.thumbnail_gate).acquire_owned().await else {
         return false;
@@ -275,6 +289,14 @@ pub(crate) async fn serve_cover(
     };
 
     if matches!(size, CoverSize::Thumb) {
+        let (dir, wanted) = (config_dir.to_owned(), cover.clone());
+        let ready = tokio::task::spawn_blocking(move || ready_thumbnail(&dir, &wanted))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(original_error)?;
+        if let Some(thumb) = ready {
+            return serve(tokio::fs::File::from_std(thumb), "image/jpeg").await;
+        }
         let original = open(cover.path.clone()).await.map_err(original_error)?;
         if ensure_thumbnail(state, &cover, original).await {
             match open(covers::thumbnail_relative(work_id)).await {
@@ -337,6 +359,14 @@ mod tests {
             std::fs::metadata(&p.dest).unwrap().modified().unwrap(),
             made
         );
+    }
+
+    #[test]
+    fn an_empty_thumbnail_is_made_again() {
+        let p = paths(&png_bytes(900, 600));
+        std::fs::write(&p.dest, b"").unwrap(); // newer than the original
+        assert_eq!(run(&p, || {}), Thumbnail::Ready);
+        assert!(std::fs::metadata(&p.dest).unwrap().len() > 0);
     }
 
     #[test]

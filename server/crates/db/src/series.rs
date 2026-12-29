@@ -11,7 +11,7 @@ use sqlx::FromRow;
 use crate::access::Access;
 use crate::filter::Filter;
 use crate::reads::finished_sql;
-use crate::works::{Contributor, IdPage, MAX_IDS, Work, WorkMatch, push_match};
+use crate::works::{BROWSE, Contributor, IdPage, MAX_IDS, Work, WorkMatch, push_match};
 use crate::{Db, ItemKind, Result};
 
 /// Which series [`list`] returns. Empty fields do not filter.
@@ -81,9 +81,9 @@ impl SeriesSort {
                 ""
             }
         };
-        const BY_NAME: &str = "s.name COLLATE folded, s.id";
+        const BY_NAME: &str = "s.sort_name, s.id";
         match self.key {
-            SeriesKey::Name => format!("s.name COLLATE folded{0}, s.id{0}", dir(false)),
+            SeriesKey::Name => format!("s.sort_name{0}, s.id{0}", dir(false)),
             SeriesKey::Added => format!("agg.added_at{}, {BY_NAME}", dir(true)),
             SeriesKey::LastRead => format!(
                 "agg.last_read_at IS NULL, agg.last_read_at{}, {BY_NAME}",
@@ -95,7 +95,7 @@ impl SeriesSort {
 
 /// The condition for a work `w` of a series to count for this viewer: visible to them and, unless
 /// they asked for hidden works, not hidden by them.
-fn counts(access: &Access, include_hidden: bool, w: &str) -> String {
+fn visible(access: &Access, include_hidden: bool, w: &str) -> String {
     if include_hidden {
         access.work_cond(w)
     } else {
@@ -149,10 +149,11 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filt
     qb.push(" WHERE 1");
     if let Some(library_id) = filter.library_id {
         qb.push(format!(
-            " AND EXISTS (SELECT 1 FROM works lw JOIN items li ON li.work_id = lw.id \
-             WHERE lw.series_id = s.id AND {} AND {} AND li.library_id = ",
+            " AND s.id IN (SELECT lw.series_id FROM works lw INDEXED BY works_browse \
+             CROSS JOIN items li ON li.work_id = lw.id \
+             WHERE lw.series_id IS NOT NULL AND {} AND {} AND li.library_id = ",
             access.work_cond("lw"),
-            access.item_cond("li")
+            access.item_of_visible_work_cond("li")
         ))
         .push_bind(library_id)
         .push(")");
@@ -164,13 +165,23 @@ fn push_filters(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filt
     }
 }
 
+/// Which columns of `agg` ([`push_counts`]) are asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Counts {
+    /// All of [`SeriesRow`] and what the orders go by.
+    All,
+    /// Only what says which series match: the others are 0.
+    Matching,
+}
+
 /// `WITH agg AS (...)`: per series the viewer has a work of, the counts of [`SeriesRow`], from
-/// one pass over the works (in the order of the index on `series_id`).
+/// one pass over the works.
 fn push_counts(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     access: &Access,
     filter: &SeriesFilter,
     only: Option<i64>,
+    counts: Counts,
 ) {
     qb.push(
         "WITH agg AS (SELECT w.series_id AS id, COUNT(*) AS work_count, COUNT(*) FILTER (WHERE ",
@@ -181,17 +192,23 @@ fn push_counts(
         expr: filter.expr.clone(),
     };
     push_match(qb, access, &chips);
+    let all = counts == Counts::All;
     qb.push(format!(
         ") AS matching_count, COUNT(*) FILTER (WHERE {finished}) AS finished_count,
          MAX(w.created_at) AS added_at, MAX({last_read}) AS last_read_at
-         FROM works w WHERE w.series_id IS NOT NULL AND {vis}",
-        finished = finished_sql(access.user_id, "w"),
-        last_read = if filter.sort.key == SeriesKey::LastRead {
+         FROM {source} WHERE w.series_id IS NOT NULL AND {vis}",
+        source = if only.is_some() { "works w" } else { BROWSE },
+        finished = if all {
+            finished_sql(access.user_id, "w")
+        } else {
+            "0".to_owned()
+        },
+        last_read = if all && filter.sort.key == SeriesKey::LastRead {
             crate::works::last_read_sql(access, "w")
         } else {
             "NULL".to_owned()
         },
-        vis = counts(access, filter.include_hidden, "w"),
+        vis = visible(access, filter.include_hidden, "w"),
     ));
     if let Some(id) = only {
         qb.push(" AND w.series_id = ").push_bind(id);
@@ -208,14 +225,45 @@ fn push_series(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, access: &Access, filte
     push_filters(qb, access, filter);
 }
 
-/// The columns of [`SeriesRow`].
-fn select_series(access: &Access, include_hidden: bool) -> String {
-    format!(
-        "SELECT s.id, s.name, agg.work_count, agg.matching_count, agg.finished_count,
-                (SELECT w.id FROM works w JOIN covers c ON c.work_id = w.id
-                 WHERE w.series_id = s.id AND {vis} ORDER BY {READING_ORDER} LIMIT 1) AS cover_work_id",
-        vis = counts(access, include_hidden, "w")
-    )
+/// The columns of [`SeriesRow`], without the cover ([`add_covers`]).
+const COLUMNS: &str = "SELECT s.id, s.name, agg.work_count, agg.matching_count, agg.finished_count,
+    NULL AS cover_work_id";
+
+/// How many series match.
+async fn total(
+    conn: &mut sqlx::SqliteConnection,
+    access: &Access,
+    filter: &SeriesFilter,
+) -> Result<i64> {
+    let mut qb = sqlx::QueryBuilder::new("");
+    push_counts(&mut qb, access, filter, None, Counts::Matching);
+    qb.push("SELECT COUNT(*)");
+    push_series(&mut qb, access, filter);
+    Ok(qb.build_query_scalar().fetch_one(conn).await?)
+}
+
+/// Fill in [`SeriesRow::cover_work_id`] of the series that are shown.
+async fn add_covers(
+    conn: &mut sqlx::SqliteConnection,
+    access: &Access,
+    include_hidden: bool,
+    rows: &mut [SeriesRow],
+) -> Result<()> {
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let covers: Vec<(i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT j.value, (SELECT w.id FROM works w JOIN covers c ON c.work_id = w.id
+             WHERE w.series_id = j.value AND {vis} ORDER BY {READING_ORDER} LIMIT 1)
+         FROM json_each(?) j ORDER BY j.key",
+        vis = visible(access, include_hidden, "w")
+    )))
+    .bind(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned()))
+    .fetch_all(conn)
+    .await?;
+    for (row, (id, cover)) in rows.iter_mut().zip(covers) {
+        debug_assert_eq!(row.id, id);
+        row.cover_work_id = cover;
+    }
+    Ok(())
 }
 
 /// One page of the series that match `filter`, by name (ignoring case), with how many match in
@@ -228,21 +276,18 @@ pub async fn list(
     offset: i64,
 ) -> Result<SeriesPage> {
     let mut tx = db.pool().begin().await?;
-    let mut count = sqlx::QueryBuilder::new("");
-    push_counts(&mut count, access, filter, None);
-    count.push("SELECT COUNT(*)");
-    push_series(&mut count, access, filter);
-    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
+    let total = total(&mut tx, access, filter).await?;
 
     let mut page = sqlx::QueryBuilder::new("");
-    push_counts(&mut page, access, filter, None);
-    page.push(select_series(access, filter.include_hidden));
+    push_counts(&mut page, access, filter, None, Counts::All);
+    page.push(COLUMNS);
     push_series(&mut page, access, filter);
     page.push(format!(" ORDER BY {} LIMIT ", filter.sort.order_by()))
         .push_bind(limit)
         .push(" OFFSET ")
         .push_bind(offset);
-    let rows: Vec<SeriesRow> = page.build_query_as().fetch_all(&mut *tx).await?;
+    let mut rows: Vec<SeriesRow> = page.build_query_as().fetch_all(&mut *tx).await?;
+    add_covers(&mut tx, access, filter.include_hidden, &mut rows).await?;
     tx.commit().await?;
     Ok(SeriesPage { total, rows })
 }
@@ -250,14 +295,10 @@ pub async fn list(
 /// The ids of all the series [`list`] would list, in the same order, at most [`MAX_IDS`].
 pub async fn ids(db: &Db, access: &Access, filter: &SeriesFilter) -> Result<IdPage> {
     let mut tx = db.pool().begin().await?;
-    let mut count = sqlx::QueryBuilder::new("");
-    push_counts(&mut count, access, filter, None);
-    count.push("SELECT COUNT(*)");
-    push_series(&mut count, access, filter);
-    let (total,): (i64,) = count.build_query_as().fetch_one(&mut *tx).await?;
+    let total = total(&mut tx, access, filter).await?;
 
     let mut page = sqlx::QueryBuilder::new("");
-    push_counts(&mut page, access, filter, None);
+    push_counts(&mut page, access, filter, None, Counts::All);
     page.push("SELECT s.id");
     push_series(&mut page, access, filter);
     page.push(format!(" ORDER BY {} LIMIT ", filter.sort.order_by()))
@@ -284,7 +325,7 @@ pub async fn work_ids(
         .collect();
     let json = serde_json::to_string(&wanted).unwrap_or_else(|_| "[]".to_owned());
     let mut tx = db.pool().begin().await?;
-    let visible: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+    let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(DISTINCT w.series_id) FROM works w
          WHERE w.series_id IN (SELECT value FROM json_each(?)) AND {}",
         access.work_cond("w")
@@ -292,13 +333,13 @@ pub async fn work_ids(
     .bind(&json)
     .fetch_one(&mut *tx)
     .await?;
-    if usize::try_from(visible).ok() != Some(wanted.len()) {
+    if usize::try_from(found).ok() != Some(wanted.len()) {
         return Ok(None);
     }
     let ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT w.id FROM json_each(?) j JOIN works w ON w.series_id = j.value
          WHERE {} ORDER BY j.key, {READING_ORDER}",
-        counts(access, include_hidden, "w")
+        visible(access, include_hidden, "w")
     )))
     .bind(&json)
     .fetch_all(&mut *tx)
@@ -318,11 +359,15 @@ pub async fn get(
         include_hidden,
         ..SeriesFilter::default()
     };
+    let mut tx = db.pool().begin().await?;
     let mut qb = sqlx::QueryBuilder::new("");
-    push_counts(&mut qb, access, &filter, Some(id));
-    qb.push(select_series(access, include_hidden));
+    push_counts(&mut qb, access, &filter, Some(id), Counts::All);
+    qb.push(COLUMNS);
     push_series(&mut qb, access, &filter);
-    Ok(qb.build_query_as().fetch_optional(db.pool()).await?)
+    let mut row: Vec<SeriesRow> = qb.build_query_as().fetch_all(&mut *tx).await?;
+    add_covers(&mut tx, access, include_hidden, &mut row).await?;
+    tx.commit().await?;
+    Ok(row.pop())
 }
 
 /// A work of a series.
@@ -372,7 +417,7 @@ pub async fn works(
                      ORDER BY kind)) AS kinds,
                 (SELECT i.id FROM items i WHERE i.work_id = w.id AND {item}
                  ORDER BY i.missing_since IS NOT NULL, i.kind <> 'comic', i.id LIMIT 1) AS item_id,
-                (SELECT MAX(p.percent) FROM progress p JOIN items i ON i.id = p.item_id
+                (SELECT MAX(p.percent) FROM items i CROSS JOIN progress p ON p.item_id = i.id
                  WHERE p.user_id = {user_id} AND i.work_id = w.id AND {item}) AS progress_percent,
                 EXISTS (SELECT 1 FROM hidden_works hw WHERE hw.user_id = {user_id}
                         AND hw.work_id = w.id AND hw.deleted_at IS NULL) AS hidden
@@ -381,7 +426,7 @@ pub async fn works(
         user_id = access.user_id,
     ));
     qb.push_bind(series_id)
-        .push(format!(" AND {}", counts(access, include_hidden, "w")))
+        .push(format!(" AND {}", visible(access, include_hidden, "w")))
         .push(" ORDER BY ")
         .push(READING_ORDER);
     let rows: Vec<WorkRow> = qb.build_query_as().fetch_all(db.pool()).await?;
@@ -429,4 +474,36 @@ pub async fn authors(
     .fetch_all(db.pool())
     .await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::plan_tests::{assert_no_scans, browses, plan, viewers};
+
+    #[tokio::test]
+    async fn the_list_of_series_reads_the_index_of_the_works_only() {
+        let db = Db::open_in_memory().await.unwrap();
+        for access in viewers() {
+            for sort in ["name", "added", "last_read"] {
+                let filter = SeriesFilter {
+                    q: Some("earth".into()),
+                    library_id: Some(1),
+                    kind: Some(ItemKind::Comic),
+                    sort: SeriesSort::parse(sort).unwrap(),
+                    ..SeriesFilter::default()
+                };
+                for counts in [Counts::All, Counts::Matching] {
+                    let mut qb = sqlx::QueryBuilder::new("");
+                    push_counts(&mut qb, &access, &filter, None, counts);
+                    qb.push(COLUMNS);
+                    push_series(&mut qb, &access, &filter);
+                    qb.push(format!(" ORDER BY {}", filter.sort.order_by()));
+                    let plan = plan(&db, qb.sql().as_str()).await;
+                    assert_no_scans(&plan, sort);
+                    assert!(browses(&plan), "{plan:#?}");
+                }
+            }
+        }
+    }
 }

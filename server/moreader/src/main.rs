@@ -369,8 +369,10 @@ async fn serve() -> anyhow::Result<()> {
 
     axum::serve(
         listener,
-        webui::with_security_headers(api::router(state).merge(webui::router()))
-            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        webui::with_security_headers(webui::with_compression(
+            api::router(state).merge(webui::router()),
+        ))
+        .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown_signal(markers))
     .await?;

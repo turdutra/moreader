@@ -87,12 +87,25 @@ fn isbn13(isbn: &str) -> String {
 
 /// The comparison form of a title or a name (see the module docs).
 pub fn fold(text: &str) -> String {
+    // Most texts: nothing to normalise, only case and punctuation.
+    if text.is_ascii() {
+        return letters(text.chars().map(|c| c.to_ascii_lowercase()), text.len());
+    }
+    fold_unicode(text)
+}
+
+fn fold_unicode(text: &str) -> String {
     // Upper then lower case is a close stand-in for Unicode case folding (`ß` becomes `ss`).
     let cased = text.to_uppercase().to_lowercase();
-    let mut out = String::with_capacity(cased.len());
+    letters(cased.nfkd(), cased.len()).nfc().collect()
+}
+
+/// The letters, digits and symbols that count, without accents, with single spaces between words.
+fn letters(chars: impl Iterator<Item = char>, capacity: usize) -> String {
+    let mut out = String::with_capacity(capacity);
     let mut base = ' ';
     let mut space = false;
-    for c in cased.nfkd() {
+    for c in chars {
         if is_combining_mark(c) {
             // Accents of Latin and Greek letters go. Marks of other scripts are letters in all
             // but name (kana voicing, Devanagari vowels, Cyrillic `й`) and stay.
@@ -117,7 +130,7 @@ pub fn fold(text: &str) -> String {
             space = true;
         }
     }
-    out.nfc().collect()
+    out
 }
 
 /// A folded text without its leading article (itself when there is none, or nothing else).
@@ -289,6 +302,24 @@ pub fn accents(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The short way for ASCII gives what the long one does, for every character next to every
+    /// other, at the start, inside and at the end of a word.
+    #[test]
+    fn the_short_way_to_fold_ascii_agrees_with_the_long_one() {
+        for a in 0..128_u8 {
+            for b in 0..128_u8 {
+                let (a, b) = (char::from(a), char::from(b));
+                for text in [
+                    format!("{a}{b}"),
+                    format!("x{a}{b}Y"),
+                    format!("{a}F{b} {a}"),
+                ] {
+                    assert_eq!(fold(&text), fold_unicode(&text), "{text:?}");
+                }
+            }
+        }
+    }
 
     fn book(title: &str, author: &str) -> BookKey {
         BookKey::new(title, None, [author])
