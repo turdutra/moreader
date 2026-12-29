@@ -38,6 +38,7 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.tapAction
 import app.moreader.feature.reader.web.TocEntry
+import app.moreader.feature.reader.web.guardWebViews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
@@ -91,6 +92,7 @@ internal fun ReadiumReaderHost(
     val latestOnPosition by rememberUpdatedState(onPosition)
     val scope = rememberCoroutineScope()
     val containerId = remember { View.generateViewId() }
+    val build = remember { session.build }
     var container by remember { mutableStateOf<FragmentContainerView?>(null) }
     var mounted by remember { mutableStateOf<Mount?>(null) }
 
@@ -131,6 +133,8 @@ internal fun ReadiumReaderHost(
                         v: View,
                         savedInstanceState: android.os.Bundle?,
                     ) {
+                        // The chapters are fragments inside the navigator, each with web views of its own.
+                        guardWebViews(v) { session.rendererGone(build) }
                         if (f !== m.fragment) return
                         m.onViewCreated(
                             f,
@@ -141,7 +145,7 @@ internal fun ReadiumReaderHost(
                         )
                     }
                 }
-            fm.registerFragmentLifecycleCallbacks(attached, false)
+            fm.registerFragmentLifecycleCallbacks(attached, true)
             mounted = m
             val add = {
                 if (!fm.isStateSaved) {

@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -88,6 +89,7 @@ import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
+import app.moreader.feature.reader.web.webViewsWork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -287,9 +289,20 @@ fun BookReader(
                     }
                 },
         ) {
-            when (book.format.engine) {
-                ReaderEngine.Readium -> ReadiumBookHost(book, start, prefs, session, onPosition)
-                ReaderEngine.Foliate -> FoliateReaderHost(book.file, book.format, book.sourceName, start, prefs, session, onPosition)
+            if (!session.gaveUp) {
+                key(session.build) {
+                    // Built again after its web views were gone: where the reader was, not where the book opened.
+                    val from = remember { if (session.build == 0) start else session.position ?: start }
+                    when (book.format.engine) {
+                        ReaderEngine.Readium -> {
+                            ReadiumBookHost(book, from, prefs, session, onPosition)
+                        }
+
+                        ReaderEngine.Foliate -> {
+                            FoliateReaderHost(book.file, book.format, book.sourceName, from, prefs, session, onPosition)
+                        }
+                    }
+                }
             }
 
             if (session.loading && session.error == null) {
@@ -595,6 +608,11 @@ private fun ReadiumBookHost(
 ) {
     val context = LocalContext.current
     val opened by produceState<ReadiumBook?>(null, book) {
+        if (book.format != BookFormat.Pdf && !webViewsWork()) {
+            session.loading = false
+            session.error = ReaderError.WebViewTooOld
+            return@produceState
+        }
         when (val result = ReadiumBook.open(context, book.file, book.format)) {
             is Try.Success -> {
                 value = result.value

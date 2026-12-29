@@ -1,9 +1,11 @@
 package app.moreader.feature.reader
 
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.moreader.feature.reader.locator.BookPosition
@@ -117,6 +119,42 @@ internal class ReaderSession(
     /** Reads this book aloud from where it is, when the engine can (not a PDF). */
     var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
 
+    /**
+     * How often the page was built again because its web views were gone. It names the build on screen: [rendererGone]
+     * hears from every web view of a build, and only the first word counts.
+     */
+    var build by mutableIntStateOf(0)
+        private set
+
+    /** The web views went again and again: nothing is built any more, and [error] says so. */
+    var gaveUp by mutableStateOf(false)
+        private set
+    private val goneAt = ArrayDeque<Long>()
+
+    /**
+     * Android ended the process that draws the web views, to have its memory back (often while the app is not on
+     * screen) or because it crashed. Such a web view shows nothing any more: the page is built again where it was.
+     */
+    fun rendererGone(
+        build: Int,
+        now: Long = SystemClock.elapsedRealtime(),
+    ) {
+        if (build != this.build || gaveUp) return
+        goneAt.removeAll { now - it > GONE_WITHIN_MS }
+        goneAt += now
+        commands = null
+        selection = null
+        speech = null
+        if (goneAt.size > MAX_REBUILDS) {
+            gaveUp = true
+            loading = false
+            error = ReaderError.Resource(R.string.reader_error_crashed)
+        } else {
+            loading = true
+            this.build++
+        }
+    }
+
     /** The user is moving through the book themselves (not a layout change): ends a visit to a clipping. */
     var userTurn: () -> Unit = {}
 
@@ -127,5 +165,11 @@ internal class ReaderSession(
             PageAction.Previous -> if (rtl) commands?.next() else commands?.previous()
             PageAction.ToggleChrome -> chromeVisible = !chromeVisible
         }
+    }
+
+    private companion object {
+        /** More than this many times within [GONE_WITHIN_MS] is not memory: the page itself ends the process. */
+        const val MAX_REBUILDS = 3
+        const val GONE_WITHIN_MS = 60_000L
     }
 }

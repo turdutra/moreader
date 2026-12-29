@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +84,15 @@ internal fun FoliateReaderHost(
     val first = remember(file) { arrayOfNulls<BookPosition>(1) }
     val speech = remember(file) { arrayOfNulls<SentenceSpeech>(1) }
     val searches = remember(file) { intArrayOf(0) }
+    val build = remember { session.build }
+
+    if (!remember(file) { webViewsWork() }) {
+        SideEffect {
+            session.loading = false
+            session.error = ReaderError.WebViewTooOld
+        }
+        return
+    }
 
     AndroidView(
         modifier = modifier.fillMaxSize(),
@@ -197,6 +207,7 @@ internal fun FoliateReaderHost(
                         }
                     },
                     onExternalLink = { session.externalUrl = it },
+                    onGone = { session.rendererGone(build) },
                 )
             holder[0] = created
             created.webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -287,10 +298,6 @@ internal fun FoliateReaderHost(
 /** Our words for the errors the page names; its own words for the rest. */
 private fun FoliateEvent.Failed.toReaderError(): ReaderError =
     when (code) {
-        FoliateEvent.Failed.CRASHED -> {
-            ReaderError.Resource(R.string.reader_error_crashed)
-        }
-
         FoliateEvent.Failed.UNREADABLE -> {
             ReaderError.Resource(R.string.reader_error_file_unreadable)
         }
