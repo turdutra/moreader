@@ -95,6 +95,18 @@ internal class ReaderSession(
     /** True until the engine shows the first page. */
     var loading by mutableStateOf(true)
 
+    /** The user went to a page (or the book was just opened) that is not on screen yet, as far as is known. */
+    var pageAsked by mutableStateOf(true)
+
+    /** Counts what [asked] was called for: whoever knows the page looks again whether it is there. */
+    var asks by mutableIntStateOf(0)
+        private set
+
+    fun asked() {
+        pageAsked = true
+        asks++
+    }
+
     /** A message when the book cannot be shown. */
     var error by mutableStateOf<ReaderError?>(null)
     var chromeVisible by mutableStateOf(true)

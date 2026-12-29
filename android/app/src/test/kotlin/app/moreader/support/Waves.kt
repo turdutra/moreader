@@ -1,6 +1,7 @@
 package app.moreader.support
 
 import mockwebserver3.MockResponse
+import mockwebserver3.RecordedRequest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -23,17 +24,17 @@ class Waves(
         path: String,
         body: String,
         code: Int = 200,
-    ) = on(path) { FakeServer.jsonResponse(body, code) }
+    ) = on(path) { _ -> FakeServer.jsonResponse(body, code) }
 
     fun on(
         path: String,
-        answer: () -> MockResponse,
-    ) = fake.on("GET", path) {
+        answer: (RecordedRequest) -> MockResponse,
+    ) = fake.on("GET", path) { request ->
         val wave = synchronized(this) { answered + 1 }
         arrived.putIfAbsent(path, wave)
         Thread.sleep(delayMs)
         synchronized(this) { answered = maxOf(answered, wave) }
-        answer()
+        answer(request)
     }
 
     /** What was asked for and answered until now does not count. */

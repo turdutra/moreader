@@ -248,6 +248,7 @@ import app.moreader.ui.player.MiniPlayer
 import app.moreader.ui.player.MomentActions
 import app.moreader.ui.player.PlayerActions
 import app.moreader.ui.player.PlayerScreen
+import app.moreader.ui.reader.ReaderLoad
 import app.moreader.ui.reader.ReaderScreen
 import app.moreader.ui.reader.ReaderViewModel
 import app.moreader.ui.series.SeriesDetailScreen
@@ -558,6 +559,9 @@ fun defaultDeviceName(): String {
 }
 
 private const val STARTUP_CLEANUP_DELAY_MS = 3_000L
+
+/** How long after a book was opened the marks of other devices are asked for. */
+private const val MARKS_AFTER_MS = 1_500L
 
 /** How long one screen fades into the next. */
 private const val SCREEN_FADE_MS = 150
@@ -1958,8 +1962,12 @@ private fun BookReaderRoute(
             }
         }
     val spot = mine.firstOrNull { it.id == openedAt }
-    // What other devices marked since the last pull.
-    LaunchedEffect(itemId) { deps.syncNow() }
+    // What other devices marked since the last pull. The book comes first: it is on the same line.
+    LaunchedEffect(itemId) {
+        viewModel.load.first { it is ReaderLoad.Ready }
+        delay(MARKS_AFTER_MS)
+        deps.syncNow()
+    }
     ReaderScreen(
         viewModel,
         onExit = onExit,

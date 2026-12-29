@@ -2257,6 +2257,8 @@
 			"reader_contents_empty": "Este livro não tem sumário.",
 			"reader_settings": "Ajustes de leitura",
 			"reader_loading": "Abrindo o livro…",
+			"reader_rest_coming": "Esta parte do livro está a caminho…",
+			"reader_rest_unreachable": "Não é possível acessar o servidor. Esta parte do livro chega quando ele voltar.",
 			"reader_position": "Posição no livro",
 			"reader_page_label": "Página {page}",
 			"reader_percent": "{percent:d}%",

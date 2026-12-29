@@ -6,6 +6,8 @@
     <string name="reader_contents_empty">This book has no table of contents.</string>
     <string name="reader_settings">Reading settings</string>
     <string name="reader_loading">Opening the book…</string>
+    <string name="reader_rest_coming">This part of the book is on its way…</string>
+    <string name="reader_rest_unreachable">The server cannot be reached. This part of the book comes when it is back.</string>
     <string name="reader_position">Position in the book</string>
     <string name="reader_page_label">Page %1$s</string>
     <string name="reader_percent">%1$d%%</string>

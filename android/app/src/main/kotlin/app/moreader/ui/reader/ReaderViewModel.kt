@@ -2,12 +2,16 @@ package app.moreader.ui.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ItemKind
+import app.moreader.data.repo.ArrivingBook
+import app.moreader.data.repo.BookChangedException
 import app.moreader.data.repo.BookRepository
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.LocalBook
 import app.moreader.data.repo.NoReadableFileException
+import app.moreader.data.repo.NotArrivingException
 import app.moreader.data.repo.SaveOutcome
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.repo.toLoadError
@@ -18,6 +22,7 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.feature.reader.readium.EpubAhead
 import app.moreader.marks.mark
 import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
@@ -29,8 +34,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 sealed interface ReaderLoad {
     /** [fraction] of the download, or null while the size is not known yet. */
@@ -127,7 +134,19 @@ class ReaderViewModel(
         open()
     }
 
+    /** The book on its way, while it is read. */
+    private var arriving: ArrivingBook? = null
+
+    /** Reading it in parts did not work out: the next try fetches it as a whole. */
+    private var asWhole = false
+
+    private fun leaveArriving() {
+        arriving?.let { repository.leave(itemId, it) }
+        arriving = null
+    }
+
     private fun open() {
+        leaveArriving()
         val format = kind.toBookFormat()
         if (format == null) {
             _load.value = ReaderLoad.Failed(LoadError.Unexpected)
@@ -138,9 +157,9 @@ class ReaderViewModel(
             try {
                 // A book on the device opens at once, at the place stored here: nothing waits for the network.
                 val here = timed({ "book.here" }) { repository.onDevice(itemId, kind) }
-                val (book, asked) = if (here != null) here to null else fetch(format)
                 val spot = visit?.invoke()
                 visiting = spot != null
+                val (book, asked) = if (here != null) here to null else fetch(format, spot)
                 val row = timed({ "book.begin" }) { repository.startReading(itemId) }
                 val saved =
                     if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
@@ -148,6 +167,7 @@ class ReaderViewModel(
                 if (visiting) _returnTo.value = saved
                 mark { "book.ready item=$itemId local=${here != null} bytes=${book.file.length()}" }
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
+                book.arriving?.let(::watchArrival)
                 watchServer(book, row, saved)
                 if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }
             } catch (e: CancellationException) {
@@ -161,7 +181,10 @@ class ReaderViewModel(
     }
 
     /** The book from the server, and the place it keeps, which is asked for while the book is on its way. */
-    private suspend fun fetch(format: BookFormat): Pair<LocalBook, BookPosition?> =
+    private suspend fun fetch(
+        format: BookFormat,
+        spot: BookPosition?,
+    ): Pair<LocalBook, BookPosition?> =
         coroutineScope {
             val place =
                 async {
@@ -176,12 +199,52 @@ class ReaderViewModel(
                 }
             val book =
                 timed({ "book.fetch" }) {
-                    repository.prepare(itemId, kind) { bytes, total ->
+                    inParts { spot ?: place.await() } ?: repository.prepare(itemId, kind) { bytes, total ->
                         _load.value = ReaderLoad.Loading(if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null)
                     }
                 }
             book to place.await()
         }
+
+    /** The book, to be read while it is on its way: with what its first page needs asked for. Null: only as a whole. */
+    private suspend fun inParts(opensAt: suspend () -> BookPosition?): LocalBook? {
+        if (asWhole) return null
+        val book =
+            try {
+                repository.arrive(itemId, kind, viewModelScope)
+            } catch (_: ApiException) {
+                null // what is wrong is said by the request for all of it
+            }
+        val parts = book?.arriving ?: return null
+        arriving = parts
+        try {
+            EpubAhead.prepare(parts) { opensAt()?.href }
+            return book
+        } catch (e: NotArrivingException) {
+            leaveArriving()
+            val why = parts.failure.value
+            // Another file by now, or a server that sends no parts.
+            if (why is ApiException || why is BookChangedException) return null
+            throw why as? IOException ?: e
+        }
+    }
+
+    /** The rest of the book does not come. Pages that are here are no use when the next one is not. */
+    private fun watchArrival(parts: ArrivingBook) {
+        viewModelScope.launch {
+            val why = parts.failure.first { it != null }!!
+            if (arriving !== parts) return@launch
+            if (why is BookChangedException) {
+                // Opened again where it is, from a whole copy of what the server has now.
+                asWhole = true
+                retry()
+                return@launch
+            }
+            leaveArriving()
+            if (why is ApiException) repository.refused(itemId, why)
+            _load.value = ReaderLoad.Failed(why.toLoadError())
+        }
+    }
 
     /** When another device turns out to be further, the reader is asked. */
     private fun watchServer(
@@ -277,6 +340,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        leaveArriving()
         (load.value as? ReaderLoad.Ready)?.let { onLeave(it.book.file.path) }
     }
 

@@ -68,6 +68,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -98,6 +99,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.readium.r2.shared.util.Try
 import java.io.File
+import java.io.IOException
 
 /**
  * A book on the device, ready to open. The app downloads it with its own HTTP client. Two that name the same file are the
@@ -109,6 +111,8 @@ data class ReaderBook(
     val title: String,
     /** The file's name on the server (`story.fb2.zip`): a zipped FB2 is only recognised by it. */
     val sourceName: String = format.fileName,
+    /** Not all of the book is here yet; [file] is where it will be. */
+    val arriving: ArrivingFile? = null,
 ) {
     /** Tells this book from another one: what reading aloud is tied to. */
     val key: String get() = file.path
@@ -141,6 +145,7 @@ object ReaderTags {
     const val SEARCH = "reader-search-button"
     const val MARKS = "reader-marks-button"
     const val READ_ALOUD = "reader-read-aloud"
+    const val ON_ITS_WAY = "reader-on-its-way"
 }
 
 /**
@@ -283,13 +288,16 @@ fun BookReader(
                 .pointerInput(session) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var dragged = false
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val finger = event.changes.firstOrNull { it.id == down.id }
                             if (finger != null && (finger.position - down.position).getDistance() > viewConfiguration.touchSlop * 2) {
                                 session.userTurn()
+                                dragged = true
                             }
                         } while (event.changes.any { it.pressed })
+                        if (dragged) session.asked()
                     }
                 },
         ) {
@@ -318,6 +326,9 @@ fun BookReader(
                     CircularProgressIndicator()
                     Text(stringResource(R.string.reader_loading), color = MaterialTheme.colorScheme.onBackground)
                 }
+            }
+            if (!session.loading && session.error == null) {
+                book.arriving?.let { PageOnItsWay(it, session, Modifier.align(Alignment.Center)) }
             }
             session.error?.let { error -> ErrorState(error, onExit, Modifier.align(Alignment.Center)) }
             if (returnTo != null && !session.loading) {
@@ -407,14 +418,18 @@ fun BookReader(
                                         val create =
                                             if (book.format == BookFormat.Epub) {
                                                 {
-                                                    ReadiumSpeech.create(
-                                                        context.applicationContext,
-                                                        book.file,
-                                                        session.position,
-                                                        session.title,
-                                                        speed = 1f,
-                                                        onStopRequested = readAloud::stop,
-                                                    )
+                                                    if (book.isHere()) {
+                                                        ReadiumSpeech.create(
+                                                            context.applicationContext,
+                                                            book.file,
+                                                            session.position,
+                                                            session.title,
+                                                            speed = 1f,
+                                                            onStopRequested = readAloud::stop,
+                                                        )
+                                                    } else {
+                                                        null
+                                                    }
                                                 }
                                             } else {
                                                 speech
@@ -601,6 +616,48 @@ fun BookReader(
     }
 }
 
+/** Reading aloud opens the book a second time, from its file: all of it has to be here. */
+private suspend fun ReaderBook.isHere(): Boolean =
+    try {
+        arriving?.awaitAll()
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+/** The page the reader went to is in a part of the book that has not come yet. */
+@Composable
+private fun PageOnItsWay(
+    arriving: ArrivingFile,
+    session: ReaderSession,
+    modifier: Modifier,
+) {
+    val waiting by arriving.waiting.collectAsStateWithLifecycle()
+    val trouble by arriving.trouble.collectAsStateWithLifecycle()
+    val late = session.pageAsked && waiting > 0
+    // Most pages come before anybody would see that they did not.
+    val said by produceState(false, late) {
+        if (late) delay(PAGE_LATE_MS)
+        value = late
+    }
+    if (!said) return
+    Column(
+        modifier.testTag(ReaderTags.ON_ITS_WAY),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator()
+        Text(
+            stringResource(if (trouble) R.string.reader_rest_unreachable else R.string.reader_rest_coming),
+            Modifier.padding(horizontal = 32.dp),
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private const val PAGE_LATE_MS = 400L
+
 /** Opens the book with Readium (off the main thread), then hands the publication to its host. */
 @Composable
 private fun ReadiumBookHost(
@@ -617,7 +674,7 @@ private fun ReadiumBookHost(
             session.error = ReaderError.WebViewTooOld
             return@produceState
         }
-        when (val result = timed({ "book.parse" }) { ReadiumBook.open(context, book.file, book.format) }) {
+        when (val result = timed({ "book.parse" }) { ReadiumBook.open(context, book.file, book.format, book.arriving) }) {
             is Try.Success -> {
                 value = result.value
             }
@@ -631,7 +688,7 @@ private fun ReadiumBookHost(
     val readiumBook = opened
     DisposableEffect(readiumBook) { onDispose { readiumBook?.close() } }
     if (readiumBook != null) {
-        ReadiumReaderHost(readiumBook, start, prefs, session, onPosition)
+        ReadiumReaderHost(readiumBook, start, prefs, session, onPosition, onPageLoaded = { book.arriving?.shown() })
     }
 }
 

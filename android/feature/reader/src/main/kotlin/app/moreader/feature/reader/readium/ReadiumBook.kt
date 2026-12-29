@@ -5,6 +5,7 @@ package app.moreader.feature.reader.readium
 import android.content.Context
 import android.util.Log
 import androidx.annotation.StringRes
+import app.moreader.feature.reader.ArrivingFile
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.R
 import app.moreader.feature.reader.safety.MarkupSanitizer
@@ -141,11 +142,13 @@ class ReadiumBook internal constructor(
             context: Context,
             file: File,
             format: BookFormat,
+            /** The book is still on its way: [file] is where it will be, and each part of it is waited for. EPUB only. */
+            arriving: ArrivingFile? = null,
         ): Try<ReadiumBook, BookOpenError> =
             withContext(Dispatchers.Default) {
                 val opened =
                     try {
-                        parse(context, file, format)
+                        parse(context, file, format, arriving)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -173,12 +176,15 @@ class ReadiumBook internal constructor(
             context: Context,
             file: File,
             format: BookFormat,
+            arriving: ArrivingFile?,
         ): Try<ReadiumBook, BookOpenError> {
             require(format == BookFormat.Epub || format == BookFormat.Pdf) { "Readium opens EPUB and PDF only" }
-            val retriever = AssetRetriever(FileResourceFactory(), DefaultArchiveOpener(), DefaultFormatSniffer())
+            val zips = arriving?.let { ArrivingArchiveOpener(DefaultArchiveOpener(), it) }
+            zips?.prepare()
+            val retriever = AssetRetriever(FileResourceFactory(), zips ?: DefaultArchiveOpener(), DefaultFormatSniffer())
             val mediaType = if (format == BookFormat.Epub) MediaType.EPUB else MediaType.PDF
             val asset =
-                when (val result = retriever.retrieve(file, mediaType)) {
+                when (val result = arriving?.withFile { retriever.retrieve(it, mediaType) } ?: retriever.retrieve(file, mediaType)) {
                     is Try.Success -> {
                         result.value
                     }

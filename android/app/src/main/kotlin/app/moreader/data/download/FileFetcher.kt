@@ -239,9 +239,12 @@ class FileFetcher(
         return Fetched(etag, size, alreadyThere = false)
     }
 
-    private fun errorOf(response: Response): ApiException {
-        val text = runCatching { response.body.string() }.getOrDefault("")
-        val code = Regex("\"error\"\\s*:\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
-        return ApiException(response.code, code, "HTTP ${response.code}", response.header("Retry-After")?.toLongOrNull(), text.take(512))
-    }
+    private fun errorOf(response: Response): ApiException = response.asApiException()
+}
+
+/** The error a file request was answered with. */
+fun Response.asApiException(): ApiException {
+    val text = runCatching { body.string() }.getOrDefault("")
+    val error = Regex("\"error\"\\s*:\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+    return ApiException(code, error, "HTTP $code", header("Retry-After")?.toLongOrNull(), text.take(512))
 }

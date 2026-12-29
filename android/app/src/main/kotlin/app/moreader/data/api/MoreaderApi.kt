@@ -352,6 +352,9 @@ class MoreaderApi(
 
     suspend fun devices(): List<DeviceInfoDto> = get(Endpoints.listDevices, ListSerializer(DeviceInfoDto.serializer()))
 
+    /** A client for the bytes of [fileUrl] in parts: the app's own, with the patient timeouts of a transfer. */
+    fun transfers(): OkHttpClient = client.forTransfers()
+
     /**
      * Downloads a file into [destination] (written to a sibling `.part` file first, then renamed, so a
      * failed download never leaves a half book). With [ifNoneMatch] the server may answer

@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -45,6 +46,8 @@ import app.moreader.marks.timed
 import app.moreader.marks.whenMarked
 import com.github.barteksc.pdfviewer.PDFView
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
 import org.readium.r2.navigator.OverflowableNavigator
@@ -70,6 +73,8 @@ internal tailrec fun Context.findFragmentActivity(): FragmentActivity? =
 
 private const val FRAGMENT_TAG = "moreader.readium.navigator"
 
+private const val TURN_SETTLES_MS = 100L
+
 /**
  * Hosts Readium's EPUB or PDF navigator fragment in Compose. The fragment is created from Readium's
  * own factory and added by hand (not through the activity's fragment factory), so a rotation or
@@ -84,6 +89,8 @@ internal fun ReadiumReaderHost(
     session: ReaderSession,
     onPosition: (BookPosition) -> Unit,
     modifier: Modifier = Modifier,
+    /** A chapter is on its page: the one that is read, or one beside it. */
+    onPageLoaded: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -95,6 +102,7 @@ internal fun ReadiumReaderHost(
     val latestPrefs by rememberUpdatedState(prefs)
     val latestDark by rememberUpdatedState(systemDark)
     val latestOnPosition by rememberUpdatedState(onPosition)
+    val latestPageLoaded by rememberUpdatedState(onPageLoaded)
     val scope = rememberCoroutineScope()
     val containerId = remember { View.generateViewId() }
     val build = remember { session.build }
@@ -120,7 +128,7 @@ internal fun ReadiumReaderHost(
                     timed({ "book.mount" }) {
                         when (book.format) {
                             BookFormat.Pdf -> pdfMount(book, ready.locator, latestPrefs, session)
-                            else -> epubMount(book, ready.locator, latestPrefs, latestDark, session)
+                            else -> epubMount(book, ready.locator, latestPrefs, latestDark, session) { latestPageLoaded() }
                         }
                     }
                 } catch (e: IllegalArgumentException) {
@@ -206,6 +214,7 @@ private fun epubMount(
     prefs: ReaderPrefs,
     systemDark: Boolean,
     session: ReaderSession,
+    onPageLoaded: () -> Unit,
 ): Mount {
     val factory = EpubNavigatorFactory(book.publication)
     val listener =
@@ -221,10 +230,10 @@ private fun epubMount(
             initialPreferences = prefs.toEpubPreferences(systemDark),
             listener = listener,
             paginationListener =
-                whenMarked {
-                    object : EpubNavigatorFragment.PaginationListener {
-                        // Every chapter that is ready says so, also the ones before and after; the first is the one asked for.
-                        override fun onPageLoaded() = markDrawn { "book.drawn" }
+                object : EpubNavigatorFragment.PaginationListener {
+                    override fun onPageLoaded() {
+                        markDrawn { "book.drawn" }
+                        onPageLoaded()
                     }
                 },
             // Our own panel instead of Android's copy/share toolbar.
@@ -245,6 +254,14 @@ private fun epubMount(
             selection.attach(navigator, fragment.viewLifecycleOwner.lifecycleScope)
             session.commands = epub.commands(checkNotNull(session.commands))
             navigator.addDecorationListener(EpubExtras.MARKS, epub)
+            fragment.viewLifecycleOwner.lifecycleScope.launch {
+                snapshotFlow { session.asks }.collectLatest {
+                    // Which chapter is the one on screen is settled a moment after the turn. A script runs once it is there.
+                    delay(TURN_SETTLES_MS)
+                    navigator.evaluateJavascript("0")
+                    session.pageAsked = false
+                }
+            }
             session.language = book.publication.metadata.languages
                 .firstOrNull()
             submit(prefs(), systemDark())
@@ -328,22 +345,27 @@ private fun <N> wire(
         object : ReaderCommands {
             override fun next() {
                 mark { "book.turn" }
+                session.asked()
                 navigator.goForward(animated = true)
             }
 
             override fun previous() {
+                session.asked()
                 navigator.goBackward(animated = true)
             }
 
             override fun goTo(entry: TocEntry) {
+                session.asked()
                 book.linkOf(entry)?.let { navigator.go(it, animated = false) }
             }
 
             override fun goToFraction(fraction: Float) {
+                session.asked()
                 scope.launch { book.publication.locateProgression(fraction.toDouble().coerceIn(0.0, 1.0))?.let { navigator.go(it) } }
             }
 
             override fun goTo(position: BookPosition) {
+                session.asked()
                 scope.launch { position.toReadiumLocator(book.publication, book.format)?.let { navigator.go(it) } }
             }
         }
