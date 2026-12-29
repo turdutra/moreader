@@ -129,8 +129,15 @@ async fn every_format_lists_its_pages_and_serves_them() {
             assert!(r.header("etag").starts_with('"'));
             assert_eq!(r.header("cache-control"), "private, max-age=86400");
         }
-        let extracted = extractions(&lib) - before;
-        assert_eq!(extracted, usize::from(solid_cache), "{file}: extractions");
+        // The last page is served as soon as it is there; the note that all are comes after it.
+        let wanted = usize::from(solid_cache);
+        for _ in 0..400 {
+            if extractions(&lib) - before == wanted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(extractions(&lib) - before, wanted, "{file}: extractions");
     }
 }
 
