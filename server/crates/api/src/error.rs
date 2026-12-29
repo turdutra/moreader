@@ -101,6 +101,11 @@ impl ApiError {
         e
     }
 
+    /// 403 for what only an admin may do.
+    pub fn admin_required() -> Self {
+        Self::forbidden("admin_required", "Only an admin can do this.")
+    }
+
     pub fn forbidden(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, code, message)
     }

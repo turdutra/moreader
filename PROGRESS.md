@@ -8,6 +8,10 @@
   neighbours and the thumbnails; a book is no longer parsed twice; screens fade in 150 ms, tabs not at all. How to measure:
   `android/README.md`, "Measuring on a phone". Unit tests pass; the times after it are not measured yet. Log:
   `logs/perf-android-2.md`. For the owner: fetching the first page when a book is looked at; PDFs in parts (a page view of our own).
+- 2026-12-29: shelves, server (ADR 0036, on `feature/shelves-server`; no migration): who may identify corrects genres
+  and tags, `tag` and `in_collection` take lists, facets count tags and shelves, the default filter keeps both,
+  `sort=shelf`, `features.shelves`. Not run: web checks, `just android-test`, crates other than `db` and `api`.
+  Next: web client and Android.
 - 2026-12-29: books and series in one list, Android (ADR 0034, no migration): with a server that says
   `features.library_entries` the Library is Books · Folders and series are cards among the books, also offline, on "On
   this phone" and with books from the phone (`data/library/LibraryEntries.kt`). Selecting counts books. Older servers
