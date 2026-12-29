@@ -20,7 +20,7 @@ use axum::http::{HeaderMap, Method};
 use db::{UserRole, devices, users};
 
 use crate::error::ApiError;
-use crate::state::{AppState, unix_now};
+use crate::state::{AppState, not_noted, unix_now};
 use crate::token;
 
 /// Name of the session cookie.
@@ -185,7 +185,7 @@ where
         if now.saturating_sub(device.last_seen) >= touch
             && let Err(e) = devices::touch(db, device.id, now).await
         {
-            tracing::warn!(error = %e, "cannot note when a session was last used");
+            not_noted(&e);
         }
 
         let access = db::access::for_user(db, &user).await?;
