@@ -668,15 +668,17 @@ pub(crate) async fn serve_page(
         return response;
     }
 
-    // Somebody waits for a page to read; a thumbnail lets those go first, before it takes room for
-    // a page in memory.
-    let is_page = w > THUMBNAIL_WIDTH;
-    let mut turn = Some(state.decoding.turn(is_page).await);
     // Two requests for the same copy (a reader that preloads the page it then shows): one makes it.
+    // This comes before the turn: whoever makes the copy may give its turn back and ask for it again
+    // ([`original_page`]), which must not depend on those that wait for the copy.
     let making = state.page_cache.lock(&format!("{key}/{name}")).await;
     if let Some(response) = cached().await {
         return response;
     }
+    // Somebody waits for a page to read; a thumbnail lets those go first, before it takes room for
+    // a page in memory.
+    let is_page = w > THUMBNAIL_WIDTH;
+    let mut turn = Some(state.decoding.turn(is_page).await);
 
     let original = original_page(state, file, &key, &dir, index, &mut turn).await?;
     let mime = original.mime();

@@ -169,6 +169,30 @@ async fn solid_archives_are_extracted_once_for_concurrent_requests() {
     );
 }
 
+/// Several clients open the same solid comic at once and ask for the same small pictures. Whoever makes
+/// one gives its turn back while the archive is extracted: those that wait for that picture must not
+/// hold all the turns meanwhile, or nobody ever goes on.
+#[tokio::test]
+async fn the_same_thumbnail_of_a_solid_archive_can_be_asked_for_many_times_at_once() {
+    let lib = Library::new().await;
+    let p = pages();
+    write_rar(&lib.dir.path().join("Solid v01.cbr"), &borrowed(&p), true);
+    ingest(&lib).await;
+    let item = item_at(&lib, "Solid v01.cbr").await;
+    let uris: Vec<String> = (0..3)
+        .cycle()
+        .take(12)
+        .map(|i| format!("/api/v1/items/{item}/pages/{i}?width=200"))
+        .collect();
+    let results = tokio::time::timeout(Duration::from_secs(20), futures_all(&lib, &uris))
+        .await
+        .expect("the requests wait for each other");
+    for r in &results {
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(dimensions(&r.body), (200, 300));
+    }
+}
+
 async fn futures_all(lib: &Library, uris: &[String]) -> Vec<common::Res> {
     let mut out = Vec::new();
     // `oneshot` futures are polled one after the other here; interleave them by spawning.
