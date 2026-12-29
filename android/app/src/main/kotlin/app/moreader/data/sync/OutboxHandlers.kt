@@ -30,8 +30,8 @@ import java.io.IOException
  * - **Sent**: the server took it; its answer (new id, its `updated_at`) is merged into Room. A created folder or
  *   read gets its real id here: the local row, the rows that hang under it and the waiting outbox rows that name the
  *   temporary id all switch to it.
- * - **Retry** (network, 5xx, 408, 429, a 401 of a login that just ended): the row stays and goes out again, unchanged.
- * - **Dropped** (any other 4xx): a retry cannot help; where the optimistic local change is now known to be wrong (a
+ * - Failed, no answer, or the server takes nothing now ([OutboxOutcome.of]): the row stays and goes out again, unchanged.
+ * - **Dropped** (a 4xx other than 401, 408 and 429): a retry cannot help; where the optimistic local change is now known to be wrong (a
  *   hidden work the server cannot find) it is taken back. A 404 on a deletion counts as done.
  * - A progress `409` is not a failure: the server holds a newer position, which replaces the local one.
  */
@@ -166,33 +166,11 @@ class OutboxHandlers(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
-            when {
-                e.isUnauthorized -> {
-                    onUnauthorized()
-                    OutboxOutcome.Retry
-                }
-
-                e.status == 404 && missingIsDone -> {
-                    OutboxOutcome.Sent
-                }
-
-                retryable(e.status) -> {
-                    OutboxOutcome.Retry
-                }
-
-                else -> {
-                    onRefused(payload)
-                    OutboxOutcome.Dropped
-                }
-            }
-        } catch (_: IOException) {
-            OutboxOutcome.Retry
-        } catch (_: BadResponseException) {
-            OutboxOutcome.Retry
+            if (e.status == 404 && missingIsDone) return@OutboxHandler OutboxOutcome.Sent
+            if (e.isUnauthorized) onUnauthorized()
+            OutboxOutcome.of(e).also { if (it == OutboxOutcome.Dropped) onRefused(payload) }
         }
     }
-
-    private fun retryable(status: Int) = status !in 400..499 || status == 408 || status == 429
 
     // ---- the kinds that need more than one call ----
 
@@ -391,7 +369,7 @@ class OutboxHandlers(
 
                     // The item is there but the route is not: a server older than the Journal. Keep it for later.
                     e.status == 404 && exists { api.item(op.itemId) } -> {
-                        throw IOException("the server has no clippings yet", e)
+                        throw BadResponseException("the server has no clippings yet", e)
                     }
 
                     else -> {

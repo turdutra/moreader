@@ -10,7 +10,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.IOException
 
 /** What the outbox needs of the API for listening time (so tests can script it). */
 fun interface ListeningSink {
@@ -79,29 +78,11 @@ class ListeningOutbox(
                 OutboxOutcome.Sent
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: ApiException) {
-                when {
-                    e.isUnauthorized -> {
-                        onUnauthorized()
-                        OutboxOutcome.Retry
-                    }
-
-                    retryable(e.status) -> {
-                        OutboxOutcome.Retry
-                    }
-
-                    else -> {
-                        OutboxOutcome.Dropped
-                    }
-                }
-            } catch (_: IOException) {
-                OutboxOutcome.Retry
-            } catch (_: Exception) {
-                // An unreadable answer to a chunk the server may have stored: keep it, the retry is idempotent.
-                OutboxOutcome.Retry
+            } catch (e: Exception) {
+                // Also an unreadable answer to a chunk the server may have stored: the retry is idempotent.
+                if (e is ApiException && e.isUnauthorized) onUnauthorized()
+                OutboxOutcome.of(e)
             }
         }
-
-        private fun retryable(status: Int) = status !in 400..499 || status == 408 || status == 429
     }
 }

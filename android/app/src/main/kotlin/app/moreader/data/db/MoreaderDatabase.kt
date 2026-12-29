@@ -55,7 +55,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         JournalWorkEntity::class,
         JournalCacheEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -274,6 +274,14 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** Since when the server fails on a waiting row: only that gives it up, not its age (ADR 0015, amendment 4). */
+        val MIGRATION_14_15 =
+            object : Migration(14, 15) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `outbox` ADD COLUMN `first_failed_at` INTEGER")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -291,6 +299,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
+                    MIGRATION_14_15,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

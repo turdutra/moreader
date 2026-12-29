@@ -4,6 +4,7 @@ import app.moreader.data.api.ApiJson
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.outbox.IdRemap
 import app.moreader.data.outbox.Outbox
+import app.moreader.data.outbox.OutboxGroup
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.ProgressPutOp
 import app.moreader.support.AccountFixture
@@ -136,6 +137,32 @@ class OutboxOpsTest {
             fake.json("POST", "/api/v1/me/hidden", """{"hidden":1}""")
             assertEquals(2, a.drain(ignoreBackoff = false).sent)
         }
+
+    @Test fun `a review the server fails on does not keep the folder and the hidden book away from it`() =
+        runBlocking {
+            a.shelf.saveReview(3, 8, "breaks the server")
+            a.folders.create("One", null)
+            a.hidden.hide(9)
+            fake.json("PUT", "/api/v1/works/3/review", """{"error":"internal","message":"x"}""", 500)
+            fake.json("POST", "/api/v1/collections", collectionJson(50, "One"), 201)
+            fake.json("POST", "/api/v1/me/hidden", """{"hidden":1}""")
+
+            val result = a.drain(ignoreBackoff = false)
+
+            assertEquals(2, result.sent)
+            assertEquals(
+                listOf(OutboxKinds.REVIEW_PUT),
+                a.db
+                    .outbox()
+                    .all(1, 7)
+                    .map { it.kind },
+            )
+            assertEquals(a.now + Outbox.backoffMs(1), result.nextAttemptAt)
+        }
+
+    @Test fun `every kind that is sent has a group, so what holds it back was decided`() {
+        for (kind in a.handlers().keys + "listening") assertTrue(kind, OutboxGroup.of(kind) != OutboxGroup.Other)
+    }
 
     @Test fun `a progress 409 from another device keeps the row waiting and our position`() =
         runBlocking {

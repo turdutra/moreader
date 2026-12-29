@@ -316,3 +316,49 @@ it), and on each volume inside a series.
 ### Not testable without a device
 The real behaviour of a captive portal, Private DNS failures, a Tailscale or AdGuard VPN going down, and how quickly
 Android reports network changes.
+
+## Amendment 4 (2026-12-29): one stuck change, and how long a change waits
+
+Found by the safety audit. One change that the server always failed on (a 500, an answer nobody can read) held back every
+later one, for up to a month. A change older than a month was dropped without a word, also when the phone had simply been
+offline that long, or when its clock had jumped ahead.
+
+This replaces, under "Writes" above: "A row that waits in its backoff holds back every later row ...", "Rows older than a
+month are dropped", and that every 5xx counts the same.
+
+### Lanes
+Rows still go out oldest first, one at a time. A row that cannot go out holds back only the later rows of its own lane:
+
+| Lane | Kinds |
+| --- | --- |
+| reviews | reviews, ratings, reading dates |
+| folders | everything about folders and their books |
+| hidden books | hide, unhide |
+| marks | highlights and bookmarks |
+| clippings | clippings; they also wait for marks (a quote names its highlight), never the other way round |
+| one each | the settings, the libraries to show, the reading goal |
+| none | positions and listening time: each row on its own |
+
+Nothing on the server ties one lane to another. A new kind must be given a group (`OutboxGroup`); a test fails until it is.
+
+### Whose fault a failure is
+- **The row's:** the server answered 500 or something unreadable, or gave no answer to this request but does answer
+  `/info` (asked once after each such request). The row gets its own backoff, its lane waits, the others go on. After 5 such rows a round ends.
+- **The server's:** it is away, or takes nothing now (401, 429, 502, 503, 504, 507 for a full disk). The round ends and the **whole queue** pauses, 15 s
+  to 15 min, in memory. No row counts it as a failure. Before, a phone that was offline with two changes waiting looked at its
+  queue every second.
+
+### Giving up
+A change waits as long as the phone is offline. It is given up only when the server itself has failed on it for 30 days
+(counted from the first such failure) and at least 20 times; the second rule is for a clock that jumps. Positions are never
+given up. What was given up is told once, in a dialog on the next tab the user opens, by kind and number; it stays until it is
+answered. The change itself stays on the phone, as before.
+
+Tombstones on the phone are kept for 35 days *and* until what waits has gone out.
+
+Room version 15 adds `outbox.first_failed_at`.
+
+### Consequences
+- A change made offline months ago is sent when the phone comes back, and the server takes it as new: it can replace what
+  another device wrote to the same review or setting meanwhile. That was already so within the month.
+- 10,000 rows per kind are kept, so listening time offline has a limit: about 5 hours a day for a month.

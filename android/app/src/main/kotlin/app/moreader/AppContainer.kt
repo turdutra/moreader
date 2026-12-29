@@ -53,6 +53,7 @@ import app.moreader.data.net.HttpClientFactory
 import app.moreader.data.net.NetworkPolicy
 import app.moreader.data.net.Reachability
 import app.moreader.data.net.forTransfers
+import app.moreader.data.outbox.GivenUp
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.outbox.OutboxRunner
 import app.moreader.data.outbox.OutboxTarget
@@ -238,7 +239,10 @@ class AppContainer(
 
     // ---- the outbox: requests that must reach the server eventually (phase 7), today listening time ----
 
-    val outbox: Outbox by lazy { Outbox(database.outbox()) }
+    /** What was never sent because the server kept failing on it, until the user has been told. */
+    val givenUp: GivenUp by lazy { GivenUp(database.journal()) }
+
+    val outbox: Outbox by lazy { Outbox(database.outbox(), onGivenUp = { serverId, kind -> givenUp.add(serverId, kind) }) }
 
     /** Sends the outbox in the background: after a failure with backoff, and at once when the network returns. */
     val outboxRunner: OutboxRunner by lazy { OutboxRunner(outbox, appScope, ::outboxTarget) }
@@ -256,6 +260,15 @@ class AppContainer(
                     ListeningOutbox.KIND to
                         ListeningOutbox.handler(account.api.listeningSink(), onUnauthorized = unauthorizedHandler(session)),
                 ),
+            serverAnswers = {
+                try {
+                    probeServer()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            },
         )
     }
 

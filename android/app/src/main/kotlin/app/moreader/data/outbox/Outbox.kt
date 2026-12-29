@@ -1,8 +1,10 @@
 package app.moreader.data.outbox
 
+import app.moreader.data.api.ApiException
 import app.moreader.data.db.OutboxDao
 import app.moreader.data.db.OutboxEntity
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
 
 /** What became of one row. */
 enum class OutboxOutcome {
@@ -15,11 +17,41 @@ enum class OutboxOutcome {
     /** The row waits for the user (another device moved the position): kept, and it holds nothing back. */
     Held,
 
-    /** Not now (network, 5xx, 401 of a login that just ended): keep it and try again later. */
+    /** The server answered, but could not take this one (a 500, an answer nobody can read): kept, its lane waits. */
+    Failed,
+
+    /** No answer. Whether that is about this row or about the server is asked ([OutboxTarget.serverAnswers]). */
+    NoAnswer,
+
+    /** The server takes nothing now (its disk is full, too many requests, the login just ended): kept, all rows wait. */
     Retry,
+    ;
+
+    companion object {
+        /** What a request that failed with [e] means for its row. */
+        fun of(e: Exception): OutboxOutcome =
+            when (e) {
+                is ApiException -> {
+                    when (e.status) {
+                        408 -> NoAnswer
+                        401, 429, 502, 503, 504, 507 -> Retry
+                        in 400..499 -> Dropped
+                        else -> Failed
+                    }
+                }
+
+                is IOException -> {
+                    NoAnswer
+                }
+
+                else -> {
+                    Failed
+                }
+            }
+    }
 }
 
-/** Sends the rows of one kind. A thrown exception counts as [OutboxOutcome.Retry]. */
+/** Sends the rows of one kind. A thrown exception counts as [OutboxOutcome.of] says. */
 fun interface OutboxHandler {
     suspend fun handle(payloadJson: String): OutboxOutcome
 }
@@ -29,6 +61,8 @@ class OutboxTarget(
     val serverId: Long,
     val userId: Long,
     val handlers: Map<String, OutboxHandler>,
+    /** Asks the server something small, after a row got no answer: true when it is there, so the row is what fails. */
+    val serverAnswers: suspend () -> Boolean = { false },
 )
 
 data class DrainResult(
@@ -38,6 +72,8 @@ data class DrainResult(
     val waiting: Int,
     /** Unix milliseconds of the earliest retry, or null when nothing waits. */
     val nextAttemptAt: Long?,
+    /** Rows the server failed on for so long that they were given up. */
+    val givenUp: Int = 0,
 )
 
 /**
@@ -45,20 +81,32 @@ data class DrainResult(
  * so that it survives the process dying and a phone that stays offline. Each row is one request: a [kind]
  * and a JSON payload.
  *
- * Order matters: a folder must exist before works are put in it, so rows go out **oldest first, one at a
- * time**, and a row that waits in its backoff holds back every later row of an ordered kind (everything except
- * the independent ones, [INDEPENDENT_KINDS]: listening time depends on nothing). A failure that looks like the
- * network being down ends the round, because the rest would fail too. A row that fails stays, with exponential
- * backoff ([backoffMs]); retrying sends the same payload (for listening: the same `client_id`), so the server
- * counts it once. Each row is read again just before it is sent, so a handler that learned a server id
- * ([remap]) has already rewritten the rows that refer to the temporary one.
+ * Order matters where one row needs another (a folder must exist before works are put in it), so rows go out **oldest
+ * first, one at a time**, and one that cannot go out holds back the later rows of its lane ([Lanes]), not the others.
+ * A row that fails stays, with exponential backoff ([backoffMs]); retrying sends the same payload (for listening: the
+ * same `client_id`), so the server counts it once. When the server itself is away or takes nothing, that is no failure
+ * of the row: the round ends and the whole queue pauses, so a phone that is offline does not try row after row.
+ * Each row is read again just before it is sent, so a handler that learned a server id ([remap]) has already rewritten
+ * the rows that refer to the temporary one.
+ *
+ * A row waits as long as the phone is offline, however long that is. Only one the server itself keeps failing on, for
+ * [MAX_FAILING_MS], is given up, and the user is told ([onGivenUp]).
  */
 class Outbox(
     private val dao: OutboxDao,
     private val clock: () -> Long = System::currentTimeMillis,
     /** The most rows kept per kind. */
     private val maxPerKind: Int = MAX_PER_KIND,
+    /** A row of this server and kind is given up; called before it goes. */
+    private val onGivenUp: suspend (serverId: Long, kind: String) -> Unit = { _, _ -> },
 ) {
+    /** Until when nothing is sent, after rounds that the server cut short. In memory: a new process may ask at once. */
+    @Volatile
+    private var pausedUntil = 0L
+
+    @Volatile
+    private var shortRounds = 0
+
     /**
      * Stores a request. A row with the same [dedupeKey] of the same login that has not gone out yet is replaced:
      * only the latest position, review or folder order counts.
@@ -123,35 +171,34 @@ class Outbox(
         target: OutboxTarget,
         ignoreBackoff: Boolean = false,
     ): DrainResult {
-        dao.deleteOlderThan(clock() - MAX_AGE_MS)
+        if (!ignoreBackoff && isAhead(pausedUntil)) return result(target, next = pausedUntil)
         var sent = 0
         var dropped = 0
-        var blocked = false
-        var clippingsBlocked = false
+        var givenUp = 0
+        var failures = 0
+        var next: Long? = null
+        val lanes = Lanes()
         var afterId = 0L
         while (true) {
             val row = dao.rows(target.serverId, target.userId, afterId, 1).firstOrNull() ?: break
             afterId = row.id
-            val ordered = row.kind !in INDEPENDENT_KINDS
-            val clipping = row.kind in CLIPPING_KINDS
-            // Clippings wait for the rows before them (a quote of a highlight), but never hold back the others.
-            if (ordered && (blocked || (clipping && clippingsBlocked))) continue
-            if (!ignoreBackoff && row.nextAttemptAt > clock()) {
-                if (clipping) {
-                    clippingsBlocked = true
-                } else if (ordered) {
-                    blocked = true
-                }
+            if (lanes.waits(row.kind)) continue
+            if (!ignoreBackoff && isAhead(row.nextAttemptAt)) {
+                lanes.block(row.kind)
+                next = earlier(next, row.nextAttemptAt)
                 continue
             }
             val handler = target.handlers[row.kind]
             if (handler == null) {
-                // A kind this version does not know (a downgrade): keep it, do not send it anywhere, and do not let it
-                // hold anything back (the rows it depends on are of its own, newer kind).
-                dao.reschedule(row.id, row.attempts, clock() + backoffMs(row.attempts + 1))
+                // A kind this version does not know (a downgrade): keep it, and do not send it anywhere.
+                next = earlier(next, putOff(row, backoffMs(row.attempts + 1)))
                 continue
             }
-            when (run(handler, row)) {
+            var outcome = run(handler, row)
+            if (outcome == OutboxOutcome.NoAnswer) {
+                outcome = if (target.serverAnswers()) OutboxOutcome.Failed else OutboxOutcome.Retry
+            }
+            when (outcome) {
                 OutboxOutcome.Sent -> {
                     dao.delete(row.id)
                     sent++
@@ -163,21 +210,86 @@ class Outbox(
                 }
 
                 OutboxOutcome.Held -> {
-                    dao.reschedule(row.id, row.attempts, clock() + MAX_BACKOFF_MS)
+                    next = earlier(next, putOff(row, MAX_BACKOFF_MS))
                 }
 
-                OutboxOutcome.Retry -> {
-                    val attempts = row.attempts + 1
-                    dao.reschedule(row.id, attempts, clock() + backoffMs(attempts))
-                    if (clipping) {
-                        clippingsBlocked = true
+                OutboxOutcome.Failed -> {
+                    val retryAt = failed(row)
+                    if (retryAt == null) {
+                        givenUp++
                     } else {
-                        break
+                        lanes.block(row.kind)
+                        next = earlier(next, retryAt)
                     }
+                    // Nothing seems to work: the rest is not sent into it as well.
+                    if (++failures == MAX_FAILURES) return cutShort(target, sent, dropped, givenUp)
+                }
+
+                OutboxOutcome.Retry, OutboxOutcome.NoAnswer -> {
+                    return cutShort(target, sent, dropped, givenUp)
                 }
             }
         }
-        return DrainResult(sent, dropped, dao.count(target.serverId), dao.earliestAttempt(target.serverId, target.userId))
+        shortRounds = 0
+        pausedUntil = 0
+        return result(target, next, sent, dropped, givenUp)
+    }
+
+    /** Whether [at] is still to come. Further away than any backoff it was set by a clock that has been put back since. */
+    private fun isAhead(at: Long): Boolean = at - clock() in 1..MAX_BACKOFF_MS
+
+    private fun earlier(
+        a: Long?,
+        b: Long,
+    ): Long = if (a == null) b else minOf(a, b)
+
+    /** The round ends here, and the next one waits longer each time in a row that nothing went out. */
+    private suspend fun cutShort(
+        target: OutboxTarget,
+        sent: Int,
+        dropped: Int,
+        givenUp: Int,
+    ): DrainResult {
+        shortRounds = if (sent > 0) 1 else shortRounds + 1
+        pausedUntil = clock() + backoffMs(shortRounds)
+        return result(target, pausedUntil, sent, dropped, givenUp)
+    }
+
+    private suspend fun result(
+        target: OutboxTarget,
+        next: Long?,
+        sent: Int = 0,
+        dropped: Int = 0,
+        givenUp: Int = 0,
+    ): DrainResult {
+        val waiting = dao.count(target.serverId)
+        return DrainResult(sent, dropped, waiting, next.takeIf { waiting > 0 }, givenUp)
+    }
+
+    /** Not a failure: [row] is looked at again in [delayMs]. Returns when. */
+    private suspend fun putOff(
+        row: OutboxEntity,
+        delayMs: Long,
+    ): Long {
+        val at = clock() + delayMs
+        dao.reschedule(row.id, row.attempts, at, row.firstFailedAt)
+        return at
+    }
+
+    /** Returns when [row] is tried again, or null: given up. A position never is: nothing waits for it, and it is replaced. */
+    private suspend fun failed(row: OutboxEntity): Long? {
+        val now = clock()
+        val attempts = row.attempts + 1
+        val since = row.firstFailedAt ?: now
+        // Many tries too: a clock that jumped ahead makes the first one look old.
+        if (now - since >= MAX_FAILING_MS && attempts >= MIN_ATTEMPTS && OutboxGroup.of(row.kind) != OutboxGroup.Positions) {
+            onGivenUp(row.serverId, row.kind)
+            dao.delete(row.id)
+            return null
+        }
+        val at = now + backoffMs(attempts)
+        dao.reschedule(row.id, attempts, at, since)
+        return at
     }
 
     private suspend fun run(
@@ -188,8 +300,8 @@ class Outbox(
             handler.handle(row.payloadJson)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            OutboxOutcome.Retry
+        } catch (e: Exception) {
+            OutboxOutcome.of(e)
         }
 
     /**
@@ -212,23 +324,24 @@ class Outbox(
     suspend fun pending(serverId: Long): Int = dao.count(serverId)
 
     /** Forgets everything: the login ended (sign-out, revoked session) and no row may go out with another token. */
-    suspend fun clear() = dao.deleteAll()
+    suspend fun clear() {
+        dao.deleteAll()
+        shortRounds = 0
+        pausedUntil = 0
+    }
 
     companion object {
         /** A month of listening for more than five hours a day, in pieces of a minute. */
         const val MAX_PER_KIND = 10_000
-        const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+
+        /** How long the server may fail on a row (answering, not away) before it is given up, and in how many tries. */
+        const val MAX_FAILING_MS = 30L * 24 * 60 * 60 * 1000
+        const val MIN_ATTEMPTS = 20
+
+        /** After so many failed rows a round ends. */
+        const val MAX_FAILURES = 5
         private const val BASE_BACKOFF_MS = 15_000L
         private const val MAX_BACKOFF_MS = 15L * 60 * 1000
-
-        /** Kinds that depend on no other row: they are not held back by a row that waits. */
-        val INDEPENDENT_KINDS = setOf("listening")
-
-        /**
-         * Ordered among themselves and behind the rows before them, but a clipping that cannot be sent (a server older
-         * than the Journal) does not stop positions, reviews or folders.
-         */
-        val CLIPPING_KINDS = setOf("clipping_create", "clipping_update", "clipping_delete")
 
         /** 15 s after the first failure, doubling, at most 15 minutes. */
         fun backoffMs(attempts: Int): Long {

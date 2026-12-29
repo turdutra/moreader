@@ -9,6 +9,7 @@ import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.ClippingEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.SyncStateEntity
+import app.moreader.data.outbox.OutboxGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -94,14 +95,18 @@ class SyncRepository(
                     rows += apply(changes)
                     applyLibraries(changes, librariesBefore)
                     // A position that waits to be sent (or for the user's answer) is not replaced behind their back.
-                    val unsent = db.outbox().all(serverId, userId).mapNotNullTo(HashSet()) { it.dedupeKey }
+                    val waitingRows = db.outbox().all(serverId, userId)
+                    val unsent = waitingRows.mapNotNullTo(HashSet()) { it.dedupeKey }
                     for (p in progress.progress) {
                         if ("progress:${p.itemId}" !in unsent && personal.mergeProgress(p.toEntity(serverId))) rows++
                     }
                     personal.upsertSyncState(
                         SyncStateEntity(serverId, userId, changes.serverTime, progress.serverTime, clock()),
                     )
-                    personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
+                    // A deletion that has not reached the server must not be forgotten here before it does.
+                    if (waitingRows.all { OutboxGroup.of(it.kind) in WITHOUT_TOMBSTONES }) {
+                        personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
+                    }
                 }
                 if (!kept) return@withLock SignedOutMeanwhile
                 changes.settings?.let { server -> settingsBefore?.let { settings?.receive(server, it) } }
@@ -185,7 +190,9 @@ class SyncRepository(
     companion object {
         private val SignedOutMeanwhile = SyncResult.Failed(IllegalStateException("signed out during the sync"))
 
-        /** Tombstones are kept this long (the outbox keeps rows for 30 days, so none can still wait on one). */
+        private val WITHOUT_TOMBSTONES = setOf(OutboxGroup.Positions, OutboxGroup.Listening, OutboxGroup.Settings)
+
+        /** Tombstones are kept this long, and until what waits in the outbox has gone out. */
         const val TOMBSTONE_KEEP_SECONDS = 35L * 24 * 60 * 60
     }
 }
