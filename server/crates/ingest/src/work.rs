@@ -12,6 +12,33 @@ pub(crate) struct Described {
     pub series: Option<String>,
 }
 
+// What is taken of the texts of a file. They go into every list, index and search, and a file can
+// say anything: these are the limits of the editor (`api::editing`), in characters.
+const MAX_TITLE: usize = 500;
+const MAX_DESCRIPTION: usize = 20_000;
+const MAX_NAME: usize = 300;
+const MAX_TERM: usize = 100;
+const MAX_PEOPLE: usize = 100;
+const MAX_TERMS: usize = 200;
+/// Numbers of volumes and dates used as such are below it; it keeps infinity out.
+const MAX_SERIES_INDEX: f64 = 1e9;
+
+/// At most `max` characters of `text`.
+pub(crate) fn clip(mut text: String, max: usize) -> String {
+    if let Some((at, _)) = text.char_indices().nth(max) {
+        text.truncate(at);
+        text.truncate(text.trim_end().len());
+    }
+    text
+}
+
+fn terms(list: &[String]) -> Vec<String> {
+    list.iter()
+        .take(MAX_TERMS)
+        .map(|t| clip(t.trim().to_owned(), MAX_TERM))
+        .collect()
+}
+
 fn clean(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -51,7 +78,12 @@ fn contributor_role(role: Option<&str>) -> Option<ContributorRole> {
 fn credits(item: &ScannedItem) -> Vec<NewContributor> {
     let mut out: Vec<NewContributor> = Vec::new();
     let mut add = |name: &str, role: ContributorRole, sort: Option<&str>| {
-        let Some(name) = clean(name) else { return };
+        if out.len() >= MAX_PEOPLE {
+            return;
+        }
+        let Some(name) = clean(name).map(|n| clip(n, MAX_NAME)) else {
+            return;
+        };
         let key = normalize_name(&name);
         // The same person twice in the same role would break the primary key of the credits.
         if !out
@@ -59,7 +91,7 @@ fn credits(item: &ScannedItem) -> Vec<NewContributor> {
             .any(|c| c.role == role && normalize_name(&c.name) == key)
         {
             out.push(NewContributor {
-                sort_name: sort.and_then(clean),
+                sort_name: sort.and_then(clean).map(|n| clip(n, MAX_NAME)),
                 ..NewContributor::new(name, role)
             });
         }
@@ -110,7 +142,7 @@ fn series_index(text: &str) -> Option<f64> {
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
-    number.parse().ok()
+    number.parse().ok().filter(|n| *n < MAX_SERIES_INDEX)
 }
 
 /// The best the file and its neighbours say. The title falls back to the name of the file (the
@@ -128,6 +160,7 @@ pub(crate) fn describe(item: &ScannedItem) -> Described {
             name.and_then(|n| clean(&n.to_string_lossy()))
         })
         .unwrap_or_else(|| "Untitled".to_owned());
+    let title = clip(title, MAX_TITLE);
 
     let series_meta =
         layers(item).find_map(|m| m.series.as_ref().filter(|s| clean(&s.name).is_some()));
@@ -138,6 +171,7 @@ pub(crate) fn describe(item: &ScannedItem) -> Described {
             None => (None, None),
         },
     };
+    let series = series.map(|name| clip(name, MAX_NAME));
     let (isbn, asin) = identifiers(item);
     let comic = item.metadata.comic.as_ref();
 
@@ -145,25 +179,27 @@ pub(crate) fn describe(item: &ScannedItem) -> Described {
         volume_number: comic.and_then(|c| c.volume),
         chapter_number: comic.and_then(|c| c.chapter),
         reading_direction: comic.and_then(|c| c.reading_direction),
-        age_rating: first_text(item, |m| m.age_rating.as_ref()),
+        age_rating: first_text(item, |m| m.age_rating.as_ref()).map(|t| clip(t, MAX_TERM)),
         genres: layers(item)
             .find(|m| !m.genres.is_empty())
-            .map(|m| m.genres.clone())
+            .map(|m| terms(&m.genres))
             .unwrap_or_default(),
         tags: layers(item)
             .find(|m| !m.tags.is_empty())
-            .map(|m| m.tags.clone())
+            .map(|m| terms(&m.tags))
             .unwrap_or_default(),
         title,
-        subtitle: first_text(item, |m| m.subtitle.as_ref()),
+        subtitle: first_text(item, |m| m.subtitle.as_ref()).map(|t| clip(t, MAX_TITLE)),
         description: first_text(item, |m| m.description.as_ref())
-            .or_else(|| item.companion.description.as_deref().and_then(clean)),
+            .or_else(|| item.companion.description.as_deref().and_then(clean))
+            .map(|t| clip(t, MAX_DESCRIPTION)),
         series_id: None,
         series_index: series
             .is_some()
             .then(|| series_index_text.as_deref().and_then(series_index))
             .flatten(),
-        language: first_text(item, |m| m.language.as_ref()).map(|l| l.to_ascii_lowercase()),
+        language: first_text(item, |m| m.language.as_ref())
+            .map(|l| clip(l, MAX_TERM).to_ascii_lowercase()),
         isbn,
         asin,
         authors: credits(item),

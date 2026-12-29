@@ -64,6 +64,11 @@ use plan::{Entry, Outcome};
 
 /// How long an item stays missing before it may be purged (ADR 0004).
 pub const PURGE_AFTER_SECS: i64 = 30 * 24 * 60 * 60;
+/// How old a work without files must be to be taken for one that a scan did not finish.
+const UNFINISHED_AFTER_SECS: i64 = 60 * 60;
+/// The most chapters kept of one item, and the longest title of one in characters.
+const MAX_CHAPTERS: usize = 10_000;
+const MAX_CHAPTER_CHARS: usize = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -794,7 +799,11 @@ async fn create_item(
         .metadata
         .chapters
         .iter()
-        .map(|c| (c.title.clone(), c.start.as_secs_f64()))
+        .take(MAX_CHAPTERS)
+        .map(|c| {
+            let title = work::clip(c.title.clone(), MAX_CHAPTER_CHARS);
+            (title, c.start.as_secs_f64())
+        })
         .collect();
     db::items::insert_chapters(db, item_id, &chapters).await?;
 
