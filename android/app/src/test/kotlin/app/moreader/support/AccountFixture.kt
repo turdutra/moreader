@@ -2,6 +2,7 @@ package app.moreader.support
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
 import app.moreader.data.account.AccountSettingsRepository
@@ -149,7 +150,7 @@ class AccountFixture(
     var unauthorized = 0
     val outbox = Outbox(db.outbox(), clock = { now })
     val kicks = mutableListOf<Unit>()
-    val writer = SyncWriter(outbox, serverId, userId) { kicks += Unit }
+    val writer = SyncWriter(outbox, serverId, userId, transaction = { block -> db.withTransaction { block() } }) { kicks += Unit }
     val scheduler = RecordingScheduler()
     val progress = ProgressStore(api, db.personal(), writer, PositionRule(api, db.journal(), serverId), reachability) { unauthorized++ }
     val openBooks = OpenBooks()
@@ -216,6 +217,7 @@ class AccountFixture(
             onLibrariesSent = libraries::onSent,
             onFolderCreated = folders::onCreated,
             journal = db.journal(),
+            transaction = { block -> db.withTransaction { block() } },
         ).all()
 
     /** Sends everything that is due (ignoring the backoff, as when the network comes back). */
@@ -224,7 +226,12 @@ class AccountFixture(
     fun session() =
         ActiveSession(serverId, "Test shelf", fake.baseUrl, UserInfo(userId, "arthur", Role.User), "Pixel", signedInAt = 1, generation = 1)
 
-    fun close() = db.close()
+    /**
+     * The database stays open, on purpose: what a screen or the app's scope still reads on a background thread would
+     * otherwise fail with "connection pool has been closed", in whichever test runs next. It is in memory and goes with
+     * the fixture.
+     */
+    fun close() = Unit
 }
 
 /** The same parts as [app.moreader.AccountServices], for tests that run the whole signed-in app. */

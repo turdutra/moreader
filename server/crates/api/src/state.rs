@@ -79,6 +79,8 @@ pub struct AppState {
     mail: Option<Arc<Mail>>,
     /// The LibreTranslate proxy (ADR 0020). `None`: not set up, the route answers 404.
     translator: Option<Arc<Translator>>,
+    /// Held while the files of the library are hashed for KOReader: one job at a time.
+    pub(crate) koreader_hashing: Arc<Semaphore>,
     /// Limits how many dictionary lookups have a database open at once.
     dictionary_gate: Arc<Semaphore>,
     /// What one user may make the server ask the providers, which have quotas shared by
@@ -131,6 +133,7 @@ impl AppState {
             match_trigger: MatchTrigger::new(),
             mail: None,
             translator: None,
+            koreader_hashing: Arc::new(Semaphore::new(1)),
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
             search_limiter: Arc::new(SendLimiter::new(SEARCHES_PER_WINDOW, SEARCH_WINDOW)),
             apply_limiter: Arc::new(SendLimiter::new(APPLIES_PER_WINDOW, SEARCH_WINDOW)),
@@ -346,6 +349,18 @@ impl AppState {
     }
 }
 
+/// Say that a time of last use could not be stored. Once a minute at most: with a full disk that is
+/// every request.
+pub(crate) fn not_noted(error: &db::Error) {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static SAID: AtomicI64 = AtomicI64::new(0);
+    let now = unix_now();
+    if (now - SAID.load(Ordering::Relaxed)).abs() >= 60 {
+        SAID.store(now, Ordering::Relaxed);
+        tracing::warn!(%error, "cannot note when a session or app password was last used");
+    }
+}
+
 /// Seconds since the unix epoch.
 pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now()
@@ -362,6 +377,18 @@ pub(crate) fn unix_now() -> i64 {
 /// is still waiting, or has just committed, has `changed_at >= server_time`. Clients that sync
 /// from it get some rows twice, which is harmless (they merge by `updated_at`).
 pub const SYNC_MARGIN_SECS: i64 = 5;
+
+/// The `since` of a sync, or 0 (everything) when a part cannot be told from it: after a change of
+/// access (`resync`), and when it is more than an hour in the future. The latter comes from an
+/// answer given while the server's clock was ahead; what changed since it was put right would never
+/// reach the client.
+pub(crate) fn sync_since(since: i64, resync: bool) -> i64 {
+    if resync || since > unix_now() + 3600 {
+        0
+    } else {
+        since
+    }
+}
 
 /// The `server_time` to hand out in a sync answer: [`SYNC_MARGIN_SECS`] behind the clock, never
 /// below 0.

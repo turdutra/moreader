@@ -45,6 +45,8 @@ internal object ReaderWebView {
         background: Int,
         onEvent: (FoliateEvent) -> Unit,
         onExternalLink: (String) -> Unit,
+        /** The process that draws the page is gone: this web view shows nothing any more. */
+        onGone: () -> Unit,
     ): Session {
         val extension = bookFile.extension.lowercase().ifEmpty { "bin" }
         val bookName = "${UUID.randomUUID()}.$extension"
@@ -61,10 +63,7 @@ internal object ReaderWebView {
         lockDown(webView.settings)
         webView.setBackgroundColor(background)
         webView.isHapticFeedbackEnabled = false
-        webView.webViewClient =
-            ReaderWebViewClient(loader, onExternalLink) {
-                onEvent(FoliateEvent.Failed("The reader's web view crashed.", code = FoliateEvent.Failed.CRASHED))
-            }
+        webView.webViewClient = ReaderWebViewClient(loader, onExternalLink, onGone)
         // Nothing else a page could ask for: no window.open, no permissions, no file chooser.
         webView.webChromeClient = android.webkit.WebChromeClient()
 

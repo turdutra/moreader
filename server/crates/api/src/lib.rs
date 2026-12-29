@@ -722,7 +722,9 @@ fn protocol_routes() -> Router<AppState> {
 /// The server, ready to serve. To see client addresses (rate limiting), serve it with
 /// `into_make_service_with_connect_info::<SocketAddr>()`.
 pub fn router(state: AppState) -> Router {
-    routes().with_state(state)
+    routes()
+        .layer(axum::middleware::from_fn(error::catch_panics))
+        .with_state(state)
 }
 
 /// The OpenAPI document as pretty JSON, with a trailing newline (as committed in the repo).

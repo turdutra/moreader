@@ -124,6 +124,34 @@ class ComicReaderTest {
         rule.waitForIdle()
     }
 
+    @Test fun `a page of an impossible shape is shown like any other, not the end of the app`() {
+        val thin = PageInfo(index = 0, name = "thin.png", width = 1, height = 60_000)
+        val wide = PageInfo(index = 1, name = "wide.png", width = 60_000, height = 1)
+        val huge = PageInfo(index = 2, name = "huge.png", width = 60_000, height = 60_000)
+        val source =
+            object : PageSource {
+                override suspend fun pages() = listOf(thin, wide, huge)
+
+                override fun imageRequest(index: Int, maxWidthPx: Int): Any = "page/$index?w=$maxWidthPx"
+            }
+        var settings by mutableStateOf(ComicSettings())
+        var start by mutableStateOf(1)
+        rule.setContent {
+            androidx.compose.runtime.key(start, settings) {
+                ComicReader(source, settings, start, { _, _ -> }, {}, {}, null, null, imageLoader)
+            }
+        }
+        for (shown in listOf(PageFit.WIDTH, PageFit.HEIGHT, PageFit.ORIGINAL, PageFit.SCREEN).map { ComicSettings(fit = it) } +
+            ComicSettings(direction = ReadingDirection.WEBTOON)) {
+            for (page in 1..3) {
+                settings = shown
+                start = page
+                rule.waitForIdle()
+                assertShowing("Page $page of 3")
+            }
+        }
+    }
+
     private fun settle() {
         rule.mainClock.advanceTimeBy(1_500)
         rule.waitForIdle()

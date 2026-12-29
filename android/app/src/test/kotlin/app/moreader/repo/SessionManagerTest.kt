@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -168,16 +169,20 @@ class SessionManagerTest {
             assertEquals("tok-123", auth.credentials?.token)
         }
 
-    @Test fun `a session whose token is gone falls back to signed out`() =
+    @Test fun `a session whose token is gone falls back to signed out, with nothing lost`() =
         runTest {
             signIn(manager().first)
-            tokens.tokens.clear() // e.g. the Keystore key was lost
+            synced(1, 7, "mine")
+            tokens.tokens.clear() // e.g. its file was damaged
 
             val (restarted) = manager()
             restarted.restore()
             val state = restarted.state.value as SessionState.SignedOut
             assertEquals(fake.baseUrl.toString(), state.lastServer?.url)
-            assertNull(db.sessions().current())
+            assertEquals("nobody signed out", 0, wiped)
+            login(restarted, "arthur")
+            assertEquals("mine", db.personal().review(1, 3)!!.body)
+            assertEquals("what waited to be sent still waits", 1, db.outbox().countAll())
         }
 
     @Test fun `sign out revokes the token on the server and wipes the device`() =
@@ -423,5 +428,185 @@ class SessionManagerTest {
 
             assertEquals("Dune", db.phone().get(id)!!.title)
             assertEquals(40.0, db.personal().progress(0, -id)!!.percent, 0.0)
+        }
+
+    // ---- a session that ends in an unusual way ----
+
+    /** What the last sync left on the device: a review, and whose it is. */
+    private suspend fun synced(
+        serverId: Long,
+        userId: Long,
+        text: String,
+    ) {
+        db.personal().upsertReview(
+            app.moreader.data.db
+                .ReviewEntity(serverId, 3, 8, text, true, 1, 1, false),
+        )
+        db.personal().upsertSyncState(
+            app.moreader.data.db
+                .SyncStateEntity(serverId, userId, 5, 5, 5),
+        )
+        db.outbox().insert(
+            app.moreader.data.db
+                .OutboxEntity(serverId = serverId, userId = userId, kind = "review_put", payloadJson = "{}", createdAt = 1),
+        )
+    }
+
+    private fun loginAs(
+        id: Long,
+        name: String,
+    ) = fake.json("POST", "/api/v1/auth/login", """{"token":"tok-$name","user":{"id":$id,"username":"$name","role":"user"}}""")
+
+    private suspend fun login(
+        sessions: SessionManager,
+        name: String,
+    ) = sessions.login(fake.baseUrl, sessions.checkServer(fake.baseUrl, true), name, "pw", "Pixel 8")
+
+    @Test fun `a sign-out the app did not live to finish is finished at the next start`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            val serverId = (sessions.state.value as SessionState.SignedIn).session.serverId
+            synced(serverId, 7, "mine")
+            // Killed after the token went: files and rows are still there.
+            tokens.clear(serverId)
+
+            val (restarted) = manager()
+            restarted.restore()
+
+            assertTrue(restarted.state.value is SessionState.SignedOut)
+            assertEquals("the files went too", 1, wiped)
+            assertNull(db.personal().review(serverId, 3))
+            assertEquals(0, db.outbox().countAll())
+        }
+
+    @Test fun `a step of the sign-out that fails does not keep the others, nor the user signed in`() =
+        runTest {
+            val (_, auth, policy) = manager()
+            val client = HttpClientFactory.create(policy, auth, "test")
+            val problems = mutableListOf<Throwable>()
+            val sessions =
+                SessionManager(
+                    db,
+                    tokens,
+                    auth,
+                    policy,
+                    { MoreaderApi(it, client) },
+                    scope,
+                    onWipe = { error("the images cannot be deleted") },
+                    onProblem = { problems += it },
+                )
+            signIn(sessions)
+            val serverId = (sessions.state.value as SessionState.SignedIn).session.serverId
+            synced(serverId, 7, "mine")
+
+            sessions.signOut()
+
+            assertTrue(sessions.state.value is SessionState.SignedOut)
+            assertNull(db.personal().review(serverId, 3))
+            assertEquals("the images cannot be deleted", problems.single().message)
+        }
+
+    @Test fun `a sign-out whose screen goes away is still a whole sign-out`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            val asked = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+            beforeSignOut = {
+                asked.complete(Unit)
+                go.await()
+            }
+            val screen = scope.launch { sessions.signOut() }
+            asked.await()
+            screen.cancel() // a rotation
+            go.complete(Unit)
+            screen.join()
+
+            assertTrue(sessions.state.value is SessionState.SignedOut)
+            assertTrue(tokens.tokens.isEmpty())
+            assertEquals(1, wiped)
+        }
+
+    @Test fun `a token that cannot be read signs out but loses nothing, and the same user goes on`() =
+        runTest {
+            signIn(manager().first)
+            synced(1, 7, "mine")
+            tokens.unreadable = true
+
+            val (restarted) = manager()
+            restarted.restore()
+            assertTrue(restarted.state.value is SessionState.SignedOut)
+            assertEquals(0, wiped)
+
+            // The next start may read it again.
+            tokens.unreadable = false
+            val (again) = manager()
+            again.restore()
+            assertTrue(again.state.value is SessionState.SignedIn)
+
+            tokens.unreadable = true
+            val (last) = manager()
+            last.restore()
+            tokens.unreadable = false
+            login(last, "arthur")
+            assertEquals("mine", db.personal().review(1, 3)!!.body)
+            assertEquals("what waited to be sent still waits", 1, db.outbox().countAll())
+        }
+
+    @Test fun `another user never finds what the last one left`() =
+        runTest {
+            signIn(manager().first)
+            synced(1, 7, "mine")
+            tokens.unreadable = true
+            val (restarted) = manager()
+            restarted.restore()
+            tokens.unreadable = false
+            loginAs(8, "ana")
+
+            login(restarted, "ana")
+
+            assertNull(db.personal().review(1, 3))
+            assertEquals(0, db.outbox().countAll())
+            assertEquals("ana", db.sessions().current()!!.username)
+
+            // Nor what an answer brought that came after the sign-out.
+            restarted.signOut()
+            synced(1, 8, "ana's")
+            loginAs(7, "arthur")
+            login(restarted, "arthur")
+            assertNull(db.personal().review(1, 3))
+        }
+
+    @Test fun `a login that is ending is not current any more`() =
+        runTest {
+            val (sessions) = manager()
+            signIn(sessions)
+            val generation = (sessions.state.value as SessionState.SignedIn).session.generation
+            assertTrue(sessions.isCurrent(generation))
+            sessions.signOut()
+            assertFalse(sessions.isCurrent(generation))
+            login(sessions, "arthur")
+            assertFalse(sessions.isCurrent(generation))
+            assertTrue(sessions.isCurrent((sessions.state.value as SessionState.SignedIn).session.generation))
+        }
+
+    @Test fun `data that cannot be opened is said, and tried again when asked`() =
+        runTest {
+            val problems = mutableListOf<Throwable>()
+            val auth = AuthState()
+            val policy = CleartextPolicy()
+            val client = HttpClientFactory.create(policy, auth, "test")
+            val sessions = SessionManager(db, tokens, auth, policy, { MoreaderApi(it, client) }, scope, onProblem = { problems += it })
+            val sql = db.openHelper.writableDatabase
+            sql.execSQL("ALTER TABLE servers RENAME TO away")
+
+            sessions.restore()
+            assertEquals(SessionState.Unavailable, sessions.state.value)
+            assertEquals(1, problems.size)
+
+            sql.execSQL("ALTER TABLE away RENAME TO servers")
+            sessions.restore()
+            assertTrue(sessions.state.value is SessionState.SignedOut)
         }
 }

@@ -1,5 +1,7 @@
 package app.moreader.data.repo
 
+import android.util.Log
+import androidx.room.withTransaction
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.LoginResponseDto
 import app.moreader.data.api.MoreaderApi
@@ -16,11 +18,13 @@ import app.moreader.data.net.CleartextPolicy
 import app.moreader.data.net.ServerUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -51,6 +55,9 @@ class AccountCreatedException(
 sealed interface SessionState {
     /** The stored session is being read at start-up. */
     data object Loading : SessionState
+
+    /** The app's own data cannot be opened (a full phone, usually): nothing works until it can ([SessionManager.restore]). */
+    data object Unavailable : SessionState
 
     /**
      * @property sessionEnded the server rejected the token (revoked or expired), not a user's sign-out
@@ -97,38 +104,72 @@ class SessionManager(
      */
     private val beforeSignOut: suspend () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Something that should not happen did, and the app went on without it: for the crash reports. */
+    private val onProblem: (Throwable) -> Unit = {},
 ) {
     private val mutex = Mutex()
     private var generations = 0L
+
+    /** The login whose data is being wiped, or was. */
+    @Volatile
+    private var ending = 0L
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state
 
-    /** Reads the stored session. Call once at start-up, before any request. */
+    /**
+     * Whether [generation] is still signed in and not signing out. What was asked for a login can be answered after it
+     * ended: such an answer must not be stored, the next user of this device would find it.
+     */
+    fun isCurrent(generation: Long): Boolean =
+        generation != ending && (_state.value as? SessionState.SignedIn)?.session?.generation == generation
+
+    /** Reads the stored session. Call at start-up, before any request, and again after [SessionState.Unavailable]. */
     suspend fun restore() =
         mutex.withLock {
-            // Load the confirmed cleartext hosts first: until then the HTTP client allows https only.
-            cleartext.replaceAll(
-                db
-                    .servers()
-                    .cleartextUrls()
-                    .mapNotNull { it.toHttpUrlOrNull() }
-                    .map(ServerUrl::hostKey),
-            )
-            val stored = db.sessions().current()
-            val server = stored?.let { db.servers().byId(it.serverId) }
-            // An unreadable token store (I/O error, Keystore trouble) means signed out, not a stuck splash screen.
-            val token = stored?.let {
-                runCatching { tokens.load(it.serverId) }
-                    .onFailure { e ->
-                        if (e is CancellationException) throw e
-                    }.getOrNull()
+            try {
+                restoreLocked()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onProblem(e)
+                _state.value = SessionState.Unavailable
             }
-            if (stored != null && server != null && token != null) {
-                _state.value = SessionState.SignedIn(activate(server, stored, token))
-            } else {
-                if (stored != null) db.sessions().deleteAll()
-                _state.value = SessionState.SignedOut(db.servers().lastUsed()?.toRecord(), since = clock())
-            }
+        }
+
+    private suspend fun restoreLocked() {
+        // Load the confirmed cleartext hosts first: until then the HTTP client allows https only.
+        cleartext.replaceAll(
+            db
+                .servers()
+                .cleartextUrls()
+                .mapNotNull { it.toHttpUrlOrNull() }
+                .map(ServerUrl::hostKey),
+        )
+        val stored = db.sessions().current()
+        val server = stored?.let { db.servers().byId(it.serverId) }
+        // An unreadable token store (I/O error, Keystore trouble) means signed out, not a stuck splash screen.
+        val token = stored?.let {
+            runCatching { tokens.load(it.serverId) }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                }.getOrNull()
+        }
+        if (stored != null && server != null && token != null) {
+            _state.value = SessionState.SignedIn(activate(server, stored, token))
+        } else if (stored != null && signOutBegan(stored.serverId)) {
+            // A sign-out takes the token first and the session last: this one was cut short.
+            wipe(stored.serverId, sessionEnded = false)
+        } else {
+            // Without a token that can be read the session stays noted: it says whose data is here ([clearOthers]).
+            _state.value = SessionState.SignedOut(db.servers().lastUsed()?.toRecord(), since = clock())
+        }
+    }
+
+    private suspend fun signOutBegan(serverId: Long): Boolean =
+        try {
+            tokens.cleared(serverId)
+        } catch (_: IOException) {
+            false // not known: nothing is wiped for it
         }
 
     /** Has the user already confirmed plain http:// for this host and port? */
@@ -203,6 +244,7 @@ class SessionManager(
             mutex.withLock {
                 val now = clock()
                 val serverId = db.servers().save(url.toString(), info.name, info.version, !url.isHttps, now)
+                clearOthers(serverId, response.user.id)
                 tokens.save(serverId, response.token)
                 val session =
                     SessionEntity(
@@ -218,21 +260,39 @@ class SessionManager(
             }
         } catch (e: Exception) {
             // The server created a session but it could not be stored: do not leave it dangling.
-            runCatching { revokeRemote(url, response.token) }
+            withContext(NonCancellable) { runCatching { revokeRemote(url, response.token) } }
             throw e
         }
     }
 
-    suspend fun signOut(): SignOutResult {
+    /**
+     * What is stored of a server is one user's, and mostly does not say whose. A sign-out leaves nothing, but an answer
+     * that was on its way can arrive after it, and a session whose token could not be read ended without one. The same
+     * user finds everything as it was (also what waits to be sent), anybody else finds nothing.
+     */
+    private suspend fun clearOthers(
+        serverId: Long,
+        userId: Long,
+    ) = withContext(NonCancellable) {
+        val last = db.sessions().current()
+        if (last != null) {
+            if (last.serverId == serverId && last.userId == userId) return@withContext
+            attempt { onWipe() }
+            wipeRows(last.serverId)
+        } else if (db.personal().syncedUsers(serverId).let { it.isNotEmpty() && it.all { user -> user == userId } }) {
+            return@withContext
+        }
+        db.withTransaction { wipeMirrors(serverId) }
+    }
+
+    /** Runs to its end once it began: the screen that asked goes with a rotation, half a sign-out must not stay. */
+    suspend fun signOut(): SignOutResult = withContext(NonCancellable) { leave() }
+
+    private suspend fun leave(): SignOutResult {
         val session = (_state.value as? SessionState.SignedIn)?.session ?: return SignOutResult.Complete
         // The last saves need the token: they go out before it is revoked and wiped.
-        try {
-            withTimeoutOrNull(BEFORE_SIGN_OUT_TIMEOUT_MS) { beforeSignOut() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Whatever could not be sent is wiped below with the rest of the account's data.
-        }
+        // Whatever could not be sent is wiped below with the rest of the account's data.
+        attempt { withTimeoutOrNull(BEFORE_SIGN_OUT_TIMEOUT_MS) { beforeSignOut() } }
         val notified =
             try {
                 apiFactory(session.baseUrl).logout()
@@ -242,7 +302,10 @@ class SessionManager(
             } catch (_: IOException) {
                 false
             }
-        mutex.withLock { wipe(session.serverId, sessionEnded = false, serverNotified = notified) }
+        mutex.withLock {
+            // Tapped twice, or refused by the server meanwhile: it is over already.
+            if (isCurrent(session.generation)) wipe(session.serverId, sessionEnded = false, serverNotified = notified)
+        }
         return if (notified) SignOutResult.Complete else SignOutResult.ServerNotNotified
     }
 
@@ -292,30 +355,58 @@ class SessionManager(
         )
     }
 
-    /** Forgets the account on this device: token, session, cached library, images. Keeps the server URL. */
+    /**
+     * Forgets the account on this device: token, session, cached library, images. Keeps the server URL. The token goes
+     * first and the noted session last, so that a wipe the app did not live to finish is finished by [restore]; and one
+     * part that fails (a full phone) does not keep the others.
+     */
     private suspend fun wipe(
         serverId: Long,
         sessionEnded: Boolean,
         serverNotified: Boolean = true,
-    ) {
+    ) = withContext(NonCancellable) {
+        ending = generations
         auth.credentials = null
-        tokens.clear(serverId)
-        db.sessions().deleteAll()
+        attempt { tokens.clear(serverId) }
+        attempt { onWipe() }
+        attempt { wipeRows(serverId) }
+        var server: ServerRecord? = null
+        attempt { server = db.servers().byId(serverId)?.toRecord() }
+        _state.value = SessionState.SignedOut(server, sessionEnded, !serverNotified, since = clock())
+    }
+
+    private suspend fun wipeRows(serverId: Long) =
+        db.withTransaction {
+            wipeMirrors(serverId)
+            // Its download bookkeeping (the files go in `onWipe`).
+            db.downloads().deleteAll()
+            // What was not sent is not sent with another account's token later.
+            db.outbox().deleteAll()
+            db.sessions().deleteAll()
+        }
+
+    /** What is stored of the server's, for whoever was signed in: the library, the mirrors, the Journal's answers. */
+    private suspend fun wipeMirrors(serverId: Long) {
         db.library().wipeServer(serverId)
-        // The account's offline mirrors and its download bookkeeping (the files go in `onWipe`).
         db.personal().wipeMirrors(serverId)
         db.journal().deleteAllCache(serverId)
         db.visibility().wipeServer(serverId)
-        db.downloads().deleteAll()
-        // What was not sent is not sent with another account's token later.
-        db.outbox().deleteAll()
-        onWipe()
-        _state.value = SessionState.SignedOut(
-            db.servers().byId(serverId)?.toRecord(),
-            sessionEnded,
-            !serverNotified,
-            since = clock(),
-        )
+    }
+
+    private suspend fun attempt(step: suspend () -> Unit) {
+        try {
+            step()
+        } catch (e: CancellationException) {
+            Log.w(TAG, "a step of a sign-out was cancelled", e)
+        } catch (e: IOException) {
+            Log.w(TAG, "a step of a sign-out failed", e)
+        } catch (e: Exception) {
+            onProblem(e)
+        }
+    }
+
+    private companion object {
+        const val TAG = "SessionManager"
     }
 }
 

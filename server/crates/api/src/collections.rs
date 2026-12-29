@@ -285,7 +285,7 @@ async fn checked_filter(
 ) -> Result<String, ApiError> {
     let parsed = Filter::from_value(value).map_err(invalid_filter)?;
     filter::check_references(&state.db, &user.access, &parsed)
-        .await
+        .await?
         .map_err(invalid_filter)?;
     Ok(value.to_string())
 }

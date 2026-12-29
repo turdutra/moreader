@@ -224,9 +224,12 @@ class ClippingRepository(
 
     suspend fun remove(id: String) {
         val row = find(id)?.takeIf { !it.deleted } ?: return
-        journal.upsertClipping(row.copy(deleted = true, updatedAt = clock()))
-        if (row.serverId == PhoneIds.SERVER_ID) return
-        writer.queue(OutboxKinds.CLIPPING_DELETE, ClippingIdOp.serializer(), ClippingIdOp(id))
+        val phone = row.serverId == PhoneIds.SERVER_ID
+        db.withTransaction {
+            journal.upsertClipping(row.copy(deleted = true, updatedAt = clock()))
+            if (!phone) writer.queue(OutboxKinds.CLIPPING_DELETE, ClippingIdOp.serializer(), ClippingIdOp(id), wake = false)
+        }
+        if (!phone) writer.wake()
     }
 
     private suspend fun add(

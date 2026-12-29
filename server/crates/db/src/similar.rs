@@ -412,7 +412,9 @@ pub async fn shelves(db: &Db, access: &Access) -> Result<Vec<Shelf>> {
     // over than to find.
     let sql = format!(
         "SELECT json_group_array(json_array(
-             w.id, w.title, w.series_id, s.name, w.series_index, json(w.genres), json(w.tags),
+             w.id, w.title, w.series_id, s.name,
+             CASE WHEN abs(w.series_index) < 1e15 THEN w.series_index END,
+             json(w.genres), json(w.tags),
              json((SELECT json_group_array(wa.author_id) FROM work_authors wa
                    WHERE wa.work_id = w.id AND wa.role = 'author'))))
          FROM works w INDEXED BY works_shelf LEFT JOIN series s ON s.id = w.series_id WHERE {}",
@@ -431,8 +433,25 @@ pub async fn shelves(db: &Db, access: &Access) -> Result<Vec<Shelf>> {
         Vec<String>,
         Vec<i64>,
     );
-    let rows: Vec<Row> =
-        serde_json::from_str(&text).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+    let rows: Vec<Row> = match serde_json::from_str(&text) {
+        Ok(rows) => rows,
+        // One odd row must not take the suggestions of everybody away: leave out those rows.
+        Err(error) => {
+            let all: Vec<serde_json::Value> =
+                serde_json::from_str(&text).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+            let found = all.len();
+            let good: Vec<Row> = all
+                .into_iter()
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect();
+            tracing::warn!(
+                %error,
+                left_out = found - good.len(),
+                "works with unreadable genres or tags are left out of the suggestions"
+            );
+            good
+        }
+    };
     Ok(rows
         .into_iter()
         .map(
@@ -497,4 +516,43 @@ pub async fn done(db: &Db, user_id: i64) -> Result<Vec<Done>> {
     .bind(user_id)
     .fetch_all(db.pool())
     .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::{NewWork, insert};
+
+    /// The whole library is read as one JSON text: what one book says must not break it.
+    #[tokio::test]
+    async fn one_odd_book_does_not_take_the_suggestions_away() {
+        let db = Db::open_in_memory().await.unwrap();
+        let mut ids = Vec::new();
+        for title in ["Good", "Far too far", "Odd list"] {
+            let new = NewWork {
+                title: title.into(),
+                series_index: (title == "Far too far").then_some(f64::INFINITY),
+                ..NewWork::default()
+            };
+            ids.push(insert(&db, &new).await.unwrap());
+        }
+        let found = async || {
+            let mut found = shelves(&db, &Access::unrestricted(1)).await.unwrap();
+            found.sort_by_key(|s| s.id);
+            found
+                .into_iter()
+                .map(|s| (s.id, s.series_index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found().await,
+            [(ids[0], None), (ids[1], None), (ids[2], None)]
+        );
+        sqlx::query("UPDATE works SET tags = '[1, null]' WHERE id = ?")
+            .bind(ids[2])
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(found().await, [(ids[0], None), (ids[1], None)]);
+    }
 }

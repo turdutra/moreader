@@ -249,8 +249,10 @@ pub async fn insert(db: &Db, user_id: i64, work_id: i64, new: &NewRead, now: i64
     .bind(new.format_hint.map(ReadFormat::as_str))
     .bind(now)
     .bind(now)
-    .fetch_one(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(read)
 }
 

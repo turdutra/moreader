@@ -4,7 +4,9 @@
 //! providers all failed waits for its back-off time.
 
 use std::collections::{HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
@@ -89,7 +91,13 @@ pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
             return done.len();
         };
         done.insert(work_id);
-        match matcher.match_work(work_id, false, now).await {
+        let Ok(outcome) = caught(matcher.match_work(work_id, false, now)).await else {
+            // Not at every start of the job: the others would never have their turn.
+            tracing::error!(work_id, "matching a book stopped unexpectedly");
+            record_error(matcher, work_id, "stopped unexpectedly", now).await;
+            continue;
+        };
+        match outcome {
             Ok(MatchOutcome::Applied {
                 provider,
                 external_id,
@@ -113,6 +121,18 @@ pub async fn run_pending(matcher: &Matcher, pause: Duration) -> usize {
         }
         tokio::time::sleep(pause).await;
     }
+}
+
+/// Wait for `work`; `Err` when it panics.
+async fn caught<T>(work: impl Future<Output = T>) -> std::thread::Result<T> {
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(move |cx| {
+        match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
+            Ok(poll) => poll.map(Ok),
+            Err(panic) => Poll::Ready(Err(panic)),
+        }
+    })
+    .await
 }
 
 /// A work that could not be matched at all waits like one whose providers failed, so that it

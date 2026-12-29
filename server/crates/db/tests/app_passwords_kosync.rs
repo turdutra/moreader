@@ -241,7 +241,7 @@ async fn koreader_hashes_are_filled_in_and_link_progress_to_files() {
     .unwrap();
     let file = items::files(&db, epub).await.unwrap()[0].id;
 
-    let todo = kosync::files_to_hash(&db, 10).await.unwrap();
+    let todo = kosync::files_to_hash(&db, 0, 10).await.unwrap();
     assert_eq!(todo.len(), 1);
     assert_eq!(
         (todo[0].id, todo[0].library_id, todo[0].path.as_str()),
@@ -261,7 +261,7 @@ async fn koreader_hashes_are_filled_in_and_link_progress_to_files() {
     );
 
     kosync::set_file_md5(&db, file, "abc123").await.unwrap();
-    assert!(kosync::files_to_hash(&db, 10).await.unwrap().is_empty());
+    assert!(kosync::files_to_hash(&db, 0, 10).await.unwrap().is_empty());
     assert_eq!(
         kosync::file_md5(&db, file).await.unwrap().as_deref(),
         Some("abc123")
@@ -290,7 +290,7 @@ async fn koreader_hashes_are_filled_in_and_link_progress_to_files() {
         .await
         .unwrap();
     assert_eq!(kosync::file_md5(&db, file).await.unwrap(), None);
-    assert_eq!(kosync::files_to_hash(&db, 10).await.unwrap().len(), 1);
+    assert_eq!(kosync::files_to_hash(&db, 0, 10).await.unwrap().len(), 1);
     // `limit` is respected.
-    assert!(kosync::files_to_hash(&db, 0).await.unwrap().is_empty());
+    assert!(kosync::files_to_hash(&db, 0, 0).await.unwrap().is_empty());
 }

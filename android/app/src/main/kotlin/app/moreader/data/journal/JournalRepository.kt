@@ -259,10 +259,12 @@ class JournalRepository(
     suspend fun refreshSummary(year: Int): Boolean =
         quietly {
             val summary = api.journalSummary(year, tzOffsetMinutes())
-            // A goal set here and not sent yet stays.
-            val waiting = db.outbox().all(serverId, writer.userId).any { it.kind == OutboxKinds.READING_GOAL_PUT }
-            val goal = if (waiting) cachedSummary(year)?.goal else summary.goal
-            store(summaryKey(year), ApiJson.encodeToString(JournalSummaryDto.serializer(), summary.copy(goal = goal)))
+            writer.together(wake = false) {
+                // A goal set here and not sent yet stays, also one set while the answer was on its way.
+                val waiting = writer.waitingKind(setOf(OutboxKinds.READING_GOAL_PUT))
+                val goal = if (waiting) cachedSummary(year)?.goal else summary.goal
+                store(summaryKey(year), ApiJson.encodeToString(JournalSummaryDto.serializer(), summary.copy(goal = goal)))
+            }
         }
 
     suspend fun refreshStats(year: Int): Boolean =
@@ -274,7 +276,7 @@ class JournalRepository(
     suspend fun setGoal(
         year: Int,
         books: Int?,
-    ) {
+    ): Unit = writer.together {
         val summary = cachedSummary(year) ?: JournalSummaryDto(year.toLong(), 0, 0, 0, 0.0, 0)
         store(summaryKey(year), ApiJson.encodeToString(JournalSummaryDto.serializer(), summary.copy(goal = books?.toLong())))
         writer.queue(OutboxKinds.READING_GOAL_PUT, ReadingGoalOp.serializer(), ReadingGoalOp(year, books?.toLong()), "goal:$year")

@@ -1,6 +1,23 @@
 # Progress
 
 ## Done
+- 2026-12-29: Android safety and stability audit, on `audit/android-safety` (Arthur: "sometimes the app crashes"): the reader
+  survives Android taking back the process that draws web views, and builds the page again where it was; a change and
+  what tells the server are stored together or not at all; a later position on this phone never gives way to an earlier
+  one, and the player only offers a place in the book that is open; background work, damaged settings files and answers
+  the app cannot read no longer end it (they go to the crash reports or show a message); signing out finishes what was
+  cut short; downloads and phone books that lost files or their database are repaired. Rules to keep: `android/README.md`,
+  "Standing firm". No schema change, no new decision. Unit tests and ktlint pass; Android lint and the release build
+  are left to CI; not run on a device. Next, for Arthur to decide: whether one change the server keeps failing on may hold back the others (ADR 0015),
+  and ids made on the phone for reads and folders (server).
+- 2026-12-29: safety and stability of the server, on `audit/server-safety` (ADR 0033; no migration): a full disk no
+  longer stops reading and a refused write is said, a library that is not mounted stays as it is, texts of files and
+  searches are bounded, jobs start again after a panic, one server per config folder, stops within 10 seconds, KOReader
+  hashes in the background, a wrong clock does no harm. Tried with the real binary: 25 kills during a first scan, a file
+  size limit in place of a full disk, a library of odd files, 11,000 odd requests. Not tried: the NAS, a real full disk
+  on ZFS. Log with all findings, what is sound and what was not read: `logs/safety-server.md`.
+  Proposals (not done): pages for the sync feeds, ids from the phone for reads and folders, a position that names the
+  one it replaces, secrets from files, a command to reset the only admin's password, "the disk is full" in both languages.
 - 2026-12-29: efficiency of the server, on `audit/server-performance` (ADR 0031, migration 0024): lists read indexes
   made for them, titles are folded once, one step per page instead of the whole library, web client and JSON compressed.
   20,000 books, release build: the Library 409 -> 28 ms, by "last read" 17 s -> 37 ms, the series of one library

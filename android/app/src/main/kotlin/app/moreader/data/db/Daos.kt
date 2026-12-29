@@ -363,6 +363,31 @@ abstract class OutboxDao {
     @Insert
     abstract suspend fun insert(row: OutboxEntity): Long
 
+    /** Queues [row] in place of the one it replaces. One transaction: cut short in between, the older one still waits. */
+    @Transaction
+    open suspend fun put(
+        row: OutboxEntity,
+        keep: Int,
+    ) {
+        row.dedupeKey?.let { deleteByDedupe(row.serverId, row.userId, it) }
+        insert(row)
+        trim(row.kind, keep)
+    }
+
+    @Query("SELECT payload_json FROM outbox WHERE server_id = :serverId AND user_id = :userId AND dedupe_key = :dedupeKey LIMIT 1")
+    abstract suspend fun waiting(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    ): String?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM outbox WHERE server_id = :serverId AND user_id = :userId AND kind IN (:kinds))")
+    abstract suspend fun waitingKind(
+        serverId: Long,
+        userId: Long,
+        kinds: Set<String>,
+    ): Boolean
+
     /** The rows of one login, oldest first, after [afterId]: the drain walks them in order (backoff is the caller's rule). */
     @Query("SELECT * FROM outbox WHERE server_id = :serverId AND user_id = :userId AND id > :afterId ORDER BY id LIMIT :limit")
     abstract suspend fun rows(
@@ -816,6 +841,10 @@ abstract class PersonalDao {
 
     @Upsert
     abstract suspend fun upsertSyncState(row: SyncStateEntity)
+
+    /** Whose changes were pulled from [serverId]: the mirrors of a server are one user's, and do not say whose. */
+    @Query("SELECT userId FROM sync_state WHERE serverId = :serverId")
+    abstract suspend fun syncedUsers(serverId: Long): List<Long>
 
     // ---- wiping ----
     @Query("DELETE FROM progress WHERE serverId = :serverId")

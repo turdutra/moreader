@@ -161,8 +161,10 @@ pub async fn record_failure(
     .bind(error)
     .bind(next_attempt_at)
     .bind(now)
-    .fetch_one(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(attempts)
 }
 
@@ -187,8 +189,10 @@ pub async fn postpone(
     .bind(error)
     .bind(next_attempt_at)
     .bind(now)
-    .fetch_one(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(attempts)
 }
 

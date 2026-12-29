@@ -146,15 +146,19 @@ class AnnotationRepository(
         val id = newId()
         val now = clock()
         val text = note.clean()
-        personal.upsertAnnotation(
-            AnnotationEntity(ownerOf(itemId), id, itemId, kind, locator.toString(), null, text, color, now, now, deleted = false),
-        )
-        if (PhoneIds.isPhone(itemId)) return MarkResult.Added(id)
-        writer.queue(
-            OutboxKinds.ANNOTATION_CREATE,
-            AnnotationCreateOp.serializer(),
-            AnnotationCreateOp(itemId, id, kind, locator, color, text),
-        )
+        val row = AnnotationEntity(ownerOf(itemId), id, itemId, kind, locator.toString(), null, text, color, now, now, deleted = false)
+        if (PhoneIds.isPhone(itemId)) {
+            personal.upsertAnnotation(row)
+            return MarkResult.Added(id)
+        }
+        writer.together {
+            personal.upsertAnnotation(row)
+            writer.queue(
+                OutboxKinds.ANNOTATION_CREATE,
+                AnnotationCreateOp.serializer(),
+                AnnotationCreateOp(itemId, id, kind, locator, color, text),
+            )
+        }
         return MarkResult.Added(id)
     }
 
@@ -163,9 +167,13 @@ class AnnotationRepository(
         id: String,
         color: String?,
         note: String?,
+    ): Unit = writer.together { rowOf(id)?.takeIf { !it.deleted }?.let { edited(it, color, note.clean()) } }
+
+    private suspend fun edited(
+        row: AnnotationEntity,
+        color: String?,
+        text: String?,
     ) {
-        val row = rowOf(id)?.takeIf { !it.deleted } ?: return
-        val text = note.clean()
         val newColor = color ?: row.color
         if (newColor == row.color && text == row.note) return
         personal.upsertAnnotation(row.copy(color = newColor, note = text, updatedAt = clock()))
@@ -175,15 +183,18 @@ class AnnotationRepository(
                 if (newColor != row.color && newColor != null) put("color", newColor)
                 if (text != row.note) put("note", text?.let(::JsonPrimitive) ?: JsonNull)
             }
-        writer.queue(OutboxKinds.ANNOTATION_UPDATE, AnnotationUpdateOp.serializer(), AnnotationUpdateOp(id, fields))
+        writer.queue(OutboxKinds.ANNOTATION_UPDATE, AnnotationUpdateOp.serializer(), AnnotationUpdateOp(row.id, fields))
     }
 
-    suspend fun remove(id: String) {
-        val row = rowOf(id)?.takeIf { !it.deleted } ?: return
-        personal.upsertAnnotation(row.copy(deleted = true, updatedAt = clock()))
-        if (row.serverId == PhoneIds.SERVER_ID) return
-        writer.queue(OutboxKinds.ANNOTATION_DELETE, AnnotationIdOp.serializer(), AnnotationIdOp(id))
-    }
+    suspend fun remove(id: String): Unit =
+        writer.together {
+            rowOf(id)?.takeIf { !it.deleted }?.let { row ->
+                personal.upsertAnnotation(row.copy(deleted = true, updatedAt = clock()))
+                if (row.serverId != PhoneIds.SERVER_ID) {
+                    writer.queue(OutboxKinds.ANNOTATION_DELETE, AnnotationIdOp.serializer(), AnnotationIdOp(id))
+                }
+            }
+        }
 
     private fun String?.clean(): String? = this?.trim()?.takeIf { it.isNotEmpty() }?.truncateUtf8(MAX_NOTE_BYTES)
 

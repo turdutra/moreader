@@ -53,8 +53,10 @@ pub async fn create(db: &Db, username: &str, password_hash: &str, role: UserRole
     .bind(username)
     .bind(password_hash)
     .bind(role.as_str())
-    .fetch_one(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(user)
 }
 
@@ -116,8 +118,9 @@ pub async fn create_if_empty(
     .bind(username)
     .bind(password_hash)
     .bind(role.as_str())
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     Ok(user)
 }
 

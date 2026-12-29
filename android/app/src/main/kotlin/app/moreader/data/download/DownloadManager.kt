@@ -1,5 +1,7 @@
 package app.moreader.data.download
 
+import android.system.ErrnoException
+import android.system.OsConstants
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
@@ -538,6 +540,19 @@ class DownloadManager(
             if (!scheduler.isBatchScheduled(batch)) releaseBatch(batch)
         }
         advance()
+        sweep()
+    }
+
+    /** Folders whose download is gone: a removal that was cut short after the row went. Nothing else would free the space. */
+    private suspend fun sweep() {
+        val folders = withContext(Dispatchers.IO) { DownloadLayout.userDir(filesDir, serverId, userId).list().orEmpty() }
+        val known = dao.all(serverId, userId).mapTo(HashSet()) { it.itemId }
+        for (itemId in folders.mapNotNull { it.toLongOrNull() }.filterNot { it in known }) {
+            // Under the lock: files that are being taken as a download ([adopt]) get their row last.
+            lockOf(itemId).withLock {
+                if (!closed && dao.get(serverId, userId, itemId) == null) deleteFiles(itemId)
+            }
+        }
     }
 
     suspend fun markWaitingForWifi(itemId: Long) {
@@ -756,7 +771,16 @@ class DownloadManager(
                 requeueStopped(itemId)
                 currentCoroutineContext().ensureActive()
             }
-            fail(row, (e as? DownloadException)?.code ?: e.message ?: DownloadError.NETWORK, retry = true)
+            val reason =
+                when {
+                    e is DownloadException -> e.code
+                    e.isNoSpace() -> DownloadError.NO_SPACE
+                    else -> e.message ?: DownloadError.NETWORK
+                }
+            fail(row, reason, retry = true)
+        } catch (_: BadResponseException) {
+            // A server of another version. A failure like any other: counted, and in the end shown, never "running" for ever.
+            fail(row, DownloadError.UNREADABLE_ANSWER, retry = true)
         }
     }
 
@@ -912,12 +936,21 @@ class DownloadManager(
     private suspend fun completeRow(itemId: Long): DownloadEntity? =
         dao.get(serverId, userId, itemId)?.takeIf { it.state == DownloadState.COMPLETE }
 
-    override suspend fun directory(itemId: Long): File? {
+    override suspend fun directory(itemId: Long): File? = manifest(itemId)?.let { dirOf(itemId) }
+
+    override suspend fun manifest(itemId: Long): DownloadManifest? {
         completeRow(itemId) ?: return null
-        return dirOf(itemId).takeIf { verify(itemId) }
+        return verified(itemId) ?: null.also { fetchMissing(itemId) }
     }
 
-    override suspend fun manifest(itemId: Long): DownloadManifest? = completeRow(itemId)?.let { verified(itemId) }
+    /**
+     * A complete download whose files are not all there (the phone lost power, its storage is failing) would be called
+     * downloaded for ever and never open. What is missing is fetched again; what is there stays.
+     */
+    private suspend fun fetchMissing(itemId: Long) =
+        toTheEnd {
+            if (!closed && dao.fetchAnew(serverId, userId, itemId) > 0) scheduler.schedule(serverId, userId, itemId)
+        }
 
     override suspend fun bookFile(itemId: Long): LocalBookFile? {
         val file = manifest(itemId)?.files?.firstOrNull() ?: return null
@@ -1242,6 +1275,10 @@ class DownloadManager(
         private const val ASK_AT_ONCE = 500
     }
 }
+
+/** Whether it is the phone's storage that is full, not the network, that stopped a transfer. */
+internal fun Throwable.isNoSpace(): Boolean =
+    generateSequence(this) { it.cause }.take(5).any { (it as? ErrnoException)?.errno == OsConstants.ENOSPC }
 
 /** The server's code when the screens have words for it, else what it said. */
 private fun ApiException.storedError(): String = code?.takeIf { serverErrorRes(it) != null } ?: message.orEmpty()

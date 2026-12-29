@@ -13,6 +13,7 @@ import app.moreader.data.model.WorkItem
 import app.moreader.data.repo.LibraryRepository
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
+import app.moreader.data.sync.FolderException
 import app.moreader.data.sync.Mark
 import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -197,7 +199,14 @@ class WorkDetailViewModel(
                 onRemoveDownload = { id -> launchIt { a.downloads.delete(id) } },
                 onRetryDownload = { id -> launchIt { a.downloads.retry(id) } },
                 onToggleFolder = { folder, add ->
-                    launchIt { if (add) a.folders.addWorks(folder, listOf(workId)) else a.folders.removeWork(folder, workId) }
+                    launchIt {
+                        try {
+                            if (add) a.folders.addWorks(folder, listOf(workId)) else a.folders.removeWork(folder, workId)
+                        } catch (e: FolderException) {
+                            // Removed or changed on another device a moment ago: the list of folders on screen says so.
+                            Log.w("WorkDetail", "the folder cannot take the change", e)
+                        }
+                    }
                 },
                 onConfirmDownload = { requester?.confirm() },
                 onDismissDownload = { requester?.dismiss() },
@@ -217,10 +226,13 @@ class WorkDetailViewModel(
     init {
         refresh()
         viewModelScope.launch {
-            repository.reachability
-                ?.recoveries
-                ?.drop(1)
-                ?.collect { refresh() }
+            // On a tablet the page of every book tapped lives on beside the list. When the server is back only the one
+            // on screen asks it again; the others do when they are shown.
+            val shown = refresh.subscriptionCount.map { it > 0 }.distinctUntilChanged()
+            repository.reachability?.recoveries?.drop(1)?.collectLatest {
+                shown.first { it }
+                refresh()
+            }
         }
     }
 

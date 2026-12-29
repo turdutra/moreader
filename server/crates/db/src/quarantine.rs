@@ -80,8 +80,9 @@ pub async fn count_crash(db: &Db, library_id: i64, fingerprint: &str) -> Result<
     )
     .bind(library_id)
     .bind(fingerprint)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     Ok(crashes.unwrap_or(0))
 }
 

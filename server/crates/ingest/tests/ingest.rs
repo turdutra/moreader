@@ -795,6 +795,140 @@ async fn an_unavailable_library_folder_changes_nothing() {
     assert_eq!(env.dump().await, before);
 }
 
+/// What the server sees when the dataset of a library is not mounted: Docker and TrueNAS leave an
+/// empty folder in its place.
+#[tokio::test]
+async fn an_empty_library_folder_that_had_books_changes_nothing() {
+    let lib = tempfile::tempdir().unwrap();
+    write_epub(&lib.path().join("a.epub"), "A Book", "An Author", "", false);
+    let mut env = Env::new(lib.path()).await;
+    let scan =
+        async |env: &Env| ingest::scan_library(&env.db, &env.library, &env.covers, &no_age()).await;
+    scan(&env).await.unwrap();
+    let before = env.dump().await;
+
+    let mount_point = tempfile::tempdir().unwrap();
+    let mounted = std::mem::replace(
+        &mut env.library.root,
+        mount_point.path().to_str().unwrap().to_owned(),
+    );
+    let err = scan(&env).await.unwrap_err();
+    assert!(
+        matches!(err, ingest::Error::RootUnavailable { .. }) && err.to_string().contains("empty"),
+        "{err}"
+    );
+    assert_eq!(env.dump().await, before);
+
+    // Mounted again: as if nothing had happened.
+    env.library.root = mounted;
+    assert!(scan(&env).await.unwrap().is_noop());
+
+    // One book deleted by hand, with something else left in the folder, is still a missing book.
+    write_epub(&lib.path().join("b.epub"), "Another", "Author", "", false);
+    scan(&env).await.unwrap();
+    fs::remove_file(lib.path().join("a.epub")).unwrap();
+    assert_eq!(scan(&env).await.unwrap().items_missing, 1);
+}
+
+/// A folder that never held a book may be empty.
+#[tokio::test]
+async fn an_empty_library_folder_without_known_books_is_scanned() {
+    let lib = tempfile::tempdir().unwrap();
+    let env = Env::new(lib.path()).await;
+    let s = ingest::scan_library(&env.db, &env.library, &env.covers, &no_age())
+        .await
+        .unwrap();
+    assert!(s.is_noop(), "{s}");
+}
+
+/// The texts of a file go into every list, index and search: they are held to the limits of the
+/// editor, and a number that is no position is left out.
+#[tokio::test]
+async fn what_a_file_says_about_a_book_is_bounded() {
+    let lib = tempfile::tempdir().unwrap();
+    let long = |c: char, n: usize| c.to_string().repeat(n);
+    let extra = format!(
+        "<dc:description>{}</dc:description>\
+         <meta name=\"calibre:series\" content=\"{}\"/>\
+         <meta name=\"calibre:series_index\" content=\"{}\"/>{}",
+        long('d', 300_000),
+        long('s', 5_000),
+        long('9', 400),
+        (0..500)
+            .map(|n| format!("<dc:creator>Person {n} {}</dc:creator>", long('p', 2_000)))
+            .collect::<String>(),
+    );
+    write_epub(
+        &lib.path().join("a.epub"),
+        &long('t', 200_000),
+        "An Author",
+        &extra,
+        false,
+    );
+    let env = Env::new(lib.path()).await;
+    let s = env.rescan(1_000).await;
+    assert_eq!(s.new_items, 1, "{:?}", s.errors);
+    let longest = async |sql: &'static str| -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(env.db.pool())
+            .await
+            .unwrap()
+    };
+    assert_eq!(longest("SELECT length(title) FROM works").await, 500);
+    assert_eq!(
+        longest("SELECT length(description) FROM works").await,
+        20_000
+    );
+    assert_eq!(longest("SELECT MAX(length(name)) FROM series").await, 300);
+    assert_eq!(longest("SELECT MAX(length(name)) FROM authors").await, 300);
+    assert!(env.count("work_authors").await <= 100);
+    let index: Option<f64> = sqlx::query_scalar("SELECT series_index FROM works")
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(index, None, "not infinity");
+    assert!(env.rescan(2_000).await.is_noop());
+}
+
+/// Between a new work and its item the process may be killed.
+#[tokio::test]
+async fn a_work_left_without_files_by_a_stop_half_way_is_removed() {
+    let lib = tempfile::tempdir().unwrap();
+    write_epub(&lib.path().join("a.epub"), "A Book", "An Author", "", false);
+    let env = Env::new(lib.path()).await;
+    env.rescan(1_000).await;
+    let user = db::users::create(&env.db, "ann", "h", db::UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let mut made = Vec::new();
+    for title in ["Half a book", "Rated", "Just being made"] {
+        let work = db::works::NewWork {
+            title: title.into(),
+            ..Default::default()
+        };
+        made.push(db::works::insert(&env.db, &work).await.unwrap());
+    }
+    sqlx::query("UPDATE works SET created_at = 1000 WHERE title <> 'Just being made'")
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    let review = db::reviews::NewReview {
+        rating_half_stars: Some(8),
+        body: String::new(),
+    };
+    db::reviews::upsert(&env.db, user, made[1], &review, 1_000)
+        .await
+        .unwrap();
+
+    ingest::purge_missing(&env.db, 0).await.unwrap();
+    let left: Vec<String> = sqlx::query_scalar("SELECT title FROM works ORDER BY id")
+        .fetch_all(env.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, ["A Book", "Rated", "Just being made"]);
+}
+
 #[tokio::test]
 async fn a_cover_that_cannot_be_stored_is_reported_and_the_item_is_kept() {
     let lib = tempfile::tempdir().unwrap();

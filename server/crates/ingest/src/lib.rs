@@ -21,9 +21,11 @@
 //! missing is missing too. What the scan did not *look at* is exempt: folders and files that could
 //! not be read, and everything in [`scanner::ScanReport::skipped`] (a file still being copied, a
 //! symlinked folder, a folder nested too deep) keep their rows exactly as they are, and are
-//! never taken for the origin of a moved file. Nothing is deleted: [`purge_missing`] does that,
-//! 30 days later, when the caller schedules it. An item that was put in the trash ([`trash`], ADR
-//! 0030) is out of it again when a scan finds one of its files in the library.
+//! never taken for the origin of a moved file. A library folder with nothing at all in it, where
+//! there were books, is taken for one that is not mounted, and nothing is changed. Nothing is
+//! deleted: [`purge_missing`] does that, 30 days later, when the caller schedules it. An item that
+//! was put in the trash ([`trash`], ADR 0030) is out of it again when a scan finds one of its files
+//! in the library.
 //!
 //! A scan does not open the files that are as they were when last read (ADR 0016): the database
 //! stores their size, modification time and inode. It also does not open the files that crashed
@@ -62,6 +64,11 @@ use plan::{Entry, Outcome};
 
 /// How long an item stays missing before it may be purged (ADR 0004).
 pub const PURGE_AFTER_SECS: i64 = 30 * 24 * 60 * 60;
+/// How old a work without files must be to be taken for one that a scan did not finish.
+const UNFINISHED_AFTER_SECS: i64 = 60 * 60;
+/// The most chapters kept of one item, and the longest title of one in characters.
+const MAX_CHAPTERS: usize = 10_000;
+const MAX_CHAPTER_CHARS: usize = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -69,8 +76,8 @@ pub enum Error {
     Db(#[from] db::Error),
     #[error("the scan task failed: {0}")]
     Scan(#[from] tokio::task::JoinError),
-    /// The library folder cannot be read (not mounted, permissions). Nothing was changed: an
-    /// unmounted library must not make every book missing.
+    /// The library folder cannot be read (not mounted, permissions), or is empty although there were
+    /// books in it. Nothing was changed: an unmounted library must not make every book missing.
     #[error("library folder {path} cannot be scanned: {message}")]
     RootUnavailable { path: String, message: String },
 }
@@ -179,7 +186,8 @@ fn unix_now() -> i64 {
 /// `options.known` and `options.quarantine` are filled from the database here, and the marker is
 /// bound to this library; set `options.full` to read every file again.
 ///
-/// Fails with [`Error::RootUnavailable`], changing nothing, if the folder itself cannot be read.
+/// Fails with [`Error::RootUnavailable`], changing nothing, if the folder itself cannot be read, or
+/// if it is empty and the database has books in it.
 /// The server passes `ScanOptions::default()` with its marker and limits; tests that copy files
 /// and scan at once pass a `min_file_age` of zero.
 pub async fn scan_library(
@@ -201,6 +209,7 @@ pub async fn scan_library(
             .map(|q| root.join(OsStr::from_bytes(&q.path)))
             .collect::<HashSet<_>>(),
     );
+    let had_files = rows.iter().any(|r| r.missing_since.is_none());
     drop(rows);
 
     let (scan_root, scan_options) = (root.clone(), options.clone());
@@ -218,6 +227,12 @@ pub async fn scan_library(
     // An entry about a file that is gone is of no use. Not when the scan found nothing at all:
     // that may be an empty mount point, and the files are still to come back.
     let found_something = !report.items.is_empty() || !report.unchanged.is_empty();
+    if had_files && !found_something && is_empty(&root).await? {
+        return Err(Error::RootUnavailable {
+            path: root.to_string_lossy().into_owned(),
+            message: "it is empty, and there were books in it. Is it mounted?".to_owned(),
+        });
+    }
     if found_something {
         for entry in &set_aside {
             if root
@@ -236,6 +251,16 @@ pub async fn scan_library(
         quarantine::forget_crashes(db, library.id).await?;
     }
     summary
+}
+
+/// Is there nothing in this folder? That is what a mount point looks like without its mount. A folder
+/// that cannot be read any more does not count as empty.
+async fn is_empty(folder: &Path) -> Result<bool> {
+    let folder = folder.to_path_buf();
+    Ok(tokio::task::spawn_blocking(move || {
+        std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+    })
+    .await?)
 }
 
 /// The files a scan may leave unopened: those that are not missing and were read with the
@@ -774,7 +799,11 @@ async fn create_item(
         .metadata
         .chapters
         .iter()
-        .map(|c| (c.title.clone(), c.start.as_secs_f64()))
+        .take(MAX_CHAPTERS)
+        .map(|c| {
+            let title = work::clip(c.title.clone(), MAX_CHAPTER_CHARS);
+            (title, c.start.as_secs_f64())
+        })
         .collect();
     db::items::insert_chapters(db, item_id, &chapters).await?;
 
@@ -861,7 +890,18 @@ pub fn purge_cutoff(now: i64) -> i64 {
 /// their credits and cover rows; the cover files stay on disk and are overwritten if the id is
 /// reused). A work somebody has a read, review or clipping of stays, as a gone work (ADR 0023).
 /// Not scheduled by anything here: the caller decides when.
+///
+/// Also deletes the works that a scan made and never gave a file, because the server was stopped
+/// between the two. Not beside a scan.
 pub async fn purge_missing(db: &Db, older_than: i64) -> Result<PurgeSummary> {
+    let unfinished =
+        db::works::delete_without_items(db, unix_now() - UNFINISHED_AFTER_SECS).await?;
+    if unfinished > 0 {
+        tracing::info!(
+            works = unfinished,
+            "deleted books without files, left by a scan that was stopped"
+        );
+    }
     let purged = db::items::purge_missing(db, older_than).await?;
     if purged.items > 0 {
         tracing::info!(

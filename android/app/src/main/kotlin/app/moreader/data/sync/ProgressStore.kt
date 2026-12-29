@@ -91,9 +91,26 @@ class ProgressStore(
         itemId: Long,
         body: PutProgressRequestDto,
     ) {
-        personal.upsertProgress(body.asRow(itemId).toEntity(ownerOf(itemId)))
-        if (!PhoneIds.isPhone(itemId)) queue(itemId, body)
+        val row = body.asRow(itemId).toEntity(ownerOf(itemId))
+        if (PhoneIds.isPhone(itemId)) {
+            personal.upsertProgress(row)
+        } else {
+            // While one waits to be sent, the stored row is that one: [settle] and the next opening rely on it.
+            writer.together(wake = false) {
+                personal.upsertProgress(row)
+                queue(itemId, body)
+            }
+        }
     }
+
+    /**
+     * What the server says about an item is stored, unless a position of this phone waits to be sent: that one is not
+     * replaced behind the user's back, also when it was made while the answer was on its way.
+     */
+    private suspend fun merge(row: ProgressInfoDto) =
+        writer.together(wake = false) {
+            if (!writer.waiting(key(row.itemId))) personal.mergeProgress(row.toEntity(serverId))
+        }
 
     private suspend fun sendStored(
         itemId: Long,
@@ -142,19 +159,28 @@ class ProgressStore(
     ): PutProgressResult =
         when (val result = api.putProgress(itemId, body)) {
             is PutProgressResult.Saved -> {
-                personal.mergeProgress(result.info.toEntity(serverId))
                 rule.setBase(itemId, result.info)
                 dropQueued(itemId, queued)
+                merge(result.info)
                 result
             }
 
             is PutProgressResult.Stale -> {
-                // Newer by the clock but nothing new (ours, or the same place): ours goes after it.
                 val moved = rule.movedBy(result.current, body.asRow(itemId))
-                if (moved == null && again) {
-                    send(itemId, body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt)), queued, again = false)
-                } else {
-                    hold(result.current)
+                when {
+                    moved != null || !again -> {
+                        hold(result.current)
+                    }
+
+                    // The background sender has sent a later one of this phone meanwhile: this one is old news.
+                    !writer.waitingExactly(key(itemId), ProgressPutOp.serializer(), queued.asOp(itemId)) -> {
+                        PutProgressResult.Saved(body.asRow(itemId))
+                    }
+
+                    // Newer by the clock but nothing new (ours, or the same place): ours goes after it.
+                    else -> {
+                        send(itemId, body.copy(updatedAt = maxOf(body.updatedAt, result.current.updatedAt)), queued, again = false)
+                    }
                 }
             }
         }
@@ -212,8 +238,10 @@ class ProgressStore(
     ) {
         rule.setBase(theirs.itemId, theirs)
         if (jump) {
-            personal.upsertProgress(theirs.toEntity(serverId))
-            writer.drop(key(theirs.itemId))
+            writer.together(wake = false) {
+                personal.upsertProgress(theirs.toEntity(serverId))
+                writer.drop(key(theirs.itemId))
+            }
         } else {
             writer.wake()
         }
@@ -234,8 +262,7 @@ class ProgressStore(
     private suspend fun ask(itemId: Long): Answer? =
         try {
             val row = api.progress(itemId)
-            // What waits to be sent is not replaced behind the user's back.
-            if (row != null && !writer.waiting(key(itemId))) personal.mergeProgress(row.toEntity(serverId))
+            if (row != null) merge(row)
             Answer(row)
         } catch (e: CancellationException) {
             throw e
@@ -271,9 +298,7 @@ class ProgressStore(
             try {
                 val theirs = api.progress(itemId)
                 val moved = rule.movedBy(theirs, start)
-                if (moved == null && theirs != null && !writer.waiting(key(itemId))) {
-                    personal.mergeProgress(theirs.toEntity(serverId))
-                }
+                if (moved == null && theirs != null) merge(theirs)
                 return moved
             } catch (e: CancellationException) {
                 throw e

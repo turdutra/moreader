@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.sync.Folder
+import app.moreader.data.sync.FolderException
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
 import app.moreader.ui.common.MessageState
@@ -132,14 +133,7 @@ fun FoldersScreen(
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            state.message?.let {
-                Text(
-                    stringResource(it.textRes, *it.args.toTypedArray()),
-                    Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            state.message?.let { Refusal(it) }
             val words = query.trim()
             val rows =
                 if (words.isEmpty()) state.rows else state.rows.filter { it.folder.name.contains(words, ignoreCase = true) }
@@ -362,6 +356,17 @@ private fun NameDialog(
     )
 }
 
+/** Why a change could not be made. It goes with the next one that can. */
+@Composable
+private fun Refusal(why: FolderException) {
+    Text(
+        stringResource(why.textRes, *why.args.toTypedArray()),
+        Modifier.padding(16.dp),
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
 /** One folder: its works in order; a reading list can be reordered. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -397,6 +402,7 @@ fun FolderScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             OfflineLine()
+            state.message?.let { Refusal(it) }
             if (state.unknownWorks > 0) {
                 Text(
                     pluralStringResource(R.plurals.folder_unknown_works, state.unknownWorks, state.unknownWorks),

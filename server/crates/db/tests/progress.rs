@@ -484,3 +484,32 @@ async fn chapters_come_back_in_order() {
     );
     assert!(items::chapters(&f.db, f.epub).await.unwrap().is_empty());
 }
+
+/// A position stored while the server's clock was far ahead.
+#[tokio::test]
+async fn a_position_from_the_future_does_not_hold_the_book_back() {
+    let f = fixture().await;
+    let at = |updated_at| NewProgress {
+        locator_json: "{}".into(),
+        percent: 10.0,
+        position_s: None,
+        updated_at,
+        device_id: None,
+    };
+    let (now, wrong) = (1_800_000_000, 2_500_000_000);
+    progress::put(&f.db, f.alice, f.epub, &at(wrong), wrong)
+        .await
+        .unwrap();
+    let stored = progress::put(&f.db, f.alice, f.epub, &at(now - 5), now)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&stored, PutOutcome::Stored(p) if p.updated_at == now - 5),
+        "{stored:?}"
+    );
+    // The rule is as before for any time that can be real.
+    let old = progress::put(&f.db, f.alice, f.epub, &at(now - 6), now)
+        .await
+        .unwrap();
+    assert!(matches!(old, PutOutcome::Stale(_)), "{old:?}");
+}

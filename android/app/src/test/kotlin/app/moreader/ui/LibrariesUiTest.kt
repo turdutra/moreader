@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isOff
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -88,6 +90,7 @@ class LibrariesUiTest {
         rule.onNodeWithTag(LibrariesTags.library(1)).performClick()
         rule.await { runBlocking { a.db.outbox().all(1, 7) }.size == 1 }
         assertEquals(listOf(1L), runBlocking { a.db.visibility().hiddenLibraries(1) })
-        rule.onNodeWithTag(LibrariesTags.library(1)).assertIsOff()
+        // Room tells the screen of the change on a thread of its own, a moment after it is saved.
+        rule.await { rule.onAllNodes(hasTestTag(LibrariesTags.library(1)) and isOff()).fetchSemanticsNodes().size == 1 }
     }
 }

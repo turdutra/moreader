@@ -110,6 +110,7 @@ class JournalViewModel(
     val unlisted: StateFlow<JournalBook?> = _unlisted
 
     private var refreshedYear: Int? = null
+    private var saving = false
 
     /** Asks the server for what Room cannot know; every part of it fails quietly offline. */
     fun refresh() {
@@ -187,15 +188,26 @@ class JournalViewModel(
         halfStars: Int?,
         body: String,
         readWhen: ReadWhen? = null,
-    ) {
+    ) = once {
+        val text = body.trim()
+        stored(workId) {
+            if (readWhen != null && (halfStars != null || text.isNotEmpty())) {
+                shelf.addPastRead(workId, halfStars, text, readWhen.year, readWhen.month)
+            } else {
+                shelf.saveReview(workId, halfStars, text)
+            }
+        }
+    }
+
+    /** A second tap while the first is being stored must not make a second read of the book. */
+    private fun once(save: suspend () -> Unit) {
+        if (saving) return
+        saving = true
         viewModelScope.launch {
-            val text = body.trim()
-            stored(workId) {
-                if (readWhen != null && (halfStars != null || text.isNotEmpty())) {
-                    shelf.addPastRead(workId, halfStars, text, readWhen.year, readWhen.month)
-                } else {
-                    shelf.saveReview(workId, halfStars, text)
-                }
+            try {
+                save()
+            } finally {
+                saving = false
             }
         }
     }
@@ -208,7 +220,7 @@ class JournalViewModel(
     ) {
         val year = ui.value.filter.year
         if (year != null && form.finishedOn?.year != year) setFilter(ui.value.filter.copy(year = null))
-        viewModelScope.launch {
+        once {
             try {
                 shelf.setReadDates(workId, readId, form)
             } catch (e: CancellationException) {

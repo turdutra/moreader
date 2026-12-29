@@ -1,5 +1,6 @@
 package app.moreader.feature.reader
 
+import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.view.allViews
 import androidx.fragment.app.FragmentActivity
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.prefs.ReaderFont
@@ -131,6 +133,45 @@ class BookReaderTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTagSafe(ReaderTags.ERROR) }
         rule.onNodeWithText(text(R.string.reader_error_webview)).assertIsDisplayed()
         rule.onNodeWithText("A Mobi").assertIsDisplayed()
+    }
+
+    private fun webViews() = rule.runOnIdle {
+        rule.activity.window.decorView.allViews
+            .filterIsInstance<WebView>()
+            .toList()
+    }
+
+    /** Android ends the process that draws the web views: each of them is told, and one that says "no" ends the app. */
+    private fun endRenderer() {
+        rule.runOnIdle {
+            val views = rule.activity.window.decorView.allViews
+                .filterIsInstance<WebView>()
+                .toList()
+            assertTrue("the book has web views", views.isNotEmpty())
+            for (view in views) assertTrue("coped with", view.webViewClient.onRenderProcessGone(view, null))
+        }
+    }
+
+    @Test fun `an epub whose web views are taken away for memory is shown again where it was`() {
+        show(ReaderBook(epub, BookFormat.Epub, "Mini Book"))
+        rule.waitUntil(10_000) { webViews().isNotEmpty() }
+        val before = webViews()
+        endRenderer()
+        rule.waitUntil(10_000) { webViews().let { now -> now.isNotEmpty() && now.none { it in before } } }
+        assertTrue("no error", !rule.onAllNodesWithTagSafe(ReaderTags.ERROR))
+        rule.onNodeWithTag(ReaderTags.TOP_BAR).assertIsDisplayed()
+    }
+
+    @Test fun `a book that ends its web views again and again is given up with a reason`() {
+        show(ReaderBook(epub, BookFormat.Epub, "Mini Book"))
+        repeat(4) {
+            var before = emptyList<WebView>()
+            rule.waitUntil(10_000) { webViews().also { before = it }.isNotEmpty() }
+            endRenderer()
+            rule.waitUntil(10_000) { webViews().none { it in before } }
+        }
+        rule.onNodeWithTag(ReaderTags.ERROR).assertIsDisplayed()
+        rule.onNodeWithText(text(R.string.reader_error_crashed)).assertIsDisplayed()
     }
 
     @Test fun `the settings of a pdf are only the ones that apply`() {

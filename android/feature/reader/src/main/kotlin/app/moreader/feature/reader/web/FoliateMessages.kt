@@ -65,7 +65,6 @@ sealed interface FoliateEvent {
         val detail: String = "",
     ) : FoliateEvent {
         companion object {
-            const val CRASHED = "crashed"
             const val UNREADABLE = "unreadable"
             const val UNAVAILABLE = "unavailable"
             const val CANNOT_OPEN = "cannot-open"

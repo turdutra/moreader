@@ -82,7 +82,7 @@ class IdentifyViewModel(
             if (stored.isEmpty()) {
                 runSearch()
             } else {
-                _state.update { it.copy(candidates = stored, busy = false) }
+                _state.update { it.copy(candidates = stored.eachOnce(), busy = false) }
             }
         }
     }
@@ -97,7 +97,13 @@ class IdentifyViewModel(
         try {
             val found = repository.searchCandidates(workId, title, author, isbn)
             _state.update {
-                it.copy(candidates = found.candidates, searched = true, problems = found.problems, busy = false, error = null)
+                it.copy(
+                    candidates = found.candidates.eachOnce(),
+                    searched = true,
+                    problems = found.problems.distinct(),
+                    busy = false,
+                    error = null,
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -105,6 +111,9 @@ class IdentifyViewModel(
             _state.update { it.copy(busy = false, error = e.toLoadError()) }
         }
     }
+
+    /** Several providers, and one with several editions, can name the same book: a list cannot show it twice. */
+    private fun List<Candidate>.eachOnce() = distinctBy { it.provider to it.externalId }
 
     fun choose(candidate: Candidate) = _state.update { it.copy(confirm = candidate) }
 

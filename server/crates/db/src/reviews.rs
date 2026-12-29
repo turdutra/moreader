@@ -119,8 +119,10 @@ pub(crate) async fn upsert_on(
     .bind(new.rating_half_stars)
     .bind(&new.body)
     .bind(now)
-    .fetch_one(conn)
-    .await?;
+    .fetch_all(conn)
+    .await?
+    .pop()
+    .ok_or(sqlx::Error::RowNotFound)?;
     Ok(review)
 }
 

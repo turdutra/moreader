@@ -1,6 +1,7 @@
 package app.moreader.data.download
 
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.isHeaderText
 import app.moreader.data.net.forTransfers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +105,7 @@ class FileFetcher(
         etag: String,
     ): Boolean? =
         withContext(Dispatchers.IO) {
-            if (etag.isEmpty()) return@withContext null
+            if (!isHeaderText(etag)) return@withContext null
             val request = Request
                 .Builder()
                 .url(url)
@@ -131,10 +132,12 @@ class FileFetcher(
         onBytes: suspend (Long) -> Unit,
     ): Fetched {
         var have = if (part.isFile) part.length() else 0L
+        // A damaged one is none: the part it belongs to cannot be continued then.
         val knownEtag = etagFile
             .takeIf { it.isFile }
             ?.readText()
             ?.trim()
+            ?.takeIf(::isHeaderText)
             .orEmpty()
         if ((expectedSize > 0 && have > expectedSize) || (have > 0 && knownEtag.isEmpty())) {
             part.delete()

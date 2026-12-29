@@ -1,5 +1,7 @@
 package app.moreader.data.repo
 
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.MoreaderApi
@@ -28,7 +30,18 @@ class SeriesCache(
     suspend fun <T> read(
         key: String,
         serializer: KSerializer<T>,
-    ): T? = dao.cache(serverId, key)?.let { runCatching { ApiJson.decodeFromString(serializer, it.json) }.getOrNull() }
+    ): T? {
+        val row =
+            try {
+                dao.cache(serverId, key)
+            } catch (e: SQLiteException) {
+                // Longer than Android gives back in one row (an earlier version kept any length): it can only go.
+                Log.w("SeriesCache", "$key cannot be read back", e)
+                dao.deleteCache(serverId, key)
+                null
+            }
+        return row?.let { runCatching { ApiJson.decodeFromString(serializer, it.json) }.getOrNull() }
+    }
 
     /** Many at once, by key; what is not stored (or unreadable) is left out. */
     suspend fun <T> readAll(
@@ -42,15 +55,22 @@ class SeriesCache(
                 runCatching { ApiJson.decodeFromString(serializer, row.json) }.getOrNull()?.let { row.key to it }
             }.toMap()
 
-    private companion object {
-        const val QUERY_PART = 900
-    }
-
+    /** Keeps [value]; one too long to be read back is not kept (Android gives back at most 2 MB in one row). */
     suspend fun <T> write(
         key: String,
         serializer: KSerializer<T>,
         value: T,
-    ) = dao.putCache(JournalCacheEntity(serverId, key, ApiJson.encodeToString(serializer, value), clock()))
+    ) {
+        val json = ApiJson.encodeToString(serializer, value)
+        if (json.length > MAX_CHARS) dao.deleteCache(serverId, key) else dao.putCache(JournalCacheEntity(serverId, key, json, clock()))
+    }
+
+    private companion object {
+        const val QUERY_PART = 900
+
+        /** Safe also when every third character takes three bytes. */
+        const val MAX_CHARS = 1_000_000
+    }
 }
 
 /**
@@ -75,7 +95,7 @@ class SeriesRepository(
         // The server's own list in this order, or else the one by name, put in order here.
         val asked = cache?.read(listKey(includeHidden, sort), SeriesPageDto.serializer())
         val stored = asked ?: cache?.read(listKey(includeHidden, SeriesSort()), SeriesPageDto.serializer()) ?: return null
-        val named = stored.items.filter { query == null || it.name.contains(query, ignoreCase = true) }
+        val named = stored.items.distinctBy { it.id }.filter { query == null || it.name.contains(query, ignoreCase = true) }
         val found = if (asked != null) named else sorted(named, sort)
         return SeriesPage(found.size.toLong(), 0, found.map(::summary)).takeIf { found.isNotEmpty() }
     }

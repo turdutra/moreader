@@ -12,6 +12,7 @@ import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import app.moreader.ui.journal.Editing
 import app.moreader.ui.journal.JournalViewModel
+import app.moreader.ui.journal.ReadWhen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -93,6 +94,33 @@ class DraftTest {
             )
             assertNull(a.journal.reviewDraft(3))
             again.cancel()
+        }
+
+    @Test fun `saving tapped twice makes one read`() =
+        runBlocking {
+            val vm = viewModel("vm")
+            val watching = launch(Dispatchers.Default) { vm.state.collect {} }
+            vm.edit(Editing("work-5", 5, needsDate = true))
+            vm.awaitUi { it.draftReady }
+            repeat(2) { vm.save(5, 8, "Good", ReadWhen(2020, 3)) }
+            vm.awaitUi { it.editing == null }
+            withTimeout(10_000) {
+                while (a.db
+                        .personal()
+                        .readsOf(1, 5)
+                        .isEmpty()
+                ) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+            assertEquals(
+                1,
+                a.db
+                    .personal()
+                    .readsOf(1, 5)
+                    .size,
+            )
+            watching.cancel()
         }
 
     @Test fun `a resync keeps drafts, cancelling and signing out drop them`() =

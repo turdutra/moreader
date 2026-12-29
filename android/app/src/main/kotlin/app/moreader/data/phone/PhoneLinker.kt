@@ -1,9 +1,11 @@
 package app.moreader.data.phone
 
+import android.util.Log
 import androidx.room.withTransaction
 import app.moreader.audio.AudiobookLoader
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.BookmarkInfoDto
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.FingerprintMatchDto
@@ -171,6 +173,9 @@ class PhoneLinker(
                 if (e.status >= 500 || e.isUnauthorized) LinkResult.Offline else LinkResult.Failed
             } catch (e: IOException) {
                 LinkResult.Offline
+            } catch (e: BadResponseException) {
+                Log.w("PhoneLinker", "the server's answer cannot be read", e)
+                LinkResult.Failed
             }
         }
 

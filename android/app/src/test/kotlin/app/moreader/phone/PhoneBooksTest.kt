@@ -7,6 +7,8 @@ import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
+import app.moreader.data.phone.AudioTagReader
+import app.moreader.data.phone.AudioTags
 import app.moreader.data.phone.ComicArchives
 import app.moreader.data.phone.ImportProblem
 import app.moreader.data.phone.ImportSource
@@ -99,6 +101,64 @@ class PhoneBooksTest {
         assertArrayEquals(PhoneFixtures.file("book.epub").readBytes(), book.file.readBytes())
         assertEquals("download (3).epub", book.sourceName)
         assertEquals(listOf(row.id.toString()), directories())
+    }
+
+    @Test fun `books whose database was thrown away are listed again, with their files`() {
+        val epub = only(import(PhoneFixtures.source("book.epub")))
+        val comic = only(import(PhoneFixtures.source("comic.cbz")))
+        val broken = only(import(PhoneFixtures.source("book.fb2")))
+        File(filesDir, "phone/${broken.id}").listFiles()!!.first { it.name.startsWith("f") }.writeText("cut short")
+        // What Android does with a database it finds damaged.
+        runBlocking { db.phone().run { all().forEach { delete(it.id) } } }
+
+        runBlocking { books.recover() }
+
+        val found = runBlocking { books.all() }.associateBy { it.id }
+        assertEquals(setOf(epub.id, comic.id), found.keys)
+        assertEquals("The Phone & the Book", found.getValue(epub.id).title)
+        assertEquals("Ada Example", found.getValue(epub.id).author)
+        assertEquals("the server still knows it by its content", epub.fingerprints, found.getValue(epub.id).fingerprints)
+        assertEquals(epub.bytes, found.getValue(epub.id).bytes)
+        assertEquals(comic.title, found.getValue(comic.id).title)
+        assertNotNull(runBlocking { books.bookFile(-epub.id) })
+
+        // The next import does not take their place, nor sweep them up.
+        val next = only(import(PhoneFixtures.source("doc.pdf")))
+        assertTrue(next.id !in listOf(epub.id, comic.id))
+        assertEquals(setOf(epub.id, comic.id, next.id).map { it.toString() }.toSet(), directories().toSet())
+    }
+
+    @Test fun `a book that was erased does not come back`() {
+        val row = only(import(PhoneFixtures.source("book.epub")))
+        runBlocking {
+            books.erase(-row.id)
+            books.recover()
+            assertEquals(emptyList<Any>(), books.all())
+        }
+        assertEquals(emptyList<String>(), directories())
+    }
+
+    @Test fun `an audiobook of many files holds its cover once while it is added`() {
+        val picture = "\u0089PNG and the rest".toByteArray(Charsets.ISO_8859_1)
+        val held = mutableListOf<java.lang.ref.WeakReference<ByteArray>>()
+        val reader =
+            AudioTagReader { file ->
+                val cover = picture.copyOf().also { held += java.lang.ref.WeakReference(it) }
+                AudioTags(title = file.name, album = "Long book", track = file.name.substringBefore('.').toInt() + 1, cover = cover)
+            }
+        val many = PhoneBooks(filesDir, db, reader, usableSpace = { free }, pdfCover = { null })
+        val sources = (1..40).map { ImportSource("%02d.mp3".format(it), 5, null, null) { "ID3$it".padEnd(5).byteInputStream() } }
+        var most = 0
+        val summary =
+            runBlocking {
+                many.import(sources, 0, 0, false) {
+                    System.gc()
+                    most = maxOf(most, held.count { ref -> ref.get() != null })
+                }
+            }
+        assertEquals(40, runBlocking { many.manifest(-summary.added.single().id) }!!.files.size)
+        assertNotNull(many.coverFile(-summary.added.single().id))
+        assertTrue("held $most covers", most <= 3)
     }
 
     @Test fun `PDF, MOBI, FB2 and zipped FB2 give what they say about themselves`() {
@@ -325,8 +385,12 @@ class PhoneBooksTest {
     @Test fun `files left by a removal that was cut short are swept up`() =
         runBlocking {
             val row = only(import(PhoneFixtures.source("book.epub")))
+            // Killed after the row went, before the files did.
+            File(filesDir, "phone/${row.id}/.erased").createNewFile()
             db.phone().delete(row.id)
 
+            books.recover()
+            assertEquals(0, books.all().size)
             books.removePending()
 
             assertEquals(0, directories().size)

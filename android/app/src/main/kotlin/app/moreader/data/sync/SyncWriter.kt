@@ -10,8 +10,25 @@ class SyncWriter(
     val serverId: Long,
     val userId: Long,
     private val kickIn: (delayMs: Long) -> Unit = {},
+    private val transaction: Transaction = { it() },
     private val kick: () -> Unit = {},
 ) {
+    /**
+     * Runs [change], which writes Room and queues what tells the server, in one transaction: both are stored or neither. A
+     * change that is only in Room (the app died in between) would look done here and never reach the server. What it
+     * reads is as it writes it, so two quick taps do not undo each other. The sender is woken when it is over.
+     */
+    suspend fun <T> together(
+        wake: Boolean = true,
+        change: suspend () -> T,
+    ): T {
+        val made = arrayOfNulls<Any?>(1)
+        transaction { made[0] = change() }
+        if (wake) kick()
+        @Suppress("UNCHECKED_CAST")
+        return made[0] as T
+    }
+
     suspend fun <T> queue(
         kind: String,
         serializer: KSerializer<T>,
@@ -30,6 +47,13 @@ class SyncWriter(
         serializer: KSerializer<T>,
         op: T,
     ) = outbox.dropExactly(serverId, userId, dedupeKey, ApiJson.encodeToString(serializer, op))
+
+    /** Whether the row that waits under [dedupeKey] says exactly [op]: nothing later has been queued, and it was not sent. */
+    suspend fun <T> waitingExactly(
+        dedupeKey: String,
+        serializer: KSerializer<T>,
+        op: T,
+    ): Boolean = outbox.payload(serverId, userId, dedupeKey) == ApiJson.encodeToString(serializer, op)
 
     /** Whether a row with [dedupeKey] has not reached the server. */
     suspend fun waiting(dedupeKey: String): Boolean = outbox.waiting(serverId, userId, dedupeKey)

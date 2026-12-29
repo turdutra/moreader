@@ -13,6 +13,8 @@ object DownloadError {
     const val RESUME_REFUSED = "resume_refused"
     const val STOPPED_EARLY = "stopped_early"
     const val SIZE_MISMATCH = "size_mismatch"
+    const val NO_SPACE = "no_space"
+    const val UNREADABLE_ANSWER = "unreadable_answer"
 }
 
 /** A failure of the transfer itself that has a code of [DownloadError]; [message] is for the log. */

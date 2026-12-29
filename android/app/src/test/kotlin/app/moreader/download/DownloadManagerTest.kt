@@ -1,11 +1,13 @@
 package app.moreader.download
 
+import app.moreader.data.download.DownloadError
 import app.moreader.data.download.DownloadLayout
 import app.moreader.data.download.DownloadManager
 import app.moreader.data.download.DownloadSettings
 import app.moreader.data.download.DownloadState
 import app.moreader.data.download.EnqueueResult
 import app.moreader.data.download.RunResult
+import app.moreader.data.download.isNoSpace
 import app.moreader.support.AccountFixture
 import app.moreader.support.FakeServer
 import kotlinx.coroutines.runBlocking
@@ -171,6 +173,62 @@ class DownloadManagerTest {
             assertNotNull(a.downloads.coverFile(20))
             assertEquals(dir, a.downloads.directory(20))
         }
+
+    private suspend fun state(item: Long) = a.db
+        .downloads()
+        .get(1, 7, item)
+        ?.state
+
+    @Test fun `an answer this app cannot read is a failure like any other, not a download that runs for ever`() =
+        runBlocking {
+            download(6)
+            fake.json("GET", "/api/v1/items/21", """{"of":"another version"}""")
+            assertEquals(RunResult.Retry(DownloadError.UNREADABLE_ANSWER), a.downloads.run(21))
+            assertEquals(DownloadState.QUEUED, state(21))
+        }
+
+    @Test fun `a complete download whose files are damaged is fetched again, only what is missing`() =
+        runBlocking {
+            download(5)
+            a.downloads.run(20)
+            val dir = DownloadLayout.itemDir(filesDir, 1, 7, 20)
+            File(dir, "f2.mp3").writeBytes(ByteArray(0)) // what a phone that lost its power leaves
+            a.scheduler.scheduled.clear()
+            fake.requests.clear()
+
+            assertNull(a.downloads.manifest(20))
+
+            assertEquals(DownloadState.QUEUED, state(20))
+            assertEquals(listOf(Triple(1L, 7L, 20L)), a.scheduler.scheduled)
+            assertEquals(RunResult.Complete, a.downloads.run(20))
+            assertArrayEquals(track2, File(dir, "f2.mp3").readBytes())
+            assertEquals(0, fake.requests.count { it.url.encodedPath == "/api/v1/files/1/content" })
+            assertNotNull(a.downloads.manifest(20))
+        }
+
+    @Test fun `files whose download is gone are cleared at the next start, the others stay`() =
+        runBlocking {
+            download(6)
+            a.downloads.run(21)
+            val left = DownloadLayout.itemDir(filesDir, 1, 7, 99).apply { mkdirs() }
+            File(left, "f1.epub").writeText("a removal the app did not live to finish")
+            val other = DownloadLayout.itemDir(filesDir, 1, 8, 99).apply { mkdirs() }
+
+            a.downloads.repair()
+
+            assertFalse(left.exists())
+            assertTrue("another account's are its own", other.exists())
+            assertNotNull(a.downloads.bookFile(21))
+        }
+
+    @Test fun `a full phone is told from a network that fails`() {
+        val full = java.io.IOException("write failed", android.system.ErrnoException("write", android.system.OsConstants.ENOSPC))
+        assertTrue(java.io.IOException("copy", full).isNoSpace())
+        assertFalse(
+            java.io.IOException("write failed", android.system.ErrnoException("write", android.system.OsConstants.EPIPE)).isNoSpace(),
+        )
+        assertFalse(java.net.SocketTimeoutException().isNoSpace())
+    }
 
     @Test fun `progress is told by the clock, not for every piece that arrives`() =
         runBlocking {

@@ -22,7 +22,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 use crate::session::AuthUser;
-use crate::state::{AppState, sync_time, unix_now};
+use crate::state::{AppState, sync_since, sync_time, unix_now};
 use crate::works::{ContributorInfo, ItemKind};
 
 /// The biggest locator the server stores, as JSON text.
@@ -310,7 +310,7 @@ pub(crate) async fn list(
     }
     let server_time = sync_time();
     let resync = user.access.resync_needed(since);
-    let since = if resync { 0 } else { since };
+    let since = sync_since(since, resync);
     let rows = progress::changed_since(&state.db, &user.access, since).await?;
     Ok(Json(ProgressSync {
         server_time,

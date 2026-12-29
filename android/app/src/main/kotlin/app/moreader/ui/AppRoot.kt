@@ -123,7 +123,6 @@ import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.sync.MarkRefusal
-import app.moreader.data.sync.OutboxKinds
 import app.moreader.feature.comic.ComicClips
 import app.moreader.feature.comic.PageOutline
 import app.moreader.feature.reader.SelectionLookup
@@ -277,6 +276,16 @@ fun AppRoot(container: AppContainer) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     LogoImage(Modifier.height(120.dp))
                 }
+            }
+
+            SessionState.Unavailable -> {
+                val scope = rememberCoroutineScope()
+                MessageState(
+                    title = stringResource(R.string.data_unavailable_title),
+                    body = stringResource(R.string.data_unavailable_body),
+                    actionLabel = stringResource(R.string.retry),
+                    onAction = { scope.launch { container.sessions.restore() } },
+                )
             }
 
             is SessionState.SignedOut -> {
@@ -915,7 +924,8 @@ fun SignedInRoot(
         SignOutDialog(
             books = deps.account?.phoneBooks,
             onSignOut = { removePhoneBooks ->
-                scope.launch {
+                // Not in the screen's scope: a rotation between the two steps would leave the user signed in.
+                deps.saveScope.launch(Dispatchers.Main.immediate) {
                     if (removePhoneBooks) {
                         if (deps.playback.state.value.itemId
                                 ?.let(PhoneIds::isPhone) == true
@@ -1991,16 +2001,7 @@ private fun LibrariesRoute(
             factory =
                 viewModelFactory {
                     initializer {
-                        LibrariesViewModel(
-                            account.libraries,
-                            waiting = {
-                                account.db
-                                    .outbox()
-                                    .all(session.serverId, session.user.id)
-                                    .any { it.kind == OutboxKinds.LIBRARIES_PUT }
-                            },
-                            deps.onUnauthorized,
-                        )
+                        LibrariesViewModel(account.libraries, deps.onUnauthorized)
                     }
                 },
         )

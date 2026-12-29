@@ -42,41 +42,49 @@ class BookmarkRepository(
         itemId: Long,
         page: Int,
         pages: Int,
-    ): Boolean {
-        val existing = personal.bookmarks(ownerOf(itemId), itemId).firstOrNull { it.page == page }
-        if (existing != null) {
-            remove(existing.id)
-            return false
+    ): Boolean =
+        writer.together(wake = !PhoneIds.isPhone(itemId)) {
+            val existing = personal.bookmarks(ownerOf(itemId), itemId).firstOrNull { it.page == page }
+            if (existing != null) removed(existing) else added(itemId, page, pages)
+            existing == null
         }
+
+    private suspend fun added(
+        itemId: Long,
+        page: Int,
+        pages: Int,
+    ) {
         val id = newId()
         val now = clock()
         val locator = JsonObject(mapOf("type" to JsonPrimitive("comic"), "page" to JsonPrimitive(page), "pages" to JsonPrimitive(pages)))
         personal.upsertAnnotation(
             AnnotationEntity(ownerOf(itemId), id, itemId, "bookmark", locator.toString(), page, null, null, now, now, deleted = false),
         )
-        if (PhoneIds.isPhone(itemId)) return true
+        if (PhoneIds.isPhone(itemId)) return
         writer.queue(OutboxKinds.BOOKMARK_CREATE, BookmarkCreateOp.serializer(), BookmarkCreateOp(itemId, id, page, pages))
-        return true
     }
 
-    suspend fun remove(id: String) {
-        val row = rowOf(id) ?: return
+    suspend fun remove(id: String): Unit = writer.together { rowOf(id)?.let { removed(it) } }
+
+    private suspend fun removed(row: AnnotationEntity) {
         personal.upsertAnnotation(row.copy(deleted = true, updatedAt = clock()))
         if (row.serverId == PhoneIds.SERVER_ID) return
-        writer.queue(OutboxKinds.BOOKMARK_DELETE, BookmarkIdOp.serializer(), BookmarkIdOp(id))
+        writer.queue(OutboxKinds.BOOKMARK_DELETE, BookmarkIdOp.serializer(), BookmarkIdOp(row.id))
     }
 
     suspend fun setNote(
         id: String,
         note: String?,
-    ) {
-        val row = rowOf(id) ?: return
-        personal.upsertAnnotation(row.copy(note = note?.ifBlank { null }, updatedAt = clock()))
-        if (row.serverId == PhoneIds.SERVER_ID) return
-        writer.queue(
-            OutboxKinds.BOOKMARK_UPDATE,
-            BookmarkUpdateOp.serializer(),
-            BookmarkUpdateOp(id, JsonObject(mapOf("note" to (note?.ifBlank { null }?.let(::JsonPrimitive) ?: JsonNull)))),
-        )
+    ): Unit = writer.together {
+        rowOf(id)?.let { row ->
+            personal.upsertAnnotation(row.copy(note = note?.ifBlank { null }, updatedAt = clock()))
+            if (row.serverId != PhoneIds.SERVER_ID) {
+                writer.queue(
+                    OutboxKinds.BOOKMARK_UPDATE,
+                    BookmarkUpdateOp.serializer(),
+                    BookmarkUpdateOp(id, JsonObject(mapOf("note" to (note?.ifBlank { null }?.let(::JsonPrimitive) ?: JsonNull)))),
+                )
+            }
+        }
     }
 }

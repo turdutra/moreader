@@ -229,6 +229,30 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
   when the phone is next idle and charging; without one it compiles only what was used until then. The rules are written
   by hand; a profile recorded on a device with Macrobenchmark would be smaller and better.
 
+## Standing firm
+
+What keeps the app running and the user's data whole when something goes wrong, and is easy to undo by accident (audit of
+2026-12-29):
+
+- **A change is on the phone and queued, or neither.** Whatever writes Room and the outbox does it in
+  `SyncWriter.together`, which also reads the row it changes. The app can be killed between any two lines.
+- **A server's answer is old by the time it is stored.** Whether something of ours waits is asked in the transaction that
+  stores the answer, not before the request. A position that waits is never replaced, and a later one of this phone never
+  gives way to an earlier one (`ProgressStore`, `OutboxHandlers.putProgress`).
+- **The process that draws web views can go at any time.** Android takes it back when memory is short. A web view whose
+  client does not answer `onRenderProcessGone` then takes the app with it; Readium's do not, so the reader wraps them
+  (`feature/reader/web/WebViews.kt`) and builds the page again where it was. A new `WebView` needs an answer too.
+- **`appScope` survives an exception**, writes it to the crash reports and goes on. The collectors that live as long as the
+  app use `collectAll`: one value that fails must not be the last they see. This is a net, not a way to handle errors.
+- **`BadResponseException` is not an `IOException`.** A server of another version answers JSON the app cannot read; whoever
+  catches the one almost always wants the other.
+- **Settings files** come from `preferencesFile` (a damaged one starts over, it does not stop the app) and, but for the
+  token, through `ForgivingPreferences`.
+- **Signing out** takes the token first and the session last, and is finished at the next start if it was cut short. A
+  token that got lost is not a sign-out and costs nobody their data (`TokenStore.cleared`). What was asked for a login is
+  stored only while `SessionManager.isCurrent`.
+- **Lists are keyed by id**, and two rows with one id end the app: what comes in pages goes through `distinctBy`.
+
 ## Release build and signing
 
 `assembleRelease` runs R8 (minify + shrink resources) with `app/proguard-rules.pro` (kotlinx.serialization, Room,
@@ -302,6 +326,7 @@ Nothing is sent by itself: **Menu > Crash reports**, which is there only when th
 shares all of them as a text file, or deletes them. Signing out deletes them too.
 
 - **Exceptions** are written while the app dies: version, phone, screen (as `book/{id}`, never which book), memory, stack.
+  Those of background work do not end the app and are kept as `background-error`, once for each place in a run.
 - **Native crashes, "app not responding" and being killed while in use** (out of memory, for one) are read from Android at
   the next start (Android 11+; the stack of a native crash from Android 12). The memory dumps and log lines Android
   keeps with a native crash are left out: they can hold a token or a book's text.
@@ -437,8 +462,9 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 
 - **Token storage:** the session token is encrypted with AES-256-GCM using a non-exportable key in the Android
   Keystore, bound to its server id as associated data, and kept in a DataStore file. Never in plaintext, and
-  excluded from backups (`allowBackup=false` and data extraction rules). If the key is lost the app just treats
-  the session as ended.
+  excluded from backups (`allowBackup=false` and data extraction rules). If the Keystore cannot give the key, also after
+  two more tries, the app is signed out, but nothing is wiped: the next start tries again, and the same user who signs in
+  finds everything, unsent changes included. Another user finds nothing of it (`SessionManager.clearOthers`).
 - **Offline cache:** every page of works and every detail that arrives is written to Room. The stored page shows
   first and the server's replaces it; when the server is unreachable (`data/net/ServerAnswers.kt`, the one definition;
   `Reachability` remembers it and probes) the stored page stays (same title order, same words-must-all-match
@@ -456,7 +482,7 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
   stored in Room (`kind`, `payload_json`, `created_at`, `attempts`, `next_attempt_at`, and the login it belongs to),
   so it survives the process dying and an offline phone. `OutboxRunner` sends what is due in the background, retries a
   failure with a doubling backoff (15 s up to 15 min), and tries again at once when a network becomes available.
-  Rows go out only with the token of the login that queued them, are kept at most a month and 1000 per kind, and are
+  Rows go out only with the token of the login that queued them, are kept at most a month and 10,000 per kind, and are
   deleted when the login ends. The first kind is `listening` (below); positions and the rest of phase 7 come next.
 - **Theme:** Material 3 with a custom light and dark scheme, dynamic colour off. All colours are in
   `ui/theme/Color.kt`; swap them when `docs/brand/BRAND.md` lands.

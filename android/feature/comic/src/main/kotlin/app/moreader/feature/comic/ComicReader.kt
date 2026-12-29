@@ -195,7 +195,9 @@ private fun ReaderScaffold(
 ) {
     val count = pages.size
     // The page the reader is on (0-based). Survives rotation and a change of mode.
-    var current by rememberSaveable { mutableIntStateOf((startPage - 1).coerceIn(0, count - 1)) }
+    var kept by rememberSaveable { mutableIntStateOf((startPage - 1).coerceIn(0, count - 1)) }
+    // What was kept can be of a longer file: the comic may have been replaced since the app was closed.
+    val current = kept.coerceIn(0, count - 1)
     var chrome by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
@@ -205,8 +207,8 @@ private fun ReaderScaffold(
 
     val moved: (Int) -> Unit = { page ->
         val p = page.coerceIn(0, count - 1)
-        if (p != current) {
-            current = p
+        if (p != kept.coerceIn(0, count - 1)) {
+            kept = p
             latestPageChanged(p + 1, count)
         }
     }

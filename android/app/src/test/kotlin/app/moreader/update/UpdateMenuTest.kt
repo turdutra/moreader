@@ -47,10 +47,8 @@ class UpdateMenuTest {
     private val db = MoreaderDatabase.inMemory(context)
     private var checks = 0
 
-    @After fun tearDown() {
-        db.close()
-        fake.stop()
-    }
+    // The database is not closed: the library still loads in the background when a test ends, and the app never closes it.
+    @After fun tearDown() = fake.stop()
 
     private fun temporary(name: String) = File.createTempFile(name, ".preferences_pb").also { it.delete() }
 

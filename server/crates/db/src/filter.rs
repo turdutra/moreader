@@ -58,6 +58,9 @@ const MAX_NODES: usize = 100;
 const MAX_LIST: usize = 50;
 /// The longest string value, in characters.
 const MAX_TEXT: usize = 200;
+/// How many words all the `text` conditions of one filter may look for together: each is a look
+/// through every title and name.
+const MAX_WORDS: usize = 64;
 
 /// Why a filter was refused: where, and what is wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +215,20 @@ impl Filter {
     /// Check a filter that is already JSON.
     pub fn from_value(value: &Value) -> Result<Self, FilterError> {
         let mut nodes = 0;
-        parse_node(value, "", 0, &mut nodes)
+        let filter = parse_node(value, "", 0, &mut nodes)?;
+        let mut words = 0;
+        filter.walk(&mut |c| {
+            if let Cond::Text(text) = c {
+                words += crate::works::search_words(text).len();
+            }
+        });
+        if words > MAX_WORDS {
+            return err(
+                "",
+                format!("The filter looks for more than {MAX_WORDS} words."),
+            );
+        }
+        Ok(filter)
     }
 
     /// Write the filter as a boolean SQL expression over the `works` row aliased `w`, for
@@ -823,17 +839,18 @@ fn push_cond(qb: &mut QueryBuilder<Sqlite>, cond: &Cond, viewer: &Access) {
 }
 
 /// What the database knows about the things a filter points at: `in_collection` must be a folder
-/// (not a smart folder) the viewer owns or that is shared. Returns the first problem.
+/// (not a smart folder) the viewer owns or that is shared. The inner result is the first problem of
+/// the filter, the outer one a database that does not answer.
 pub async fn check_references(
     db: &crate::Db,
     viewer: &Access,
     filter: &Filter,
-) -> Result<(), FilterError> {
+) -> crate::Result<Result<(), FilterError>> {
     if filter.uses_match_state() && !viewer.may_identify() {
-        return err(
+        return Ok(err(
             "match_state",
             "Filtering by match state needs the permission to identify books.",
-        );
+        ));
     }
     for id in filter.collection_ids() {
         let row: Option<(String, i64, String)> = sqlx::query_as(
@@ -841,33 +858,29 @@ pub async fn check_references(
         )
         .bind(id)
         .fetch_optional(db.pool())
-        .await
-        .map_err(|e| FilterError {
-            path: String::new(),
-            message: format!("Cannot check the folder: {e}"),
-        })?;
+        .await?;
         match row {
             Some((kind, owner, visibility))
                 if owner == viewer.user_id || visibility == "shared" =>
             {
                 if kind == "smart" {
-                    return err(
+                    return Ok(err(
                         "in_collection",
                         format!(
                             "Folder {id} is a smart folder; only a normal folder can be used here."
                         ),
-                    );
+                    ));
                 }
             }
             _ => {
-                return err(
+                return Ok(err(
                     "in_collection",
                     format!("There is no folder {id} you can use."),
-                );
+                ));
             }
         }
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 #[cfg(test)]

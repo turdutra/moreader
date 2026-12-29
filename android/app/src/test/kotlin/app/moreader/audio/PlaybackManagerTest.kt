@@ -264,6 +264,50 @@ class PlaybackManagerTest {
         assertTrue(runBlocking { db.outbox().all(1, 7) }.any { it.dedupeKey == "progress:9" })
     }
 
+    @Test fun `another device's place in the book that was closed is not offered in the next one`() {
+        val store = useStore()
+        // A second book, never opened before.
+        fake.json(
+            "GET",
+            "/api/v1/items/10",
+            """{"id":10,"work_id":4,"work_title":"Emma","authors":[],"library_id":1,"kind":"audio","files_count":1,"missing":false}""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/items/10/files",
+            """[{"id":3,"path":"01.mp3","size":100,"missing":false,"content_type":"audio/mpeg","content_url":"/x","duration_s":900.0}]""",
+        )
+        fake.json("GET", "/api/v1/items/10/chapters", "[]")
+        fake.json("GET", "/api/v1/items/10/progress", "null")
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        // The other device moves the first book, and the answer that says so is slow.
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val answer = java.util.concurrent.CountDownLatch(1)
+        fake.on("GET", "/api/v1/items/9/progress") {
+            asked.countDown()
+            answer.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            app.moreader.support.FakeServer.jsonResponse(
+                """{"item_id":9,"locator":{"file_id":2,"position_s":300.0},"percent":80.0,"updated_at":20,"changed_at":20,""" +
+                    """"position_s":300.0,"device_id":3}""",
+            )
+        }
+        manager.seekTo(160.0)
+        await { asked.count == 0L }
+
+        manager.open(10, play = false)
+        await { manager.state.value.itemId == 10L && manager.state.value.status == PlayerStatus.Ready }
+        answer.countDown()
+        await { runBlocking { store.unsent(9) } && fake.requests.count { it.url.encodedPath == "/api/v1/items/9/progress" } >= 2 }
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+
+        assertEquals("nothing is offered in the second book", null, manager.state.value.serverPositionS)
+        assertTrue("the first book's place waits for its next opening", runBlocking { store.unsent(9) })
+    }
+
     @Test fun `a visit takes another device's later place as the one to go back to`() {
         useStore()
         elsewhere(300.0, updatedAt = 20)

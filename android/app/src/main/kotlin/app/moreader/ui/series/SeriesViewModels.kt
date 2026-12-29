@@ -63,6 +63,9 @@ class SeriesListViewModel(
 
     private var sort = SeriesSort()
 
+    /** How far into the server's list the pages have come: not the number shown, see [load]. */
+    private var fetched = 0
+
     private var includeHidden = false
 
     init {
@@ -136,7 +139,7 @@ class SeriesListViewModel(
                 total = if (reset) 0 else it.total,
             )
         }
-        val offset = if (reset) 0 else _state.value.items.size
+        val offset = if (reset) 0 else fetched
         val query = _state.value.query
             .trim()
             .ifEmpty { null }
@@ -148,8 +151,14 @@ class SeriesListViewModel(
                 if (stored != null) _state.update { it.copy(items = stored.items, total = stored.total) }
                 try {
                     val page = repository.page(offset, query, includeHidden = includeHidden, sort = sort)
+                    fetched = offset + page.items.size
                     _state.update {
-                        it.copy(items = it.items.take(offset) + page.items, total = page.total, loading = false)
+                        // The list moves between two pages (something was read or added): a series that comes again is
+                        // shown once, the grid cannot show two with one id. The total then counts what is shown.
+                        val before = if (offset == 0) emptyList() else it.items
+                        val items = (before + page.items).distinctBy { series -> series.id }
+                        val end = page.items.isEmpty() || fetched >= page.total
+                        it.copy(items = items, total = if (end) items.size.toLong() else page.total, loading = false)
                     }
                     retry.succeeded()
                     if (query == null) _serverLoads.tryEmit(Unit)

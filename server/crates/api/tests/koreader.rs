@@ -408,7 +408,7 @@ async fn positions_are_linked_to_library_files_by_their_koreader_hash() {
     assert_eq!(unlinked["file_id"], json!(null));
     assert_eq!(unlinked["work_id"], json!(null));
 
-    // EPUB and PDF files were hashed on demand; audio was not; the missing file is marked.
+    // EPUB and PDF files were hashed on demand; audio was not; the missing file waits.
     let db = f.lib.app.db();
     assert_eq!(
         db::kosync::file_md5(db, dune_files[0])
@@ -425,11 +425,8 @@ async fn positions_are_linked_to_library_files_by_their_koreader_hash() {
         Some(reference_partial_md5(&pseudo_random(10_000)).as_str())
     );
     assert_eq!(
-        db::kosync::file_md5(db, ghost_files[0])
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("")
+        db::kosync::file_md5(db, ghost_files[0]).await.unwrap(),
+        None
     );
     let audio_file = db::items::for_work(db, audio).await.unwrap()[0].id;
     let audio_file = db::items::files(db, audio_file).await.unwrap()[0].id;
@@ -586,11 +583,14 @@ impl Linked {
 async fn a_newer_web_row_is_not_overwritten_by_a_koreader_push() {
     let l = linked().await;
     let db = l.f.lib.app.db();
+    // A little ahead of the push below. (A row from the far future does not count as newer: the
+    // server's clock was wrong then.)
+    let soon = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64 + 30;
     let newer = db::progress::NewProgress {
         locator_json: r#"{"href":"c9.xhtml"}"#.into(),
         percent: 99.0,
         position_s: None,
-        updated_at: 9_000_000_000,
+        updated_at: soon,
         device_id: None,
     };
     db::progress::put(db, l.user_id().await, l.epub_item, &newer, 1)
@@ -679,4 +679,42 @@ async fn koreader_gets_its_own_position_for_an_epub_even_when_the_web_is_newer()
     assert_eq!(r.json["progress"], "/body/DocFragment[2]");
     assert_eq!(r.json["percentage"], 0.2);
     assert_eq!(r.json["device"], "Kobo Libra");
+}
+
+/// The folder of the library is not there for a while (its dataset is not mounted), and a file that
+/// can never be read comes first.
+#[tokio::test]
+async fn a_file_that_cannot_be_hashed_now_is_hashed_later() {
+    let f = Fixture::new().await;
+    let bytes = pseudo_random(50_000);
+    f.lib.write("Dune.epub", &bytes);
+    let ghost = f.lib.work("Ghost", "Nobody").await;
+    f.lib
+        .item(ghost, ItemKind::Epub, "Ghost.epub", &[("Ghost.epub", 1)])
+        .await;
+    let dune = f.lib.work("Dune", "Frank Herbert").await;
+    let (item, _) = f
+        .lib
+        .item(dune, ItemKind::Epub, "Dune.epub", &[("Dune.epub", 50_000)])
+        .await;
+    let document = reference_partial_md5(&bytes);
+    let linked = async || {
+        let r = f
+            .send(Req::get("/api/v1/koreader/progress").bearer(&f.lib.user))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        r.json[0]["item_id"].clone()
+    };
+
+    let (there, away) = (f.lib.dir.path(), f.lib.dir.path().with_extension("away"));
+    std::fs::rename(there, &away).unwrap();
+    f.put(&document, "/body/DocFragment[2]", 0.2).await;
+    assert_eq!(linked().await, json!(null));
+    // An empty folder in its place is the same.
+    std::fs::create_dir(there).unwrap();
+    assert_eq!(linked().await, json!(null));
+
+    std::fs::remove_dir(there).unwrap();
+    std::fs::rename(&away, there).unwrap();
+    assert_eq!(linked().await, item);
 }

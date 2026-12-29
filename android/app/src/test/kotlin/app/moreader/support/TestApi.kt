@@ -179,18 +179,26 @@ class InMemoryTokenStore : app.moreader.data.auth.TokenStore {
     val tokens = mutableMapOf<Long, String>()
     var failOnSave = false
 
+    /** The Keystore has lost the key, or does not answer now. */
+    var unreadable = false
+    private val cleared = mutableSetOf<Long>()
+
     override suspend fun save(
         serverId: Long,
         token: String,
     ) {
         if (failOnSave) throw java.security.GeneralSecurityException("keystore unavailable")
         tokens[serverId] = token
+        cleared -= serverId
     }
 
-    override suspend fun load(serverId: Long) = tokens[serverId]
+    override suspend fun load(serverId: Long) = tokens[serverId].takeUnless { unreadable }
+
+    override suspend fun cleared(serverId: Long) = serverId in cleared
 
     override suspend fun clear(serverId: Long) {
         tokens.remove(serverId)
+        cleared += serverId
     }
 
     override suspend fun clearAll() = tokens.clear()

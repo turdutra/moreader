@@ -13,10 +13,20 @@ data class PageInfo(
     val isLandscape: Boolean
         get() = width != null && height != null && width > height
 
-    /** Width over height, if both are known and positive. */
+    /** Width over height, if both are known and positive (see [shapeOf]). */
     val aspectRatio: Float?
-        get() = if (width != null && height != null && width > 0 && height > 0) width.toFloat() / height else null
+        get() = if (width != null && height != null) shapeOf(width, height) else null
 }
+
+/** No page is more than this many times as long as it is wide, or the other way round, as far as the layout goes. */
+private const val MAX_SHAPE = 100f
+
+/**
+ * Width over height of an image, null when it has none. Kept within reason: an image one pixel wide and thousands high,
+ * drawn as wide as the screen, would be longer than Compose can lay out, and that ends the app.
+ */
+internal fun shapeOf(width: Int, height: Int): Float? =
+    if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(1 / MAX_SHAPE, MAX_SHAPE) else null
 
 /**
  * Where the reader gets its pages from. The module has no networking: the app implements this over

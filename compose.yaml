@@ -66,7 +66,7 @@ services:
       # MOREADER_APP_PASSWORD_MAX_IDLE_DAYS: "365"
       # Library folders, created at startup if they are not libraries yet (safe to keep set):
       # comma-separated Name=/path, optionally Name=/path|ebooks (or audiobooks, mixed). The paths
-      # are the container paths of the volumes below. The server stops if one does not exist.
+      # are the container paths of the volumes below. The server stops if a new one does not exist.
       # You can also manage libraries in the web UI / API (admin) instead.
       MOREADER_LIBRARIES: "Books=/books|ebooks,Audiobooks=/audiobooks|audiobooks"
       # Every library is scanned at startup and then every this many minutes (default 360 = 6 h;

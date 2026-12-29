@@ -68,6 +68,10 @@ pub async fn get(db: &Db, user_id: i64, item_id: i64) -> Result<Option<Progress>
 /// Store a position unless the stored one is newer (`updated_at` strictly greater): then the
 /// stored row comes back as [`PutOutcome::Stale`]. An equal `updated_at` is accepted, so a client
 /// can save twice within one second. The check and the write are one statement.
+///
+/// A stored time in the future is of a time when the server's clock was wrong (no caller stores a
+/// later time than its own): it does not hold anything back, or the book would stay where it is
+/// until that day.
 /// `now` is stored in `changed_at`. Fails with a foreign key error if the item does not exist.
 pub async fn put(
     db: &Db,
@@ -87,7 +91,7 @@ pub async fn put(
              updated_at   = excluded.updated_at,
              changed_at   = excluded.changed_at,
              device_id    = excluded.device_id
-         WHERE excluded.updated_at >= progress.updated_at
+         WHERE excluded.updated_at >= progress.updated_at OR progress.updated_at > ?7 + 60
          RETURNING *",
     )
     .bind(user_id)
@@ -98,8 +102,9 @@ pub async fn put(
     .bind(new.updated_at)
     .bind(now)
     .bind(new.device_id)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     if let Some(row) = stored {
         return Ok(PutOutcome::Stored(row));
     }
@@ -283,8 +288,9 @@ pub async fn add_listening(
     .bind(new.seconds)
     .bind(new.device_id)
     .bind(&new.client_id)
-    .fetch_optional(db.pool())
-    .await?;
+    .fetch_all(db.pool())
+    .await?
+    .pop();
     if let Some(row) = inserted {
         return Ok((row, true));
     }
