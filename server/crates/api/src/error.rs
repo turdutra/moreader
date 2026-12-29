@@ -213,13 +213,15 @@ impl IntoResponse for ApiError {
 pub(crate) async fn catch_panics(request: Request, next: axum::middleware::Next) -> Response {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::task::Poll;
-    let route = format!("{} {}", request.method(), request.uri().path());
+    let (method, uri) = (request.method().clone(), request.uri().clone());
     let mut handler = std::pin::pin!(next.run(request));
     std::future::poll_fn(move |cx| {
         // What a handler shares outlives it either way: its locks are taken through poisoning.
         match catch_unwind(AssertUnwindSafe(|| handler.as_mut().poll(cx))) {
             Ok(poll) => poll,
-            Err(_) => Poll::Ready(ApiError::internal(format!("{route} panicked")).into_response()),
+            Err(_) => Poll::Ready({
+                ApiError::internal(format!("{method} {} panicked", uri.path())).into_response()
+            }),
         }
     })
     .await
