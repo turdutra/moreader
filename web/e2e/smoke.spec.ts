@@ -1216,39 +1216,68 @@ test('a filter (EPUB and "raven"): live count, saved as a smart folder, opened',
 	);
 });
 
-test('the Series and Folders views narrow with the filter', async () => {
+test('series among the books, and the Folders view narrows with the filter', async () => {
 	const books = await listTitles(page.request);
 	const audio = books.find((w) => w.id === ids.audioWork)!;
-	for (const [n, id] of [ids.aliceWork, audio.id].entries()) {
+	const setSeries = async (id: number, series: { name: string; index: number } | null) => {
 		const edited = await page.request.patch(`/api/v1/works/${id}`, {
 			headers: CSRF,
-			data: { series: { name: 'E2E Saga', index: n + 1 } }
+			data: { series }
 		});
 		expect(edited.status(), await edited.text()).toBe(200);
-	}
-
-	await page.goto('/?view=books');
-	await page.getByRole('link', { name: 'Series', exact: true }).click();
-	const series = page.getByTestId('series-grid').getByRole('link', { name: /E2E Saga/ });
-	await expect(series).toContainText('2 books');
-	// The server counts and lists them: the books themselves are not read for it.
-	let asked = 0;
-	const count = (request: { url(): string }) => {
-		// (the dialog counts the books to review: one row at most)
-		if (request.url().includes('/api/v1/works?') && !request.url().includes('limit=1')) asked += 1;
 	};
-	page.on('request', count);
+	const pair = [ids.aliceWork, audio.id];
+	for (const [n, id] of pair.entries()) await setSeries(id, { name: 'E2E Saga', index: n + 1 });
+
+	// Two books of a series are one card; the count is still of books.
+	await page.goto('/?view=books');
+	const cards = page.getByTestId('work-card');
+	const series = page.getByTestId('series-card').filter({ hasText: 'E2E Saga' });
+	await expect(series).toContainText('2 books');
+	await expect(series.getByRole('link', { name: /E2E Saga Series, 2 books/ })).toBeVisible();
+	await expect(cards).toHaveCount(books.length - 2);
+	await expect(page.getByRole('status').filter({ hasText: /^\d+ books$/ })).toHaveText(
+		`${books.length} books`
+	);
+
+	// Selecting the card selects its books, and "Select all" counts books.
+	await moreAction(page, 'Select');
+	const selected = page.getByRole('region', { name: 'Selection' }).getByRole('status');
+	const tick = series.getByRole('checkbox', { name: 'Select E2E Saga' });
+	await tick.check();
+	await expect(selected).toHaveText('2 selected');
+	await tick.uncheck();
+	await expect(selected).toHaveText('0 selected');
+	await moreAction(page, `Select all (${books.length})`);
+	await expect(selected).toHaveText(`${books.length} selected`);
+	await expect(tick).toBeChecked();
+	await page.getByRole('button', { name: 'Done selecting' }).click();
+
+	// A series of which one book matches is that book.
 	await filterBy(page, { Audiobook: true });
-	await expect(page).toHaveURL(/view=series&format=audio/);
-	await expect(series).toContainText('1 of 2 as audiobook');
+	await expect(page).toHaveURL(/format=audio/);
+	await expect(cards.filter({ hasText: audio.title })).toHaveCount(1);
+	await expect(series).toHaveCount(0);
+	await filterBy(page, { EPUB: true });
+	await expect(series).toContainText('2 of 2 match');
+	// The name of the series finds it, and the card carries the filter to its page.
 	await page.getByRole('searchbox').fill('Saga');
 	await expect(page).toHaveURL(/q=Saga/);
-	await expect(series).toContainText('1 of 2 as audiobook');
-	page.off('request', count);
-	expect(asked).toBe(0);
-	await series.click();
+	await expect(cards).toHaveCount(0);
+	await series.getByRole('link').click();
 	await expect(page.getByTestId('applied-chips')).toContainText('Audiobook');
 	await expect(page.getByRole('heading', { name: 'E2E Saga', level: 1 })).toBeVisible();
+	await page.goBack();
+	await expect(series).toBeVisible();
+	await page.getByTestId('active-filters').getByRole('button', { name: 'Clear' }).click();
+
+	// Old addresses of the Series view open Books.
+	await page.goto('/?view=series&sort=name&q=Saga');
+	await expect(page).toHaveURL(/\/\?q=Saga&sort=title$/);
+	await expect(series).toBeVisible();
+	await page.goto('/series');
+	await expect(page).toHaveURL(/\/$/);
+	await expect(series).toBeVisible();
 
 	// Folders keep every folder; one without a match is greyed, a smart folder shows its rules.
 	await page.goto('/?view=folders');
@@ -1264,6 +1293,10 @@ test('the Series and Folders views narrow with the filter', async () => {
 	await expect(page).toHaveURL(/\/\?format=audio$/);
 	await page.getByTestId('active-filters').getByRole('button', { name: 'Clear' }).click();
 	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByTestId('work-card')).toHaveCount(books.length - 2);
+	// Later tests count one card per book.
+	for (const id of pair) await setSeries(id, null);
+	await page.reload();
 	await expect(page.getByTestId('work-card')).toHaveCount(books.length);
 });
 
@@ -1476,7 +1509,7 @@ test('the next person to sign in on the same browser gets none of my filters', a
 	await expect(on).toHaveURL(/format=pdf/);
 	// The session ends under the page: the way back keeps no filter.
 	await shared.clearCookies();
-	await on.getByRole('link', { name: 'Series', exact: true }).click();
+	await on.getByRole('link', { name: 'Folders', exact: true }).click();
 	await expect(on).toHaveURL(/\/login/);
 	expect(decodeURIComponent(on.url())).not.toContain('format=');
 	await on.getByLabel('Username').fill(name);

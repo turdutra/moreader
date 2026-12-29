@@ -1,5 +1,5 @@
-// The books the filters match inside one series or folder (their pages). The counts of the Series and
-// Folders views come from the server.
+// The books the filters match inside one series or folder (their pages). The counts of the series
+// cards and the Folders view come from the server.
 import type { CollectionInfo } from '../api/organise';
 import { listWorks, type WorkSummary } from '../api/works';
 import { api, type Api } from '../api/client';

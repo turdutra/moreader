@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	SERIES_SORTS,
-	WORK_SORTS,
-	arrow,
-	chooseSort,
-	effectiveSort,
-	parseSort,
-	sortText
-} from './sort';
+import { WORK_SORTS, arrow, chooseSort, effectiveSort, parseSort, sortText } from './sort';
 
 const sort = (value: string) => parseSort(value, WORK_SORTS)!;
 
@@ -15,7 +7,6 @@ describe('library sort', () => {
 	it('reads a field and its direction', () => {
 		expect(sort('-added')).toEqual({ field: 'added', reversed: true });
 		expect(parseSort('name', WORK_SORTS)).toBeNull();
-		expect(parseSort('author', SERIES_SORTS)).toBeNull();
 		expect(parseSort('price', WORK_SORTS)).toBeNull();
 	});
 

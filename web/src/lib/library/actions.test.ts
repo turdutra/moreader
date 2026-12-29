@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApi } from '../api/client';
-import { addMany, hideMany, selectAll, sum, unhideMany, worksOf } from './actions';
+import { addMany, hideMany, selectAll, sum, unhideMany } from './actions';
 import { Selection } from './selection.svelte';
 
 type Call = { path: string; body: unknown };
@@ -34,47 +34,26 @@ describe('selectAll', () => {
 		selection.pick(5000, true);
 		const done = await selectAll(
 			selection,
-			'books',
 			{ q: 'dune', sort: '-added', includeHidden: true },
 			() => true,
 			server.client
 		);
 		expect(done).toBe('ok');
 		expect(selection.ids.size).toBe(many.length + 1);
-		expect(server.calls[0].path).toBe('/api/v1/works/ids?q=dune&sort=-added&include_hidden=true');
+		expect(server.calls[0].path).toBe('/api/v1/library/ids?q=dune&sort=-added&include_hidden=true');
 	});
 
-	it('asks for series in the series view, and says when not all fit', async () => {
+	it('says when not all fit', async () => {
 		const server = fake(() => ({ total: 12_000, ids: [3, 4] }));
 		const selection = new Selection();
-		expect(await selectAll(selection, 'series', {}, () => true, server.client)).toBe('limit');
-		expect(server.calls[0].path).toBe('/api/v1/series/ids');
+		expect(await selectAll(selection, {}, () => true, server.client)).toBe('limit');
 	});
 
 	it('drops the answer of a search that has changed', async () => {
 		const server = fake(() => ({ total: 1, ids: [1] }));
 		const selection = new Selection();
-		expect(await selectAll(selection, 'books', {}, () => false, server.client)).toBe('stale');
+		expect(await selectAll(selection, {}, () => false, server.client)).toBe('stale');
 		expect(selection.active).toBe(false);
-	});
-});
-
-describe('worksOf', () => {
-	it('turns series into all their works, 500 series at a time', async () => {
-		const server = fake((_, n) => ({ ids: [n * 10, n * 10 + 1] }));
-		const series = Array.from({ length: 501 }, (_, i) => i + 1);
-		expect(await worksOf('series', series, false, server.client)).toEqual([10, 11, 20, 21]);
-		expect(server.calls.map((c) => c.path)).toEqual([
-			'/api/v1/series/works',
-			'/api/v1/series/works'
-		]);
-		expect(server.calls[1].body).toEqual({ series_ids: [501], include_hidden: false });
-	});
-
-	it('leaves books as they are, without asking', async () => {
-		const server = fake(() => ({}));
-		expect(await worksOf('books', [2, 1], false, server.client)).toEqual([2, 1]);
-		expect(server.calls).toEqual([]);
 	});
 });
 

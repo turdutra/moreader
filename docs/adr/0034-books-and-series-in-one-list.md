@@ -1,6 +1,6 @@
 # 0034: Books and series in one list
 
-Status: accepted (2026-12-29; the owner asked for it). Server built; web and Android not yet.
+Status: accepted (2026-12-29; the owner asked for it). Server and web built; Android not yet.
 
 ## Context
 The Library of ADR 0023 has a "Series" view next to "Books". Its books are the same books, listed a second way, with
@@ -24,6 +24,9 @@ So a series of one book is a plain book, and a search or filter that leaves one 
   order, for "select all" (ADR 0028). Same shape and cap as `GET /api/v1/works/ids`.
 - On these two routes only, a word of `q` may also be in the name of the book's series.
 - `GET /api/v1/info` says `features.library_entries`.
+
+**Selecting** (ADR 0028). Selecting a series card selects its matching books, and every count is of books. This
+replaces "a series means all its volumes the user may see".
 
 **Order of a series among the books.** It takes one value from its matching books only:
 

@@ -42,13 +42,13 @@ describe('Chips', () => {
 });
 
 describe('LibraryTabs', () => {
-	const hrefs = { books: '/?q=one', series: '/?view=series&kind=audio', folders: '/?view=folders' };
+	const hrefs = { books: '/?q=one', folders: '/?view=folders&kind=audio' };
 
 	it('marks the open view and links each one with what it had last', () => {
-		const html = render(LibraryTabs, { props: { active: 'series', hrefs } }).body;
+		const html = render(LibraryTabs, { props: { active: 'folders', hrefs } }).body;
 		expect(html).toContain('href="/?q=one"');
-		expect(html).toContain('href="/?view=folders"');
-		expect(html).toMatch(/href="\/\?view=series&amp;kind=audio" aria-current="page"/);
+		expect(html).toMatch(/href="\/\?view=folders&amp;kind=audio" aria-current="page"/);
+		expect(html.match(/<a /g)).toHaveLength(2);
 	});
 
 	it('leaves Folders out on a server without them', () => {

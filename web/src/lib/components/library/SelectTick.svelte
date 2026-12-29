@@ -7,21 +7,27 @@
 		label: string;
 		selected: boolean;
 		always: boolean;
+		/** Some of what the card stands for is selected. */
+		partial?: boolean;
 		onpick: (on: boolean, range: boolean) => void;
 	}
 
-	let { label, selected, always, onpick }: Props = $props();
+	let { label, selected, always, partial = false, onpick }: Props = $props();
 </script>
 
-<label class={['tick', { always: always || selected }]}>
+<label class={['tick', { always: always || selected || partial }]}>
 	<input
 		type="checkbox"
 		checked={selected}
+		indeterminate={partial}
 		onclick={(e) => {
 			const box = e.currentTarget;
 			onpick(box.checked, e.shiftKey);
 			// A full selection does not take it: the box must not say it did.
-			queueMicrotask(() => (box.checked = selected));
+			queueMicrotask(() => {
+				box.checked = selected;
+				box.indeterminate = partial;
+			});
 		}}
 	/>
 	<span class="visually-hidden">{label}</span>
