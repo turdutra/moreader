@@ -21,7 +21,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
 use crate::resize;
-use crate::serve::{ResolveError, ServeOptions, open_in_root, serve_file};
+use crate::serve::{ResolveError, ServeOptions, open_in_root, open_in_root_blocking, serve_file};
 use crate::session::AuthUser;
 use crate::state::AppState;
 
@@ -166,6 +166,21 @@ fn mtime(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// The thumbnail of `cover`, if there is one at least as new as the cover. Blocking. Almost every
+/// request ends here: it does not wait behind the decodes of others, and takes one trip to the
+/// blocking threads for the two files.
+fn ready_thumbnail(
+    config_dir: &Path,
+    cover: &Cover,
+) -> Result<Option<std::fs::File>, ResolveError> {
+    let modified = |file: &std::fs::File| file.metadata().and_then(|m| m.modified()).ok();
+    let original = open_in_root_blocking(config_dir, &cover.path)?;
+    let thumb = open_in_root_blocking(config_dir, &covers::thumbnail_relative(cover.work_id));
+    Ok(thumb.ok().filter(
+        |thumb| matches!((modified(thumb), modified(&original)), (Some(t), Some(o)) if t >= o),
+    ))
+}
+
 /// Make sure the thumbnail of `cover` exists and is up to date. Returns false if it could not be
 /// made (the caller serves the original).
 async fn ensure_thumbnail(state: &AppState, cover: &Cover, original: tokio::fs::File) -> bool {
@@ -174,13 +189,6 @@ async fn ensure_thumbnail(state: &AppState, cover: &Cover, original: tokio::fs::
     let failed = covers::thumbnail_failed_path(config_dir, cover.work_id);
     let original_path = config_dir.join(&cover.path);
     let original = original.into_std().await;
-    // A thumbnail that is there does not wait behind the decodes of others.
-    if let (Some(thumb), Ok(modified)) =
-        (mtime(&dest), original.metadata().and_then(|m| m.modified()))
-        && thumb >= modified
-    {
-        return true;
-    }
     // At most a couple of decodes at once: a grid of covers asks for dozens together.
     let Ok(permit) = Arc::clone(&state.thumbnail_gate).acquire_owned().await else {
         return false;
@@ -275,6 +283,14 @@ pub(crate) async fn serve_cover(
     };
 
     if matches!(size, CoverSize::Thumb) {
+        let (dir, wanted) = (config_dir.to_owned(), cover.clone());
+        let ready = tokio::task::spawn_blocking(move || ready_thumbnail(&dir, &wanted))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(original_error)?;
+        if let Some(thumb) = ready {
+            return serve(tokio::fs::File::from_std(thumb), "image/jpeg").await;
+        }
         let original = open(cover.path.clone()).await.map_err(original_error)?;
         if ensure_thumbnail(state, &cover, original).await {
             match open(covers::thumbnail_relative(work_id)).await {

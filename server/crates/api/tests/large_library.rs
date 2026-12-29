@@ -358,6 +358,39 @@ async fn timings() {
             size / 1000
         );
     }
+    // The covers of a grid, all asked for at once as a browser does; the thumbnails are there.
+    let shown = [13, 23, 33, 43, 53];
+    let covers = app.config.path().join("covers");
+    std::fs::create_dir_all(&covers).unwrap();
+    for work in shown {
+        let cover = image::RgbImage::from_fn(600, 900, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, (x * y % 239) as u8])
+        });
+        cover.save(covers.join(format!("{work}.jpg"))).unwrap();
+        let first = app
+            .send(Req::get(&format!("/api/v1/works/{work}/cover?size=thumb")).bearer(&reader))
+            .await;
+        assert_eq!(first.status, 200, "{work}: {:?}", first.json);
+    }
+    let mut times = Vec::new();
+    for _ in 0..rounds {
+        let start = Instant::now();
+        let mut grid = tokio::task::JoinSet::new();
+        for i in 0..60 {
+            let request = Req::get(&format!(
+                "/api/v1/works/{}/cover?size=thumb",
+                shown[i % shown.len()]
+            ))
+            .bearer(&reader);
+            grid.spawn(app.answer(request));
+        }
+        let bytes: usize = grid.join_all().await.iter().sum();
+        times.push((start.elapsed(), bytes));
+    }
+    times.sort();
+    let (time, bytes) = times[times.len() / 2];
+    println!("| 60 covers at once | {} | | {} |", ms(time), bytes / 1000);
+
     for (name, uri) in feeds {
         if !name.contains(&only) {
             continue;
