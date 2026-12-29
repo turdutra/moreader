@@ -10,6 +10,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use utoipa::ToSchema;
 
+/// What a client is told to wait when the database did not answer in time.
+const DATABASE_RETRY_SECS: u64 = 5;
+
 /// The body of every error response.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
@@ -158,6 +161,21 @@ impl From<db::Error> for ApiError {
         match e {
             db::Error::Conflict => Self::conflict("conflict", "That already exists."),
             db::Error::Invalid(message) => Self::bad_request("invalid_request", message),
+            e if e.cannot_write() => {
+                tracing::error!(
+                    cause = %e,
+                    "the database cannot be written: is the disk of the config folder full or read-only?"
+                );
+                Self::new(
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    "storage_unavailable",
+                    "The server cannot save anything now: its disk is full or read-only.",
+                )
+            }
+            e if e.is_busy() => {
+                tracing::warn!(cause = %e, "the database was busy for too long");
+                Self::busy(DATABASE_RETRY_SECS)
+            }
             other => Self::internal(other),
         }
     }
@@ -187,6 +205,24 @@ impl IntoResponse for ApiError {
         }
         response
     }
+}
+
+/// Answer with a 500 when a handler panics, instead of closing the connection without a word
+/// (which a client takes for a server it cannot reach, and tries again). The panic itself is
+/// written to the log by its hook.
+pub(crate) async fn catch_panics(request: Request, next: axum::middleware::Next) -> Response {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::task::Poll;
+    let route = format!("{} {}", request.method(), request.uri().path());
+    let mut handler = std::pin::pin!(next.run(request));
+    std::future::poll_fn(move |cx| {
+        // What a handler shares outlives it either way: its locks are taken through poisoning.
+        match catch_unwind(AssertUnwindSafe(|| handler.as_mut().poll(cx))) {
+            Ok(poll) => poll,
+            Err(_) => Poll::Ready(ApiError::internal(format!("{route} panicked")).into_response()),
+        }
+    })
+    .await
 }
 
 /// `axum::Json` whose rejection (bad JSON, wrong content type) uses [`ApiError`], so even
@@ -255,5 +291,38 @@ where
             .map_err(|rejection| {
                 ApiError::new(rejection.status(), "invalid_request", rejection.body_text())
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::routing::get;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_handler_that_panics_answers_500_and_the_next_request_is_served() {
+        async fn broken() -> &'static str {
+            tokio::task::yield_now().await;
+            panic!("on purpose")
+        }
+        let app = Router::new()
+            .route("/broken", get(broken))
+            .route("/fine", get(|| async { "ok" }))
+            .layer(axum::middleware::from_fn(catch_panics));
+        let ask = async |uri: &str| {
+            let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            app.clone().oneshot(request).await.unwrap()
+        };
+        let r = ask("/broken").await;
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = to_bytes(r.into_body(), 10_000).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "internal");
+        assert!(!body.to_string().contains("on purpose"), "{body}");
+        assert_eq!(ask("/fine").await.status(), StatusCode::OK);
     }
 }

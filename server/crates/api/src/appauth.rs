@@ -212,8 +212,10 @@ pub(crate) async fn authenticate(
             if password
                 .last_used
                 .is_none_or(|used| now.saturating_sub(used) >= touch)
+                // Only a note, as for a session.
+                && let Err(e) = app_passwords::touch(&state.db, password.id, now).await
             {
-                app_passwords::touch(&state.db, password.id, now).await?;
+                tracing::warn!(error = %e, "cannot note when an app password was last used");
             }
             let access = db::access::for_user(&state.db, &user).await?;
             Ok(AppUser {

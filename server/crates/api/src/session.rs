@@ -173,15 +173,19 @@ where
         let now = unix_now();
         let idle = i64::try_from(config.session_idle.as_secs()).unwrap_or(i64::MAX);
         if now.saturating_sub(device.last_seen) > idle {
-            devices::delete(db, device.id).await?;
+            // Its row goes now, or with the daily clean-up.
+            let _ = devices::delete(db, device.id).await;
             return Err(ApiError::unauthorized());
         }
         let user = users::find_by_id(db, device.user_id)
             .await?
             .ok_or_else(ApiError::unauthorized)?;
         let touch = i64::try_from(config.touch_interval.as_secs()).unwrap_or(i64::MAX);
-        if now.saturating_sub(device.last_seen) >= touch {
-            devices::touch(db, device.id, now).await?;
+        // Only a note: a server that cannot write now (a full disk) still lets people read.
+        if now.saturating_sub(device.last_seen) >= touch
+            && let Err(e) = devices::touch(db, device.id, now).await
+        {
+            tracing::warn!(error = %e, "cannot note when a session was last used");
         }
 
         let access = db::access::for_user(db, &user).await?;
