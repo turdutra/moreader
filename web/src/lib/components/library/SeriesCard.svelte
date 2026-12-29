@@ -5,6 +5,7 @@
 	import { seriesCoverWorkId, type SeriesSummary } from '../../api/comics';
 	import { t } from '../../i18n/index.svelte';
 	import Cover from '../Cover.svelte';
+	import KindBadge from '../KindBadge.svelte';
 	import SelectTick from './SelectTick.svelte';
 
 	interface Props {
@@ -45,6 +46,7 @@
 			<!-- The space is in the expression: Svelte trims it from the markup. -->
 			<span class="visually-hidden">{`${t('common.seriesOne')}, `}</span>{count}
 		</span>
+		{#if series.kinds?.length}<KindBadge kinds={series.kinds} />{/if}
 	</a>
 	{#if onpick}
 		<SelectTick

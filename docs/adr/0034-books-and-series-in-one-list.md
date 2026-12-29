@@ -25,6 +25,9 @@ So a series of one book is a plain book, and a search or filter that leaves one 
 - On these two routes only, a word of `q` may also be in the name of the book's series.
 - `GET /api/v1/info` says `features.library_entries`.
 
+**A series card says its formats** (`SeriesSummary.kinds`) in the words of a book card: ebook, audiobook, comic. They are
+those of all its books the viewer may see, like the count of books.
+
 **Selecting** (ADR 0028). Selecting a series card selects its matching books, and every count is of books. This
 replaces "a series means all its volumes the user may see".
 

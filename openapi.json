@@ -16086,6 +16086,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            },
+            "description": "The formats of its works, each once, whether or not they match. Absent from older servers."
+          },
           "matching_count": {
             "type": "integer",
             "format": "int64",
