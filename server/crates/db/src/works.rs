@@ -911,8 +911,9 @@ fn push_order(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, sort: Sort) {
 pub(crate) const BROWSE: &str = "works w INDEXED BY works_browse";
 
 /// What the works of a list are read from: [`BROWSE`], or by id when only a few are asked for.
-fn source(extra: &Extra) -> &'static str {
-    let few = extra.ids.is_some()
+fn source(filter: &WorkFilter, extra: &Extra) -> &'static str {
+    let few = filter.hidden_only
+        || extra.ids.is_some()
         || extra.author_id.is_some()
         || extra.series_id.is_some()
         || extra.collection_id.is_some();
@@ -925,7 +926,7 @@ fn count_query(
     filter: &WorkFilter,
     extra: &Extra,
 ) -> sqlx::QueryBuilder<sqlx::Sqlite> {
-    let mut qb = sqlx::QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", source(extra)));
+    let mut qb = sqlx::QueryBuilder::new(format!("SELECT COUNT(*) FROM {}", source(filter, extra)));
     push_filters(&mut qb, access, filter, extra);
     qb
 }
@@ -939,7 +940,7 @@ fn ids_query(
     offset: i64,
 ) -> sqlx::QueryBuilder<sqlx::Sqlite> {
     let sort = filter.sort.unwrap_or_default();
-    let mut qb = sqlx::QueryBuilder::new(format!("SELECT w.id FROM {}", source(extra)));
+    let mut qb = sqlx::QueryBuilder::new(format!("SELECT w.id FROM {}", source(filter, extra)));
     push_order_join(&mut qb, access, extra, sort);
     push_filters(&mut qb, access, filter, extra);
     push_order(&mut qb, sort);
@@ -1262,10 +1263,11 @@ pub(crate) mod plan_tests {
                 let count = plan(&db, count_query(&access, filter, &extra).sql().as_str()).await;
                 for plan in [&page, &count] {
                     assert_no_scans(plan, &what);
-                    assert!(browses(plan), "{what}: {plan:#?}");
+                    // What the user hid is found by id.
+                    assert!(filter.hidden_only || browses(plan), "{what}: {plan:#?}");
                 }
                 // The default order is that of the index: a page stops where it is full.
-                if filter.sort.is_none_or(|s| s.key == SortKey::Title) {
+                if filter.sort.is_none_or(|s| s.key == SortKey::Title) && !filter.hidden_only {
                     assert!(
                         !page
                             .iter()
