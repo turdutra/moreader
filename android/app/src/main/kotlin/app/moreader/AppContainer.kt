@@ -272,7 +272,10 @@ class AppContainer(
             onFolderCreated = folders::onCreated,
             journal = db.journal(),
             onProgressSent = progress::onSent,
+            transaction = ::inTransaction,
         ).all()
+
+    private suspend fun inTransaction(block: suspend () -> Unit) = database.withTransaction { block() }
 
     // ---- the signed-in account's offline services (phase 7, ADR 0015) ----
 
@@ -343,7 +346,9 @@ class AppContainer(
     private fun buildAccount(session: ActiveSession): AccountServices {
         val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
         val writer =
-            SyncWriter(outbox, session.serverId, session.user.id, kickIn = { outboxRunner.kickIn(it) }) { outboxRunner.kick() }
+            SyncWriter(outbox, session.serverId, session.user.id, kickIn = { outboxRunner.kickIn(it) }, transaction = ::inTransaction) {
+                outboxRunner.kick()
+            }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
         val downloads =
@@ -425,16 +430,8 @@ class AppContainer(
                     onUnauthorized = onUnauthorized,
                 ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
-            hidden = HiddenRepository(database.personal(), writer, transaction = { database.withTransaction { it() } }),
-            folders =
-                FolderRepository(
-                    database.personal(),
-                    database.library(),
-                    writer,
-                    api,
-                    mappers,
-                    transaction = { database.withTransaction { it() } },
-                ),
+            hidden = HiddenRepository(database.personal(), writer),
+            folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
             bookmarks = BookmarkRepository(database.personal(), writer),
             downloads = downloads,
             finished = finished,

@@ -15,7 +15,6 @@ typealias Transaction = suspend (suspend () -> Unit) -> Unit
 class HiddenRepository(
     private val personal: PersonalDao,
     private val writer: SyncWriter,
-    private val transaction: Transaction = { it() },
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     private val serverId get() = writer.serverId
@@ -43,20 +42,24 @@ class HiddenRepository(
 
     suspend fun hiddenIds(): Set<Long> = personal.hiddenIds(serverId).toSet()
 
-    suspend fun hide(workId: Long) {
-        val now = clock()
-        val current = personal.hidden(serverId, workId)
-        if (current != null && !current.deleted) return
-        personal.upsertHidden(HiddenWorkEntity(serverId, workId, current?.createdAt ?: now, now, deleted = false))
-        writer.queue(OutboxKinds.HIDDEN_ADD, WorkOp.serializer(), WorkOp(workId), dedupeKey = "hidden:$workId")
-    }
+    suspend fun hide(workId: Long): Unit =
+        writer.together {
+            val now = clock()
+            val current = personal.hidden(serverId, workId)
+            if (current == null || current.deleted) {
+                personal.upsertHidden(HiddenWorkEntity(serverId, workId, current?.createdAt ?: now, now, deleted = false))
+                writer.queue(OutboxKinds.HIDDEN_ADD, WorkOp.serializer(), WorkOp(workId), dedupeKey = "hidden:$workId")
+            }
+        }
 
-    suspend fun unhide(workId: Long) {
-        val current = personal.hidden(serverId, workId) ?: return
-        if (current.deleted) return
-        personal.upsertHidden(current.copy(deleted = true, updatedAt = clock()))
-        writer.queue(OutboxKinds.HIDDEN_REMOVE, WorkOp.serializer(), WorkOp(workId), dedupeKey = "hidden:$workId")
-    }
+    suspend fun unhide(workId: Long): Unit =
+        writer.together {
+            val current = personal.hidden(serverId, workId)
+            if (current != null && !current.deleted) {
+                personal.upsertHidden(current.copy(deleted = true, updatedAt = clock()))
+                writer.queue(OutboxKinds.HIDDEN_REMOVE, WorkOp.serializer(), WorkOp(workId), dedupeKey = "hidden:$workId")
+            }
+        }
 
     /**
      * Hides many at once: one transaction here, one request per [OutboxKinds.BATCH_SIZE] later. Returns those that
@@ -71,19 +74,20 @@ class HiddenRepository(
         workIds: Collection<Long>,
         hidden: Boolean,
     ): List<Long> {
-        var changed = emptyList<Long>()
-        transaction {
-            val now = clock()
-            val rows = personal.hiddenRows(serverId).associateBy { it.workId }
-            changed = workIds.distinct().filter { id -> (rows[id]?.deleted == false) != hidden }
-            personal.upsertHiddenRows(
-                changed.map { HiddenWorkEntity(serverId, it, rows[it]?.createdAt ?: now, now, deleted = !hidden) },
-            )
-            val kind = if (hidden) OutboxKinds.HIDDEN_ADD_BATCH else OutboxKinds.HIDDEN_REMOVE_BATCH
-            changed.chunked(OutboxKinds.BATCH_SIZE).forEach {
-                writer.queue(kind, WorksOp.serializer(), WorksOp(it), wake = false)
+        val changed =
+            writer.together(wake = false) {
+                val now = clock()
+                val rows = personal.hiddenRows(serverId).associateBy { it.workId }
+                val changed = workIds.distinct().filter { id -> (rows[id]?.deleted == false) != hidden }
+                personal.upsertHiddenRows(
+                    changed.map { HiddenWorkEntity(serverId, it, rows[it]?.createdAt ?: now, now, deleted = !hidden) },
+                )
+                val kind = if (hidden) OutboxKinds.HIDDEN_ADD_BATCH else OutboxKinds.HIDDEN_REMOVE_BATCH
+                changed.chunked(OutboxKinds.BATCH_SIZE).forEach {
+                    writer.queue(kind, WorksOp.serializer(), WorksOp(it), wake = false)
+                }
+                changed
             }
-        }
         if (changed.isNotEmpty()) writer.wake()
         return changed
     }

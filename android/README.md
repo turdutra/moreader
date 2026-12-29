@@ -457,7 +457,7 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
   stored in Room (`kind`, `payload_json`, `created_at`, `attempts`, `next_attempt_at`, and the login it belongs to),
   so it survives the process dying and an offline phone. `OutboxRunner` sends what is due in the background, retries a
   failure with a doubling backoff (15 s up to 15 min), and tries again at once when a network becomes available.
-  Rows go out only with the token of the login that queued them, are kept at most a month and 1000 per kind, and are
+  Rows go out only with the token of the login that queued them, are kept at most a month and 10,000 per kind, and are
   deleted when the login ends. The first kind is `listening` (below); positions and the rest of phase 7 come next.
 - **Theme:** Material 3 with a custom light and dark scheme, dynamic colour off. All colours are in
   `ui/theme/Color.kt`; swap them when `docs/brand/BRAND.md` lands.

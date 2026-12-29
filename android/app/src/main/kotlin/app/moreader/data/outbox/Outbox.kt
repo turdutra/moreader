@@ -70,8 +70,7 @@ class Outbox(
         payloadJson: String,
         dedupeKey: String? = null,
     ) {
-        if (dedupeKey != null) dao.deleteByDedupe(serverId, userId, dedupeKey)
-        dao.insert(
+        dao.put(
             OutboxEntity(
                 serverId = serverId,
                 userId = userId,
@@ -80,21 +79,28 @@ class Outbox(
                 createdAt = clock(),
                 dedupeKey = dedupeKey,
             ),
+            keep = maxPerKind,
         )
-        dao.trim(kind, maxPerKind)
     }
 
     suspend fun waiting(
         serverId: Long,
         userId: Long,
         dedupeKey: String,
-    ): Boolean = dao.all(serverId, userId).any { it.dedupeKey == dedupeKey }
+    ): Boolean = payload(serverId, userId, dedupeKey) != null
+
+    /** What waits to be sent under [dedupeKey], or null. */
+    suspend fun payload(
+        serverId: Long,
+        userId: Long,
+        dedupeKey: String,
+    ): String? = dao.waiting(serverId, userId, dedupeKey)
 
     suspend fun waitingKind(
         serverId: Long,
         userId: Long,
         kinds: Set<String>,
-    ): Boolean = dao.all(serverId, userId).any { it.kind in kinds }
+    ): Boolean = dao.waitingKind(serverId, userId, kinds)
 
     suspend fun drop(
         serverId: Long,
@@ -209,7 +215,8 @@ class Outbox(
     suspend fun clear() = dao.deleteAll()
 
     companion object {
-        const val MAX_PER_KIND = 1000
+        /** A month of listening for more than five hours a day, in pieces of a minute. */
+        const val MAX_PER_KIND = 10_000
         const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
         private const val BASE_BACKOFF_MS = 15_000L
         private const val MAX_BACKOFF_MS = 15L * 60 * 1000

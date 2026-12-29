@@ -3,6 +3,7 @@ package app.moreader.data.sync
 import androidx.annotation.StringRes
 import app.moreader.R
 import app.moreader.data.api.ApiException
+import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.CollectionEntity
 import app.moreader.data.db.CollectionWorkEntity
@@ -18,7 +19,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
@@ -26,7 +29,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 /** A folder as the Folders screen shows it. */
 data class Folder(
@@ -64,20 +66,25 @@ class FolderRepository(
     private val mappers: Mappers,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val cacheClock: () -> Long = System::currentTimeMillis,
-    private val transaction: Transaction = { it() },
 ) {
     private val serverId get() = writer.serverId
     private val idLock = Mutex()
 
     /** Temporary ids the server replaced while the app runs: something on screen may still name one. */
-    private val created = ConcurrentHashMap<Long, Long>()
+    private val created = MutableStateFlow<Map<Long, Long>>(emptyMap())
 
     fun onCreated(
         temporary: Long,
         real: Long,
     ) {
-        created[temporary] = real
+        created.update { it + (temporary to real) }
     }
+
+    /** The id a folder has now: [id], or the server's for a folder that was made here and has reached it meanwhile. */
+    private fun real(id: Long): Long = created.value[id] ?: id
+
+    /** [real], for as long as it is watched: a folder on screen stays on screen when the server gives it its id. */
+    fun observeId(id: Long): Flow<Long> = if (id >= 0) flowOf(id) else created.map { it[id] ?: id }.distinctUntilChanged()
 
     fun observeFolders(): Flow<List<Folder>> =
         personal.observeCollections(serverId).map { rows ->
@@ -138,8 +145,9 @@ class FolderRepository(
         ordered: Boolean = false,
     ): Long {
         val clean = cleanName(name)
-        if (parentId != null) {
-            val parent = personal.collection(serverId, parentId)
+        val under = parentId?.let(::real)
+        if (under != null) {
+            val parent = personal.collection(serverId, under)
             if (parent == null || parent.deleted ||
                 parent.kind == "smart"
             ) {
@@ -154,32 +162,34 @@ class FolderRepository(
         val now = clock()
         // Two folders made at the same moment must not get the same temporary id: one at a time.
         return idLock.withLock {
-            val id = minOf(-1L, (personal.minCollectionId(serverId) ?: 0L) - 1)
-            val siblings = personal.collections(serverId).count { it.parentId == parentId }
-            personal.upsertCollection(
-                CollectionEntity(
-                    serverId,
-                    id,
-                    parentId,
-                    clean,
-                    null,
-                    "folder",
-                    ordered,
-                    "private",
-                    null,
-                    null,
-                    siblings.toLong(),
-                    now,
-                    now,
-                    false,
-                ),
-            )
-            writer.queue(
-                OutboxKinds.COLLECTION_CREATE,
-                CollectionCreateOp.serializer(),
-                CollectionCreateOp(id, clean, kind = "folder", ordered = ordered, parentId = parentId),
-            )
-            id
+            writer.together {
+                val id = minOf(-1L, (personal.minCollectionId(serverId) ?: 0L) - 1)
+                val siblings = personal.collections(serverId).count { it.parentId == under }
+                personal.upsertCollection(
+                    CollectionEntity(
+                        serverId,
+                        id,
+                        under,
+                        clean,
+                        null,
+                        "folder",
+                        ordered,
+                        "private",
+                        null,
+                        null,
+                        siblings.toLong(),
+                        now,
+                        now,
+                        false,
+                    ),
+                )
+                writer.queue(
+                    OutboxKinds.COLLECTION_CREATE,
+                    CollectionCreateOp.serializer(),
+                    CollectionCreateOp(id, clean, kind = "folder", ordered = ordered, parentId = under),
+                )
+                id
+            }
         }
     }
 
@@ -203,13 +213,13 @@ class FolderRepository(
         field: String,
         value: JsonElement,
         change: (CollectionEntity) -> CollectionEntity,
-    ) {
+    ): Unit = writer.together {
         val row = live(id)
         personal.upsertCollection(change(row).copy(updatedAt = clock()))
         writer.queue(
             OutboxKinds.COLLECTION_UPDATE,
             CollectionUpdateOp.serializer(),
-            CollectionUpdateOp(id, JsonObject(mapOf(field to value))),
+            CollectionUpdateOp(row.id, JsonObject(mapOf(field to value))),
         )
     }
 
@@ -217,52 +227,50 @@ class FolderRepository(
     suspend fun move(
         id: Long,
         parentId: Long?,
-    ) {
+    ): Unit = writer.together {
         val row = live(id)
-        if (parentId != null) {
-            val parent = live(parentId)
+        val parent = parentId?.let { live(it) }
+        if (parent != null) {
             if (parent.kind == "smart") throw FolderException("A smart folder cannot hold folders.", R.string.folder_refused_smart_parent)
-            if (parentId == id ||
-                isInside(parentId, id)
+            if (parent.id == row.id ||
+                isInside(parent.id, row.id)
             ) {
                 throw FolderException("A folder cannot move into itself.", R.string.folder_refused_into_itself)
             }
-            if (depthOf(parent) + height(id) >
+            if (depthOf(parent) + height(row.id) >
                 MAX_DEPTH
             ) {
                 throw FolderException("Folders nest at most $MAX_DEPTH levels deep.", R.string.folder_refused_depth, listOf(MAX_DEPTH))
             }
         }
-        personal.upsertCollection(row.copy(parentId = parentId, updatedAt = clock()))
-        writer.queue(OutboxKinds.COLLECTION_MOVE, CollectionMoveOp.serializer(), CollectionMoveOp(id, parentId))
+        personal.upsertCollection(row.copy(parentId = parent?.id, updatedAt = clock()))
+        writer.queue(OutboxKinds.COLLECTION_MOVE, CollectionMoveOp.serializer(), CollectionMoveOp(row.id, parent?.id))
     }
 
     /** Deletes the folder and everything under it (the works stay in the library). */
-    suspend fun delete(id: Long) {
-        live(id)
-        val now = clock()
-        val all = personal.collections(serverId)
-        val doomed = mutableListOf(id)
-        var i = 0
-        while (i < doomed.size) {
-            val current = doomed[i++]
-            doomed += all.filter { it.parentId == current }.map { it.id }
+    suspend fun delete(id: Long): Unit =
+        writer.together {
+            val top = live(id).id
+            val now = clock()
+            val all = personal.collections(serverId)
+            // Each once: two devices that moved two folders into each other leave a circle here until the server has settled it.
+            val doomed = linkedSetOf(top)
+            var next = listOf(top)
+            while (next.isNotEmpty()) next = all.filter { it.parentId in next && doomed.add(it.id) }.map { it.id }
+            for (d in doomed) {
+                all.firstOrNull { it.id == d }?.let { personal.upsertCollection(it.copy(deleted = true, updatedAt = now)) }
+                for (w in personal.collectionWorks(serverId, d)) personal.upsertCollectionWork(w.copy(deleted = true, updatedAt = now))
+            }
+            writer.queue(OutboxKinds.COLLECTION_DELETE, CollectionIdOp.serializer(), CollectionIdOp(top))
         }
-        for (d in doomed) {
-            all.firstOrNull { it.id == d }?.let { personal.upsertCollection(it.copy(deleted = true, updatedAt = now)) }
-            for (w in personal.collectionWorks(serverId, d)) personal.upsertCollectionWork(w.copy(deleted = true, updatedAt = now))
-        }
-        writer.queue(OutboxKinds.COLLECTION_DELETE, CollectionIdOp.serializer(), CollectionIdOp(id))
-    }
 
     suspend fun addWorks(
         folderId: Long,
         workIds: List<Long>,
     ) {
-        var queued = false
-        transaction {
-            val id = created[folderId] ?: folderId
-            val row = live(id)
+        val queued = writer.together(wake = false) {
+            val row = live(folderId)
+            val id = row.id
             if (row.kind == "smart") throw FolderException("Works cannot be added to a smart folder.", R.string.folder_refused_smart_works)
             val now = clock()
             val existing = personal.collectionWorks(serverId, id)
@@ -273,28 +281,30 @@ class FolderRepository(
             fresh.chunked(OutboxKinds.BATCH_SIZE).forEach {
                 writer.queue(OutboxKinds.COLLECTION_WORKS_ADD, CollectionWorksOp.serializer(), CollectionWorksOp(id, it), wake = false)
             }
-            queued = fresh.isNotEmpty()
+            fresh.isNotEmpty()
         }
         if (queued) writer.wake()
     }
 
     suspend fun removeWork(
-        id: Long,
+        folderId: Long,
         workId: Long,
-    ) {
-        live(id)
-        val row = personal.collectionWork(serverId, id, workId) ?: return
-        if (row.deleted) return
-        personal.upsertCollectionWork(row.copy(deleted = true, updatedAt = clock()))
-        writer.queue(OutboxKinds.COLLECTION_WORKS_REMOVE, CollectionWorkRemoveOp.serializer(), CollectionWorkRemoveOp(id, workId))
+    ): Unit = writer.together {
+        val id = live(folderId).id
+        val row = personal.collectionWork(serverId, id, workId)
+        if (row != null && !row.deleted) {
+            personal.upsertCollectionWork(row.copy(deleted = true, updatedAt = clock()))
+            writer.queue(OutboxKinds.COLLECTION_WORKS_REMOVE, CollectionWorkRemoveOp.serializer(), CollectionWorkRemoveOp(id, workId))
+        }
     }
 
     /** Puts the works of a reading list in [orderedWorkIds] order (works not listed follow in their old order). */
     suspend fun reorder(
-        id: Long,
+        folderId: Long,
         orderedWorkIds: List<Long>,
-    ) {
-        val row = live(id)
+    ): Unit = writer.together {
+        val row = live(folderId)
+        val id = row.id
         if (!row.ordered) throw FolderException("Only a reading list has an order.", R.string.folder_refused_no_order)
         val now = clock()
         val members = personal.collectionWorks(serverId, id)
@@ -340,13 +350,15 @@ class FolderRepository(
             // offline: what is cached shows
         } catch (_: ApiException) {
             // gone or not allowed: the next sync settles it
+        } catch (_: BadResponseException) {
+            // a server of another version: what is cached shows
         }
     }
 
     // ---- the tree ----
 
     private suspend fun live(id: Long): CollectionEntity =
-        personal.collection(serverId, id)?.takeIf { !it.deleted }
+        personal.collection(serverId, real(id))?.takeIf { !it.deleted }
             ?: throw FolderException("That folder is gone.", R.string.folder_refused_gone)
 
     private suspend fun depthOf(folder: CollectionEntity): Int {
@@ -362,10 +374,16 @@ class FolderRepository(
     }
 
     private suspend fun height(id: Long): Int {
-        val all = personal.collections(serverId)
-
-        fun h(of: Long): Int = 1 + (all.filter { it.parentId == of }.maxOfOrNull { h(it.id) } ?: 0)
-        return h(id)
+        val children = personal.collections(serverId).groupBy { it.parentId }
+        // Level by level, each folder once (see [delete]).
+        val seen = hashSetOf(id)
+        var level = listOf(id)
+        var height = 0
+        while (level.isNotEmpty()) {
+            height++
+            level = level.flatMap { children[it].orEmpty() }.filter { seen.add(it.id) }.map { it.id }
+        }
+        return height
     }
 
     private suspend fun isInside(

@@ -52,21 +52,27 @@ class LibraryVisibilityRepository(
     suspend fun setShown(
         libraryId: Long,
         shown: Boolean,
-    ) {
+    ): Unit = writer.together {
         val current = dao.hiddenLibraries(serverId).toSet()
         val next = (if (shown) current - libraryId else current + libraryId).sorted()
-        if (next.toSet() == current) return
-        dao.replaceHiddenLibraries(serverId, next)
-        writer.queue(OutboxKinds.LIBRARIES_PUT, LibrariesPutOp.serializer(), LibrariesPutOp(next), dedupeKey = "libraries")
+        if (next.toSet() != current) {
+            dao.replaceHiddenLibraries(serverId, next)
+            writer.queue(OutboxKinds.LIBRARIES_PUT, LibrariesPutOp.serializer(), LibrariesPutOp(next), dedupeKey = "libraries")
+        }
     }
 
     /**
-     * For the settings screen: the libraries and the server's choice (unless one of ours still waits).
+     * For the settings screen: the libraries and the server's choice, unless one made here has not reached the server or
+     * was made while the answer was on its way.
      * @throws java.io.IOException @throws app.moreader.data.api.ApiException
      */
-    suspend fun refresh(waiting: suspend () -> Boolean = { false }) {
+    suspend fun refresh() {
         dao.replaceLibraries(serverId, api.librarySummaries().map { LibraryEntity(serverId, it.id, it.name, it.workCount) })
-        val mine = api.myLibraries().hiddenLibraryIds
-        if (!waiting()) dao.replaceHiddenLibraries(serverId, mine)
+        val before = dao.hiddenLibraries(serverId)
+        val theirs = api.myLibraries().hiddenLibraryIds
+        writer.together(wake = false) {
+            val waiting = writer.waitingKind(setOf(OutboxKinds.LIBRARIES_PUT))
+            if (!waiting && dao.hiddenLibraries(serverId) == before) dao.replaceHiddenLibraries(serverId, theirs)
+        }
     }
 }

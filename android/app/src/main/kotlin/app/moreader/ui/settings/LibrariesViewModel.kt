@@ -15,8 +15,6 @@ import kotlinx.coroutines.launch
 
 class LibrariesViewModel(
     private val repository: LibraryVisibilityRepository,
-    /** Whether a choice made here still waits for the server. */
-    private val waiting: suspend () -> Boolean = { false },
     private val onUnauthorized: () -> Unit = {},
 ) : ViewModel() {
     private val refresh = MutableStateFlow(true to null as LoadError?)
@@ -29,7 +27,7 @@ class LibrariesViewModel(
         viewModelScope.launch {
             val error =
                 try {
-                    repository.refresh(waiting)
+                    repository.refresh()
                     null
                 } catch (e: CancellationException) {
                     throw e

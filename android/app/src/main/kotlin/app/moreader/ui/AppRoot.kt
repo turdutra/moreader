@@ -123,7 +123,6 @@ import app.moreader.data.repo.SessionManager
 import app.moreader.data.repo.SessionState
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.sync.MarkRefusal
-import app.moreader.data.sync.OutboxKinds
 import app.moreader.feature.comic.ComicClips
 import app.moreader.feature.comic.PageOutline
 import app.moreader.feature.reader.SelectionLookup
@@ -1991,16 +1990,7 @@ private fun LibrariesRoute(
             factory =
                 viewModelFactory {
                     initializer {
-                        LibrariesViewModel(
-                            account.libraries,
-                            waiting = {
-                                account.db
-                                    .outbox()
-                                    .all(session.serverId, session.user.id)
-                                    .any { it.kind == OutboxKinds.LIBRARIES_PUT }
-                            },
-                            deps.onUnauthorized,
-                        )
+                        LibrariesViewModel(account.libraries, deps.onUnauthorized)
                     }
                 },
         )
