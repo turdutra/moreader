@@ -148,13 +148,20 @@ class AppContainer(
     private suspend fun otherNamesResolve(): Boolean =
         withContext(Dispatchers.IO) { runCatching { BoundedDns().lookup("github.com") }.isSuccess }
 
-    val httpClient: OkHttpClient =
+    val httpClient: OkHttpClient by lazy {
         HttpClientFactory.create(
             cleartextPolicy,
             authState,
             userAgent = "moreader-android/${BuildConfig.VERSION_NAME}",
             reachability = { reachability },
         )
+    }
+
+    init {
+        // Made in the background while the stored session is read: it starts Android's TLS and reads the certificates,
+        // which would otherwise be done on the main thread before the first frame.
+        appScope.launch { httpClient }
+    }
 
     private suspend fun probeServer(): Boolean {
         val account = currentAccount() ?: return false
