@@ -2009,6 +2009,8 @@
 			"crop_note": "Nota (opcional)",
 			"menu_update_available": "A versão {version} está disponível",
 			"menu_check_updates": "Procurar atualizações",
+			"data_unavailable_title": "O moreader não consegue abrir os seus dados",
+			"data_unavailable_body": "Quase sempre é porque o aparelho está sem espaço. Libere espaço e tente de novo. Os livros e as notas deste aparelho não foram alterados.",
 			"crash_reports": "Relatórios de falhas",
 			"crash_reports_body": "Algo deu errado no moreader, ou ele parou inesperadamente. Os relatórios ficam neste aparelho, a menos que você os compartilhe. Eles podem conter o endereço do seu servidor e nomes de arquivos.",
 			"crash_reports_delete": "@common.delete",

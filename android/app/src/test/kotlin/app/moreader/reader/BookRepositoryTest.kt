@@ -81,6 +81,34 @@ class BookRepositoryTest {
         }
     }
 
+    @Test fun `a book that arrives after the sign-out is not kept for the next user`() =
+        runBlocking {
+            fake.start()
+            var signedIn = true
+            val dir = folder.newFolder("books")
+            val repo = BookRepository(TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl), dir, {}, signedIn = { signedIn })
+            files(5, 11)
+            content(11)
+            expectThrows<IOException> { repo.prepare(5, ItemKind.Epub) { _, _ -> signedIn = false } }
+            assertEquals(emptyList<String>(), dir.list()!!.toList())
+        }
+
+    @Test fun `a cached copy that is empty is none, and a damaged ETag is not sent`() =
+        runBlocking {
+            val repo = repo()
+            files(5, 11)
+            content(11)
+            val local = repo.prepare(5, ItemKind.Epub)
+            // What a phone that lost its power can leave.
+            java.io.File(local.file.path + ".etag").writeBytes(ByteArray(12))
+            repo.revalidate(5, ItemKind.Epub)
+            assertArrayEquals(book, repo.prepare(5, ItemKind.Epub).file.readBytes())
+
+            local.file.writeBytes(ByteArray(0))
+            assertNull(repo.onDevice(5, ItemKind.Epub))
+            assertArrayEquals("fetched again", book, repo.prepare(5, ItemKind.Epub).file.readBytes())
+        }
+
     @Test fun `downloads the book with the app's token into the cache`() =
         runBlocking {
             val repo = repo()

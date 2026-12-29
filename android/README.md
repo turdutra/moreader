@@ -438,8 +438,9 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 
 - **Token storage:** the session token is encrypted with AES-256-GCM using a non-exportable key in the Android
   Keystore, bound to its server id as associated data, and kept in a DataStore file. Never in plaintext, and
-  excluded from backups (`allowBackup=false` and data extraction rules). If the key is lost the app just treats
-  the session as ended.
+  excluded from backups (`allowBackup=false` and data extraction rules). If the Keystore cannot give the key, also after
+  two more tries, the app is signed out, but nothing is wiped: the next start tries again, and the same user who signs in
+  finds everything, unsent changes included. Another user finds nothing of it (`SessionManager.clearOthers`).
 - **Offline cache:** every page of works and every detail that arrives is written to Room. The stored page shows
   first and the server's replaces it; when the server is unreachable (`data/net/ServerAnswers.kt`, the one definition;
   `Reachability` remembers it and probes) the stored page stays (same title order, same words-must-all-match

@@ -76,6 +76,8 @@ class BookRepository(
     private val downloads: LocalDownloads? = null,
     /** Positions, offline first: read and written through Room and the outbox. */
     private val progress: ProgressStore? = null,
+    /** Whether the login this is for is still signed in: a download that ends after it is not kept. */
+    private val signedIn: () -> Boolean = { true },
 ) {
     private companion object {
         /** By cache folder and item: shared by every repository, as they share the files. */
@@ -128,11 +130,18 @@ class BookRepository(
         val known = if (target.isFile && target.length() == file.size) etagFile.takeIf { it.isFile }?.readText()?.trim() else null
         try {
             val download = guarded { api.downloadFile(file.id, target, ifNoneMatch = known, onProgress = onProgress) }
+            if (!signedIn()) {
+                // Signing out has cleared the cache already: the next user must not be served this account's book.
+                withContext(Dispatchers.IO) { target.delete() }
+                throw NoReadableFileException()
+            }
             if (!download.notModified) {
                 withContext(Dispatchers.IO) {
                     if (download.etag != null) etagFile.writeText(download.etag) else etagFile.delete()
                 }
             }
+        } catch (e: NoReadableFileException) {
+            throw e
         } catch (e: IOException) {
             if (target.isFile) return LocalBook(target, format, sourceNameOf(file)) // the copy we have will do
             throw e

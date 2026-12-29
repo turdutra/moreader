@@ -842,6 +842,10 @@ abstract class PersonalDao {
     @Upsert
     abstract suspend fun upsertSyncState(row: SyncStateEntity)
 
+    /** Whose changes were pulled from [serverId]: the mirrors of a server are one user's, and do not say whose. */
+    @Query("SELECT userId FROM sync_state WHERE serverId = :serverId")
+    abstract suspend fun syncedUsers(serverId: Long): List<Long>
+
     // ---- wiping ----
     @Query("DELETE FROM progress WHERE serverId = :serverId")
     abstract suspend fun deleteProgress(serverId: Long)

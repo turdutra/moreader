@@ -222,6 +222,7 @@ class AppContainer(
             scope = appScope,
             onWipe = ::clearLocalData,
             beforeSignOut = ::flushBeforeSignOut,
+            onProblem = crashes::caught,
         )
     }
 
@@ -401,6 +402,7 @@ class AppContainer(
                 beforeResync = { quietly { downloads.checkDeleted() } },
                 onUnauthorized = onUnauthorized,
                 settings = settings,
+                current = { sessions.isCurrent(session.generation) },
             )
         val phoneLinker =
             PhoneLinker(
@@ -413,7 +415,7 @@ class AppContainer(
                 scratch = context.cacheDir.resolve("phone_link"),
                 isOpen = openBooks::isOpen,
                 onUnauthorized = onUnauthorized,
-                stillSignedIn = { signedIn()?.generation == session.generation },
+                stillSignedIn = { sessions.isCurrent(session.generation) },
             )
         return AccountServices(
             session = session,
@@ -773,6 +775,7 @@ class AppContainer(
             onUnauthorized = unauthorizedHandler(session),
             downloads = account.local,
             progress = account.progress,
+            signedIn = { sessions.isCurrent(session.generation) },
         )
     }
 
@@ -799,28 +802,41 @@ class AppContainer(
      */
     suspend fun clearLocalData() =
         withContext(Dispatchers.IO) {
+            val problems = mutableListOf<Exception>()
+
+            // Each for itself: one that fails (a full phone) must not leave the rest to the next user.
+            suspend fun clear(step: suspend () -> Unit) {
+                try {
+                    step()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    problems += e
+                }
+            }
             val loader = SingletonImageLoader.get(context)
             loader.memoryCache?.clear()
-            loader.diskCache?.clear()
             pictureCache.clear()
             pageImageLoader.memoryCache?.clear()
-            pageImageLoader.diskCache?.clear()
-            BookCache.clear(context.cacheDir)
+            clear { loader.diskCache?.clear() }
+            clear { pageImageLoader.diskCache?.clear() }
+            clear { BookCache.clear(context.cacheDir) }
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
-            runCatching { downloadScheduler.cancelAll() }
+            clear { downloadScheduler.cancelAll() }
             // Cancelling a job does not wait for it: a transfer still running would write files again after the clear.
-            synchronized(accountLock) { cachedAccount }?.downloads?.close()
-            DownloadLayout.clear(context.filesDir)
-            comicSettings.clear()
-            accountSettings.clear()
+            clear { synchronized(accountLock) { cachedAccount }?.downloads?.close() }
+            clear { DownloadLayout.clear(context.filesDir) }
+            clear { comicSettings.clear() }
+            clear { accountSettings.clear() }
             // The dictionaries came with this login, and the exports are its notes.
-            if (languagesCreated) languages.downloads.cancelAll()
-            pendingPacks.clear()
+            clear { if (languagesCreated) languages.downloads.cancelAll() }
+            clear { pendingPacks.clear() }
             // The account's light or dark must not be the next one's.
             appearance.set(AppAppearance.System)
-            dictionaries.clear()
-            AnnotationExporter.clear(context.cacheDir)
+            clear { dictionaries.clear() }
+            clear { AnnotationExporter.clear(context.cacheDir) }
             // A message in them can name the server or a file.
             crashes.clear()
+            problems.forEach(crashes::caught)
         }
 }

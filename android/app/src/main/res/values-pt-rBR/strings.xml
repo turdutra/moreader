@@ -672,6 +672,8 @@
     <string name="crop_note">Nota (opcional)</string>
     <string name="menu_update_available">A versão %1$s está disponível</string>
     <string name="menu_check_updates">Procurar atualizações</string>
+    <string name="data_unavailable_title">O moreader não consegue abrir os seus dados</string>
+    <string name="data_unavailable_body">Quase sempre é porque o aparelho está sem espaço. Libere espaço e tente de novo. Os livros e as notas deste aparelho não foram alterados.</string>
     <string name="crash_reports">Relatórios de falhas</string>
     <string name="crash_reports_body">Algo deu errado no moreader, ou ele parou inesperadamente. Os relatórios ficam neste aparelho, a menos que você os compartilhe. Eles podem conter o endereço do seu servidor e nomes de arquivos.</string>
     <string name="crash_reports_delete">Excluir</string>

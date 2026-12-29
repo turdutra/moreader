@@ -278,6 +278,16 @@ fun AppRoot(container: AppContainer) {
                 }
             }
 
+            SessionState.Unavailable -> {
+                val scope = rememberCoroutineScope()
+                MessageState(
+                    title = stringResource(R.string.data_unavailable_title),
+                    body = stringResource(R.string.data_unavailable_body),
+                    actionLabel = stringResource(R.string.retry),
+                    onAction = { scope.launch { container.sessions.restore() } },
+                )
+            }
+
             is SessionState.SignedOut -> {
                 OnboardingRoute(container.sessions, current, pendingInvite, inviteTaken)
                 // "Open with moreader" works signed out too: the book is copied, and there after signing in.
@@ -914,7 +924,8 @@ fun SignedInRoot(
         SignOutDialog(
             books = deps.account?.phoneBooks,
             onSignOut = { removePhoneBooks ->
-                scope.launch {
+                // Not in the screen's scope: a rotation between the two steps would leave the user signed in.
+                deps.saveScope.launch(Dispatchers.Main.immediate) {
                     if (removePhoneBooks) {
                         if (deps.playback.state.value.itemId
                                 ?.let(PhoneIds::isPhone) == true
