@@ -23,6 +23,9 @@ enum class SortKey(
     Published("published", true, old = false),
     Series("series", false),
     Rating("rating", true),
+
+    /** The order of the one reading list the filter keeps to (ADR 0036); never a default. */
+    Shelf("shelf", false, old = false),
 }
 
 data class LibrarySort(
@@ -37,7 +40,12 @@ data class LibrarySort(
     val descending: Boolean get() = key.descendingByDefault != reversed
 
     /** Choosing the active key again turns it around; another starts in its own direction. */
-    fun choose(next: SortKey): LibrarySort = if (next == key) copy(reversed = !reversed) else LibrarySort(next)
+    fun choose(next: SortKey): LibrarySort =
+        when {
+            next == SortKey.Shelf -> LibrarySort(next)
+            next == key -> copy(reversed = !reversed)
+            else -> LibrarySort(next)
+        }
 
     val comparator: Comparator<SortValues> get() = comparatorOf(this)
 
@@ -129,7 +137,8 @@ private val BY_TITLE: Comparator<SortValues> = compareBy<SortValues> { it.folded
 private fun comparatorOf(sort: LibrarySort): Comparator<SortValues> {
     val down = sort.descending
     return when (sort.key) {
-        SortKey.Title -> {
+        // The list in a shelf's order is put together from the shelf itself.
+        SortKey.Title, SortKey.Shelf -> {
             if (down) BY_TITLE.reversed() else BY_TITLE
         }
 

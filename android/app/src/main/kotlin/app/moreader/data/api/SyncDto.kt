@@ -175,6 +175,9 @@ data class LibraryFilterDto(
     val languages: List<String> = emptyList(),
     @SerialName("show_hidden") val showHidden: Boolean = false,
     @SerialName("needs_review") val needsReview: Boolean = false,
+    /** Null: not said (a server without shelves; a `PATCH` without it keeps what is stored). */
+    val shelves: List<Long>? = null,
+    val tags: List<String>? = null,
 ) {
     fun toFilter() =
         LibraryFilter(
@@ -185,10 +188,13 @@ data class LibraryFilterDto(
             languages = languages.toSet(),
             showHidden = showHidden,
             needsReview = needsReview,
+            shelves = shelves.orEmpty().toSet(),
+            tags = tags.orEmpty().toSet(),
         )
 }
 
-fun LibraryFilter.toDto() =
+/** [shelved]: the server has shelves, so that an empty choice of them is said too. */
+fun LibraryFilter.toDto(shelved: Boolean = false) =
     LibraryFilterDto(
         formats = formats.sorted(),
         genres = genres.sorted(),
@@ -197,6 +203,8 @@ fun LibraryFilter.toDto() =
         languages = languages.sorted(),
         showHidden = showHidden,
         needsReview = needsReview,
+        shelves = if (shelved) shelves.filter { it > 0 }.sorted() else null,
+        tags = if (shelved) tags.sorted() else null,
     )
 
 /** A genre in use and how many of the books one may see have it. */
@@ -224,6 +232,23 @@ data class FacetsDto(
     val genres: List<GenreCountDto>,
     val formats: List<FormatCountDto>,
     val languages: List<LanguageCountDto>,
+    /** The 50 tags of most books, or those that match `tag_q`; absent from older servers. */
+    val tags: List<TagCountDto> = emptyList(),
+    val shelves: List<ShelfCountDto> = emptyList(),
+)
+
+@Serializable
+data class TagCountDto(
+    val tag: String,
+    val count: Long,
+)
+
+@Serializable
+data class ShelfCountDto(
+    val id: Long,
+    val name: String,
+    val count: Long,
+    @SerialName("parent_id") val parentId: Long? = null,
 )
 
 /** A library the user may use. */
@@ -353,4 +378,5 @@ object PatchFields {
     val annotation = setOf("color", "note")
     val clipping = setOf("note", "rect", "position_s", "span_s")
     val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done")
+    val work = setOf("genres", "tags", "unlock")
 }

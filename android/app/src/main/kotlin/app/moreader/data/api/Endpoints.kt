@@ -23,7 +23,8 @@ object Endpoints {
     val listLibrary =
         Endpoint("list_library", "GET", "/api/v1/library", setOf("limit", "offset", "q", "filter", "include_hidden", "sort"))
     val listLibraryIds = Endpoint("list_library_ids", "GET", "/api/v1/library/ids", setOf("q", "filter", "include_hidden", "sort"))
-    val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets")
+    val getFacets = Endpoint("get_facets", "GET", "/api/v1/facets", setOf("tag_q"))
+    val updateWork = Endpoint("edit_work", "PATCH", "/api/v1/works/{id}")
     val getWork = Endpoint("get_work", "GET", "/api/v1/works/{id}")
     val similarToSeries = Endpoint("get_similar_to_series", "GET", "/api/v1/series/{id}/similar")
     val similarWorks = Endpoint("get_similar_books", "GET", "/api/v1/works/{id}/similar")
@@ -54,6 +55,7 @@ object Endpoints {
     val createRead = Endpoint("create_read", "POST", "/api/v1/works/{id}/reads")
     val updateRead = Endpoint("update_read", "PATCH", "/api/v1/reads/{id}")
     val deleteRead = Endpoint("delete_read", "DELETE", "/api/v1/reads/{id}")
+    val listCollections = Endpoint("list_collections", "GET", "/api/v1/collections")
     val createCollection = Endpoint("create_collection", "POST", "/api/v1/collections")
     val updateCollection = Endpoint("update_collection", "PATCH", "/api/v1/collections/{id}")
     val deleteCollection = Endpoint("delete_collection", "DELETE", "/api/v1/collections/{id}")
@@ -157,7 +159,9 @@ object Endpoints {
             updateRead,
             deleteRead,
             createCollection,
+            listCollections,
             updateCollection,
+            updateWork,
             deleteCollection,
             moveCollection,
             setCollectionOrder,
@@ -219,6 +223,8 @@ object ApiSchemas {
             "LanguageCount" to LanguageCountDto.serializer().descriptor,
             "FormatCount" to FormatCountDto.serializer().descriptor,
             "Facets" to FacetsDto.serializer().descriptor,
+            "TagCount" to TagCountDto.serializer().descriptor,
+            "ShelfCount" to ShelfCountDto.serializer().descriptor,
             "SimilarBooks" to SimilarBooksDto.serializer().descriptor,
             "SimilarBook" to SimilarBookDto.serializer().descriptor,
             "Recommendations" to RecommendationsDto.serializer().descriptor,

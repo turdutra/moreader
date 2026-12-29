@@ -115,6 +115,7 @@ import app.moreader.data.journal.PageRect
 import app.moreader.data.lang.LookupKind
 import app.moreader.data.lang.canLookUp
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.ShelfLibrary
 import app.moreader.data.model.ContinueItem
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
@@ -162,16 +163,19 @@ import app.moreader.ui.clippings.rememberSaveSheet
 import app.moreader.ui.comic.ComicRoute
 import app.moreader.ui.comic.ComicViewModel
 import app.moreader.ui.common.GivenUpNotice
+import app.moreader.ui.common.LocalLibraryTap
 import app.moreader.ui.common.LocalOffline
 import app.moreader.ui.common.LocalOnPhoneOnly
 import app.moreader.ui.common.LocalSeriesOnPhoneOnly
 import app.moreader.ui.common.LocalServerProblem
+import app.moreader.ui.common.LocalShelved
 import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.NoticeHost
 import app.moreader.ui.common.OfflineLine
 import app.moreader.ui.common.label
 import app.moreader.ui.common.missingHere
+import app.moreader.ui.common.shelfProblemText
 import app.moreader.ui.detail.DeleteActions
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
@@ -228,6 +232,8 @@ import app.moreader.ui.library.SelectionSnackbar
 import app.moreader.ui.library.SelectionViewModel
 import app.moreader.ui.library.SeriesSortButton
 import app.moreader.ui.library.SeriesWords
+import app.moreader.ui.library.ShelfOrderList
+import app.moreader.ui.library.ShelfSheetActions
 import app.moreader.ui.library.SortButton
 import app.moreader.ui.library.VolatileViewStore
 import app.moreader.ui.menu.MenuActions
@@ -665,6 +671,7 @@ fun SignedInRoot(
                             deps.account?.localBooks,
                             deps.account?.filters,
                             "${session.serverId}:${session.user.id}",
+                            deps.account?.let { ShelfLibrary(it.folders, it.db, it.api, session.serverId, session.user.id) },
                         )
                     }
                 },
@@ -765,6 +772,9 @@ fun SignedInRoot(
                                     libraryViewModel.listChanged()
                                     seriesListViewModel.reload()
                                 },
+                                downloads = DownloadRequester(account.downloads, deps.saveScope),
+                                shelvesWaiting =
+                                    ShelfLibrary(account.folders, account.db, account.api, session.serverId, session.user.id).waiting,
                             )
                         }
                     },
@@ -1048,7 +1058,13 @@ fun SignedInRoot(
     val serverProblem by remember(reachability) {
         reachability?.problem ?: MutableStateFlow(null)
     }.collectAsStateWithLifecycle()
+    val shelved by libraryViewModel.shelved.collectAsStateWithLifecycle()
     CompositionLocalProvider(
+        LocalShelved provides shelved,
+        LocalLibraryTap provides { tap ->
+            libraryViewModel.show(tap)
+            navController.popBackStack(ROUTE_LIBRARY, inclusive = false)
+        },
         LocalOffline provides offline,
         LocalOnPhoneOnly provides onPhoneOnly,
         LocalSeriesOnPhoneOnly provides seriesOnPhoneOnly,
@@ -1074,6 +1090,7 @@ fun SignedInRoot(
                             viewModel = libraryViewModel,
                             onAddBooks = addBooks,
                             selectionViewModel = selectionViewModel,
+                            notificationPrompt = notificationPrompt,
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
                             onContinue = ::continueReading,
@@ -2328,6 +2345,7 @@ private fun WorkDetailRoute(
             )
         },
         onOpenSeries = onOpenSeries,
+        onSaveAbout = viewModel::saveAbout,
         deleteActions =
             DeleteActions(
                 onAsk = viewModel::askDelete,
@@ -2418,6 +2436,7 @@ private fun LibraryScaffold(
     viewModel: LibraryViewModel,
     onAddBooks: (() -> Unit)?,
     selectionViewModel: SelectionViewModel?,
+    notificationPrompt: NotificationPrompt,
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onContinue: (ContinueItem) -> Unit,
@@ -2440,6 +2459,12 @@ private fun LibraryScaffold(
     val filterChanged by viewModel.changed.collectAsStateWithLifecycle()
     val options by viewModel.options.collectAsStateWithLifecycle()
     var choosingFilters by rememberSaveable { mutableStateOf(false) }
+    val shelved by viewModel.shelved.collectAsStateWithLifecycle()
+    val myOrderShelf by viewModel.myOrderShelf.collectAsStateWithLifecycle()
+    val shelfOrder by viewModel.shelfOrder.collectAsStateWithLifecycle()
+    val foundTags by viewModel.foundTags.collectAsStateWithLifecycle()
+    val goneFilter by viewModel.goneFilter.collectAsStateWithLifecycle()
+    val shelfProblem by viewModel.shelfProblem.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
     val seriesSort by viewModel.seriesSort.collectAsStateWithLifecycle()
     val onPhone = filter.onPhone
@@ -2478,12 +2503,23 @@ private fun LibraryScaffold(
                     onViewChange = viewModel::onViewChange,
                     query = query,
                     onQueryChange = viewModel::onQueryChange,
-                    filterCount = filter.count,
-                    views = if (entries) listOf(LibraryView.Books, LibraryView.Folders) else LibraryView.entries,
+                    filterCount = if (shelved) filter.shelvedCount else filter.count,
+                    views =
+                        when {
+                            shelved -> emptyList()
+                            entries -> listOf(LibraryView.Books, LibraryView.Folders)
+                            else -> LibraryView.entries
+                        },
                     sortButton = {
                         when (view) {
                             LibraryView.Books -> {
-                                SortButton(sort, options.newServer, viewModel::chooseSort, viewModel::useSortAsDefault)
+                                SortButton(
+                                    sort,
+                                    options.newServer,
+                                    viewModel::chooseSort,
+                                    viewModel::useSortAsDefault,
+                                    myOrder = myOrderShelf != null,
+                                )
                             }
 
                             LibraryView.Series -> {
@@ -2500,7 +2536,8 @@ private fun LibraryScaffold(
                     actions = {
                         // No title bar: they sit at the end of the search row, so the list gets that height.
                         if (selectionViewModel != null && view != LibraryView.Folders) {
-                            LibrarySelectionMenu(selectionViewModel, selection, onAddBooks)
+                            val shelf = filter.shelves.singleOrNull()?.takeIf { shelved }
+                            LibrarySelectionMenu(selectionViewModel, selection, onAddBooks, shelf, notificationPrompt)
                         }
                     },
                 )
@@ -2527,6 +2564,17 @@ private fun LibraryScaffold(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (view) {
                         LibraryView.Books -> {
+                            val order = shelfOrder
+                            if (order != null) {
+                                ShelfOrderList(
+                                    order,
+                                    onOpenWork,
+                                    viewModel::moveInShelf,
+                                    onRemove = { viewModel.removeFromShelf(order.shelf, it) },
+                                    selection = cards,
+                                )
+                                return@Box
+                            }
                             if (onPhone) {
                                 LocalBooksContent(
                                     books = onThisPhone,
@@ -2593,6 +2641,36 @@ private fun LibraryScaffold(
                     choosingFilters = false
                 },
                 onDismiss = { choosingFilters = false },
+                shelves =
+                    ShelfSheetActions(
+                        onApplySaved = {
+                            viewModel.applySaved(it)
+                            choosingFilters = false
+                        },
+                        onSave = viewModel::saveFilter,
+                        onRenameSaved = viewModel::renameSaved,
+                        onDeleteSaved = viewModel::deleteSaved,
+                        onRenameShelf = viewModel::renameShelf,
+                        onShelfOrdered = viewModel::setShelfOrdered,
+                        onDeleteShelf = viewModel::deleteShelf,
+                        onTagQuery = viewModel::onTagQuery,
+                    ),
+                foundTags = foundTags,
+                offline = offline,
+            )
+        }
+        goneFilter?.let { name ->
+            AlertDialog(
+                onDismissRequest = viewModel::goneFilterShown,
+                text = { Text(stringResource(R.string.saved_filter_shelf_gone, name)) },
+                confirmButton = { TextButton(onClick = viewModel::goneFilterShown) { Text(stringResource(R.string.ok)) } },
+            )
+        }
+        shelfProblem?.let { problem ->
+            AlertDialog(
+                onDismissRequest = viewModel::shelfProblemShown,
+                text = { Text(shelfProblemText(problem)) },
+                confirmButton = { TextButton(onClick = viewModel::shelfProblemShown) { Text(stringResource(R.string.ok)) } },
             )
         }
         if (selectionViewModel != null) {
@@ -2601,6 +2679,8 @@ private fun LibraryScaffold(
                 dialog,
                 onConfirmHide = selectionViewModel::confirmHide,
                 onFolder = selectionViewModel::addToFolder,
+                onShelf = selectionViewModel::addToFolder,
+                onNewShelf = selectionViewModel::addToNewShelf,
                 onDismiss = selectionViewModel::dismissDialog,
             )
         }
@@ -2630,6 +2710,9 @@ private fun LibrarySelectionMenu(
     model: SelectionViewModel,
     selection: Selection,
     onAddBooks: (() -> Unit)?,
+    /** The one shelf the Library is filtered by. */
+    shelf: Long? = null,
+    notificationPrompt: NotificationPrompt,
 ) {
     val count by model.matchCount.collectAsStateWithLifecycle()
     val canUnhide by model.canUnhide.collectAsStateWithLifecycle()
@@ -2647,7 +2730,16 @@ private fun LibrarySelectionMenu(
         onUnhide = model::unhide,
         onClear = model::clear,
         onAddBooks = onAddBooks,
+        onRemoveFromShelf = shelf?.let { { model.removeFromShelf(it) } },
+        onDownloadAll =
+            shelf?.takeIf { model.downloads != null }?.let {
+                { notificationPrompt.start { model.downloadShelf(it) } }
+            },
     )
+    model.downloads?.let { requester ->
+        val prompt by requester.prompt.collectAsStateWithLifecycle()
+        DownloadPromptDialog(prompt, onConfirm = requester::confirm, onDismiss = requester::dismiss)
+    }
 }
 
 /** The Series view: the server's series, searched by name, the filter counted volume by volume. */

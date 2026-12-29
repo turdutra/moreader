@@ -33,9 +33,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.api.ApiJson
+import app.moreader.data.library.EBOOK_KINDS
 import app.moreader.data.library.FilterOptions
 import app.moreader.data.library.FilterStatus
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.library.TagChoice
 import app.moreader.data.model.ItemKind
 import app.moreader.ui.common.genreName
 import app.moreader.ui.common.label
@@ -84,7 +86,7 @@ private fun formatName(kind: ItemKind): String =
     }
 
 @Composable
-private fun statusName(status: FilterStatus): String =
+internal fun statusName(status: FilterStatus): String =
     stringResource(
         when (status) {
             FilterStatus.NotStarted -> R.string.status_not_started
@@ -95,7 +97,7 @@ private fun statusName(status: FilterStatus): String =
     )
 
 @Composable
-private fun languageName(code: String): String {
+internal fun languageName(code: String): String {
     val locale = LocalConfiguration.current.locales[0]
     val name = Locale.forLanguageTag(code).getDisplayName(locale)
     return name.ifEmpty { code }.replaceFirstChar { it.titlecase(locale) }
@@ -108,10 +110,22 @@ fun filterNames(
     options: FilterOptions,
 ): String {
     val names = mutableListOf<String>()
+    // In the order of the sheet.
+    filter.rule?.let { names += it.name }
+    filter.shelves
+        .map(options::shelfName)
+        .sorted()
+        .forEach { names += it }
     if (filter.onPhone) names += stringResource(R.string.phone_chip)
     STATUSES.filter { it in filter.statuses }.forEach { names += statusName(it) }
-    filter.formats.sorted().forEach { names += formatName(it) }
+    val ebook = options.shelved && filter.formats.any { it in EBOOK_KINDS }
+    if (ebook) names += stringResource(R.string.kind_ebook)
+    filter.formats
+        .sorted()
+        .filterNot { ebook && it in EBOOK_KINDS }
+        .forEach { names += formatName(it) }
     filter.genres.sorted().forEach { names += genreName(it) }
+    filter.tags.sorted().forEach { names += it }
     filter.languages.sorted().forEach { names += languageName(it) }
     filter.libraries.sorted().forEach { id -> names += options.libraries.firstOrNull { it.id == id }?.name ?: "#$id" }
     if (filter.showHidden) names += stringResource(R.string.filter_show_hidden)
@@ -134,7 +148,7 @@ fun ActiveFilterLine(
     /** Some stored books lack what a genre or language filter looks at. */
     unchecked: Boolean = false,
 ) {
-    if (filter.count == 0 && !changed) return
+    if (filter.count == 0 && !changed && !filter.shelfGone) return
     Row(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).testTag(FilterTags.LINE),
         verticalAlignment = Alignment.CenterVertically,
@@ -147,6 +161,13 @@ fun ActiveFilterLine(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (filter.shelfGone) {
+                Text(
+                    stringResource(R.string.shelf_gone),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (unchecked) {
                 Text(
                     stringResource(R.string.filter_unchecked),
@@ -155,7 +176,7 @@ fun ActiveFilterLine(
                 )
             }
         }
-        if (filter.count > 0) {
+        if (filter.count > 0 || filter.shelfGone) {
             TextButton(onClick = onClear, modifier = Modifier.testTag(FilterTags.LINE_CLEAR)) {
                 Text(stringResource(R.string.filter_clear))
             }
@@ -168,7 +189,7 @@ fun ActiveFilterLine(
     }
 }
 
-private val FILTER_SAVER =
+internal val FILTER_SAVER =
     Saver<LibraryFilter, String>(
         save = { ApiJson.encodeToString(LibraryFilter.serializer(), it) },
         restore = { ApiJson.decodeFromString(LibraryFilter.serializer(), it) },
@@ -186,9 +207,16 @@ fun FilterSheet(
     onApply: ((LibraryFilter) -> Unit)?,
     onMakeDefault: (LibraryFilter) -> Unit,
     onDismiss: () -> Unit,
+    shelves: ShelfSheetActions = ShelfSheetActions(),
+    foundTags: List<TagChoice>? = null,
+    offline: Boolean = false,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        FilterSheetContent(filter, options, hasPhone, canHide, onApply, onMakeDefault)
+        if (options.shelved) {
+            ShelfFilterContent(filter, options, hasPhone, canHide, onApply, onMakeDefault, shelves, foundTags, offline)
+        } else {
+            FilterSheetContent(filter, options, hasPhone, canHide, onApply, onMakeDefault)
+        }
     }
 }
 

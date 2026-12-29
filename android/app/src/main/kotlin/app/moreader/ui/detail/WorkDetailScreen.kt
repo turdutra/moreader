@@ -52,12 +52,15 @@ import app.moreader.data.repo.SimilarBook
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
+import app.moreader.ui.common.LocalLibraryTap
 import app.moreader.ui.common.LocalOffline
+import app.moreader.ui.common.LocalShelved
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.SmallChip
 import app.moreader.ui.common.SourceCredit
 import app.moreader.ui.common.TagChips
 import app.moreader.ui.common.formatNumber
+import app.moreader.ui.common.formatsLine
 import app.moreader.ui.common.label
 import app.moreader.ui.common.message
 import app.moreader.ui.common.volumeChapterLabel
@@ -130,6 +133,8 @@ fun WorkDetailScreen(
     onOpenSimilar: (workId: Long) -> Unit = {},
     /** "Delete…" (ADR 0030), offered when the state has something to delete. */
     deleteActions: DeleteActions? = null,
+    /** Corrects the genres and tags (ADR 0036); null: not offered. */
+    onSaveAbout: ((genres: List<String>?, tags: List<String>?, asFound: Boolean) -> Unit)? = null,
 ) {
     // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
     val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
@@ -245,6 +250,21 @@ fun WorkDetailScreen(
                                     onClippings = onClippings,
                                 )
                             }
+                            if (LocalShelved.current) {
+                                val tap = LocalLibraryTap.current
+                                key(work.summary.id) {
+                                    if (state.personal != null && personalActions != null) {
+                                        BookShelves(state.personal, personalActions, tap)
+                                    }
+                                    BookAbout(
+                                        work,
+                                        state.about,
+                                        offline = state.error == LoadError.Offline || LocalOffline.current,
+                                        onTap = tap,
+                                        onSave = onSaveAbout?.takeIf { work.canIdentify },
+                                    )
+                                }
+                            }
                             work.description?.let {
                                 Description(it)
                                 work.source?.let { source -> SourceCredit(source) }
@@ -353,8 +373,10 @@ private fun Facts(
     volumeChapterLabel(summary.volumeNumber, summary.chapterNumber)?.let {
         Text(it, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag(DetailTags.VOLUME))
     }
+    val formats = if (LocalShelved.current) formatsLine(work.items.map { it.kind }.sorted()) else null
     val about =
         listOfNotNull(
+            formats?.takeIf { it.isNotEmpty() },
             work.ageRating?.let { stringResource(R.string.detail_age_rating, it) },
             work.language,
             work.publishedYear?.toString(),
@@ -381,7 +403,8 @@ private fun Facts(
             if (hidden) SmallChip(stringResource(R.string.work_hidden), Modifier.testTag(PersonalTags.HIDDEN_BADGE))
         }
     }
-    TagChips(work.genres, work.tags, onGenre)
+    // With shelves they are a group of their own, under the buttons.
+    if (!LocalShelved.current) TagChips(work.genres, work.tags, onGenre)
     // The server says who identified a book to admins only.
     work.identifiedAt?.let { at ->
         val day = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at * 1_000))

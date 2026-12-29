@@ -1,6 +1,6 @@
 # 0036: Shelves in place of folders, one list of filters, genres that can be corrected
 
-Status: accepted (2026-12-29; the owner asked for it). Server and web client built; Android not yet.
+Status: accepted (2026-12-29; the owner asked for it). Server, web client and Android built.
 
 ## Context
 The Library has "Books · Folders" since ADR 0034. Folders (ADR 0014) are a tree of their own beside the books, and what
@@ -25,6 +25,8 @@ page of a book.
   so and the reader edits or deletes it.
 - A smart folder is a **saved filter**. The Filter button lists them above the groups; "Save this filter" makes one.
 - The clients no longer offer sharing. A folder that is shared already stays readable by its followers through the API.
+- With the Library filtered by one shelf, its ⋮ menu offers "Download all" in the app: the books of that shelf that are
+  shown, as a folder's "Download all" did. It needs the server.
 - A book's page shows its shelves with "+ Add" (a list to tick, and a field for a new one). Selecting several books
   offers "Add to shelf".
 
