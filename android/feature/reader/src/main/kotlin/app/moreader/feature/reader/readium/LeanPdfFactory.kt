@@ -63,16 +63,22 @@ internal class LeanPdfFactory(
         password: String?,
     ): PdfDocument? =
         withContext(Dispatchers.IO) {
+            var descriptor: ParcelFileDescriptor? = null
+            var document: PdfiumDocument? = null
             try {
-                val document = core.newDocument(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), password)
-                PdfiumDocument(core, document, identifier = null, pageCount = core.getPageCount(document))
+                val opened = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).also { descriptor = it }
+                val pdf = core.newDocument(opened, password)
+                document = PdfiumDocument(core, pdf, identifier = null, pageCount = core.getPageCount(pdf))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
-                null
+                // As below.
             } catch (_: RuntimeException) {
-                null
+                // No PDF, or one with a password: Readium says which.
+            } finally {
+                if (document == null) descriptor?.close()
             }
+            document
         }
 }
 

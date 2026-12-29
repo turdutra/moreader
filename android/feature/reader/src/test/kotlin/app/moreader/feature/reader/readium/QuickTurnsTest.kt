@@ -51,7 +51,11 @@ class QuickTurnsTest {
                 return turned;
               };
             }
+            function go(name) {
+              return function (to) { this.said = name; document.scrollingElement.scrollLeft = to; return true; };
+            }
             var readium = { scrollRight: jump(100), scrollLeft: jump(-100) };
+            ${QuickTurns.JUMPS.joinToString("\n") { """readium.$it = go("$it");""" }}
             """.trimIndent(),
         )
         run(QuickTurns.SCRIPT)
@@ -109,6 +113,18 @@ class QuickTurnsTest {
         assertEquals(200, x())
     }
 
+    @Test fun `a jump during a slide stays where it went`() {
+        for (name in QuickTurns.JUMPS) {
+            run("document.scrollingElement.scrollLeft = 0; readium.scrollRight(true); pass(60)")
+            assertEquals("Readium's answer is passed on", true, run("readium.$name(500)"))
+            assertEquals(name, run("readium.said").toString())
+            run("pass(300)")
+            assertEquals(name, 500, x())
+            run("readium.scrollRight(true); pass(300)")
+            assertEquals("and the next turn goes on from there", 600, x())
+        }
+    }
+
     @Test fun `a page without Readium's functions is left alone`() {
         run("readium = { scrollRight: 1 }")
         run(QuickTurns.SCRIPT)
@@ -121,7 +137,7 @@ class QuickTurnsTest {
             .open("readium/scripts/readium-reflowable.js")
             .bufferedReader()
             .readText()
-        for (name in QuickTurns.FUNCTIONS) assertTrue(name, "$name:function(" in theirs)
+        for (name in QuickTurns.FUNCTIONS + QuickTurns.JUMPS) assertTrue(name, "$name:function(" in theirs)
         assertTrue("its slide takes 300 ms; if not, is ours still needed?", "/300,1)" in theirs)
     }
 
