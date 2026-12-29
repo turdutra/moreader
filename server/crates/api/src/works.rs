@@ -356,7 +356,7 @@ impl From<works::IdPage> for IdList {
 }
 
 /// The filter of a list of works, from its parameters.
-async fn work_filter(
+pub(crate) async fn work_filter(
     state: &AppState,
     user: &AuthUser,
     query: WorkIdsQuery,
@@ -430,6 +430,36 @@ pub(crate) fn parse_sort(sort: Option<&str>) -> Result<Option<Sort>, ApiError> {
         .transpose()
 }
 
+/// The filter of one page of a list, and its `limit` and `offset`, from its parameters.
+pub(crate) async fn page_filter(
+    state: &AppState,
+    user: &AuthUser,
+    query: ListWorksQuery,
+) -> Result<(WorkFilter, i64, i64), ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+    let offset = query.offset.unwrap_or(0);
+    if limit < 1 || offset < 0 {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "limit must be at least 1 and offset at least 0.",
+        ));
+    }
+    let filter = work_filter(
+        state,
+        user,
+        WorkIdsQuery {
+            q: query.q,
+            library_id: query.library_id,
+            kind: query.kind,
+            filter: query.filter,
+            sort: query.sort,
+            include_hidden: query.include_hidden,
+        },
+    )
+    .await?;
+    Ok((filter, limit.min(MAX_LIMIT), offset))
+}
+
 /// The works, ordered by title.
 #[utoipa::path(
     get, path = "/api/v1/works", operation_id = "list_works", tag = "works",
@@ -446,28 +476,7 @@ pub(crate) async fn list(
     user: AuthUser,
     ApiQuery(query): ApiQuery<ListWorksQuery>,
 ) -> Result<Json<WorkPage>, ApiError> {
-    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
-    let offset = query.offset.unwrap_or(0);
-    if limit < 1 || offset < 0 {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "limit must be at least 1 and offset at least 0.",
-        ));
-    }
-    let limit = limit.min(MAX_LIMIT);
-    let filter = work_filter(
-        &state,
-        &user,
-        WorkIdsQuery {
-            q: query.q,
-            library_id: query.library_id,
-            kind: query.kind,
-            filter: query.filter,
-            sort: query.sort,
-            include_hidden: query.include_hidden,
-        },
-    )
-    .await?;
+    let (filter, limit, offset) = page_filter(&state, &user, query).await?;
     let page = works::search(&state.db, &user.access, &filter, limit, offset).await?;
     let items = summaries(&state, &user, page.works).await?;
     Ok(Json(WorkPage {

@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-29: books and series in one list, server (ADR 0034, on `feature/library-entries-server`; no migration):
+  `GET /api/v1/library` and `/library/ids`, `features.library_entries`. The old routes are unchanged. 20,000 books,
+  release build: a page 36 to 73 ms, select all 100 ms. Next: web client and Android drop the "Series" tab.
 - 2026-12-29: Android, offline changes (ADR 0015, amendment 4; Arthur said yes to both): one change the server fails on
   holds back only its own kind, and a change is given up only after the server failed on it for 30 days, with a dialog,
   never for its age. While the server is away the whole queue pauses instead of being read every second. Room version 15.

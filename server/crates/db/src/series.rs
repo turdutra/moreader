@@ -180,7 +180,7 @@ fn push_counts(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     access: &Access,
     filter: &SeriesFilter,
-    only: Option<i64>,
+    only: Option<&str>,
     counts: Counts,
 ) {
     qb.push(
@@ -210,8 +210,10 @@ fn push_counts(
         },
         vis = visible(access, filter.include_hidden, "w"),
     ));
-    if let Some(id) = only {
-        qb.push(" AND w.series_id = ").push_bind(id);
+    if let Some(ids) = only {
+        qb.push(" AND w.series_id IN (SELECT value FROM json_each(")
+            .push_bind(ids.to_owned())
+            .push("))");
     }
     qb.push(" GROUP BY w.series_id) ");
 }
@@ -348,6 +350,31 @@ pub async fn work_ids(
     Ok(Some(ids))
 }
 
+/// The series of one page of the Library of books and series (ADR 0034), in the order given,
+/// with the counts and the cover as [`list`] tells them. `matching_count` counts all visible
+/// works: the caller knows how many of them its search matches.
+pub(crate) async fn rows_of(
+    conn: &mut sqlx::SqliteConnection,
+    access: &Access,
+    ids: &[i64],
+    include_hidden: bool,
+) -> Result<Vec<SeriesRow>> {
+    let filter = SeriesFilter {
+        include_hidden,
+        ..SeriesFilter::default()
+    };
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    let mut qb = sqlx::QueryBuilder::new("");
+    push_counts(&mut qb, access, &filter, Some(&json), Counts::All);
+    qb.push(COLUMNS);
+    qb.push(" FROM json_each(")
+        .push_bind(json.clone())
+        .push(") page CROSS JOIN series s ON s.id = page.value JOIN agg ON agg.id = s.id ORDER BY page.key");
+    let mut rows: Vec<SeriesRow> = qb.build_query_as().fetch_all(&mut *conn).await?;
+    add_covers(conn, access, include_hidden, &mut rows).await?;
+    Ok(rows)
+}
+
 /// One series, or `None` if there is no such series or the viewer may see none of its works.
 pub async fn get(
     db: &Db,
@@ -361,7 +388,13 @@ pub async fn get(
     };
     let mut tx = db.pool().begin().await?;
     let mut qb = sqlx::QueryBuilder::new("");
-    push_counts(&mut qb, access, &filter, Some(id), Counts::All);
+    push_counts(
+        &mut qb,
+        access,
+        &filter,
+        Some(&format!("[{id}]")),
+        Counts::All,
+    );
     qb.push(COLUMNS);
     push_series(&mut qb, access, &filter);
     let mut row: Vec<SeriesRow> = qb.build_query_as().fetch_all(&mut *tx).await?;

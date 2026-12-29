@@ -42,6 +42,7 @@ Series, Folders, Downloads) and the web menu has Library, Series, Folders, Histo
   values in its navigation), so a link, a reload or the book page always lands on the exact entry.
 
 ### Library: Books · Series · Folders
+(Replaced by "Books · Folders": [ADR 0034](0034-books-and-series-in-one-list.md).)
 - Rows: search (placeholder follows the view) + account button; the segmented view switch; the
   filter chips. The chips row hides while scrolling down and returns when scrolling up.
 - Chips filter **books**; each view applies them to its content: Books shows matching books;

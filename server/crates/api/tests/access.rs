@@ -1058,6 +1058,28 @@ const PROBES: &[Probe] = &[
         &["md5-"],
         &[ITEM_ID, WORK_ID],
     ),
+    // --- books and series in one list (ADR 0034) --------------------------------------------
+    listing(
+        "GET",
+        "/api/v1/library",
+        "/api/v1/library",
+        &[TITLE],
+        &[TITLE, ID_TITLE, "{series_name}", "{author_name}"],
+    ),
+    listing(
+        "GET",
+        "/api/v1/library",
+        "/api/v1/library?include_hidden=true&q=saga",
+        &[TITLE],
+        &[TITLE, "{series_name}"],
+    ),
+    listing(
+        "GET",
+        "/api/v1/library/ids",
+        "/api/v1/library/ids?include_hidden=true",
+        &["\"total\":1,\"ids\":[{work}]"],
+        &[],
+    ),
     // --- selecting many (ADR 0028) ----------------------------------------------------------
     listing(
         "GET",
