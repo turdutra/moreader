@@ -206,9 +206,9 @@ writes to it, unless you allow [deleting books](#deleting-books) there. Add libr
 1. **Environment:** `MOREADER_LIBRARIES` is a comma-separated list of `Name=/path` entries, each
    optionally followed by `|ebooks`, `|audiobooks` or `|mixed` (only a hint for the scanner):
    `MOREADER_LIBRARIES="Books=/books|ebooks,Audiobooks=/audiobooks"`. Entries whose folder is
-   already a library are skipped, so the variable can stay set. A folder that does not exist, is
-   not a directory or nests inside another library stops the server with a message naming it
-   (names and paths cannot contain commas). A library you delete (see below) comes back at the
+   already a library are skipped, so the variable can stay set, also while that folder is not
+   mounted. A new folder that does not exist, is not a directory or nests inside another library
+   stops the server with a message naming it (names and paths cannot contain commas). A library you delete (see below) comes back at the
    next start while its entry is still there.
 2. **API (admin):** `POST /api/v1/libraries` with `{"name", "root", "kind_hint"?}`; `GET` lists them
    with their item counts, `PATCH /api/v1/libraries/{id}` renames one or points it at a new folder
