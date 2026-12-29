@@ -172,6 +172,20 @@ class DownloadManagerTest {
             assertEquals(dir, a.downloads.directory(20))
         }
 
+    @Test fun `progress is told by the clock, not for every piece that arrives`() =
+        runBlocking {
+            val large = ByteArray(8 * 1024 * 1024) { it.toByte() }
+            fake.json("GET", "/api/v1/items/21/files", "[${fileJson(3, "Dune/Dune.epub", large.size, "application/epub+zip")}]")
+            fake.on("GET", "/api/v1/files/3/content", bytes(large, "\"e2\""))
+            download(6)
+            val reported = mutableListOf<Long>()
+            assertEquals(RunResult.Complete, a.downloads.run(21) { done, _ -> reported += done })
+
+            // The clock of the test stands still: the first piece and the end.
+            assertEquals(2, reported.size)
+            assertEquals(large.size.toLong(), reported.last())
+        }
+
     @Test fun `an ebook is the first file and a comic is its pages at the chosen width`() =
         runBlocking {
             a.settings = DownloadSettings(comicWidth = 1200)

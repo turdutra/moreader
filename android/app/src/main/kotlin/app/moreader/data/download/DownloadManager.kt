@@ -6,6 +6,7 @@ import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.serverErrorRes
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
 import app.moreader.data.net.NetworkPolicy
@@ -844,13 +845,13 @@ class DownloadManager(
         val itemId = row.itemId
         var total = if (manifest.kind == ItemKind.Comic.wire) row.totalBytes else manifest.files.sumOf { it.size }
         var base = 0L
-        var lastReport = 0L
         var lastAt = 0L
 
+        // By time only: on a fast network every few hundred kilobytes would be hundreds of times a second, each a write
+        // to the database that everything showing downloads reads again, and a new notification.
         suspend fun report(done: Long) {
             val now = clock()
-            if (done - lastReport < REPORT_BYTES && now - lastAt < REPORT_MS) return
-            lastReport = done
+            if (now - lastAt in 0 until REPORT_MS) return
             lastAt = now
             dao.progress(serverId, userId, itemId, done, total)
             onProgress(done, total)
@@ -891,16 +892,21 @@ class DownloadManager(
     // ---- what is on disk ----
 
     /** Every file the manifest lists is there at the size the server listed (every page is there and not empty). */
-    suspend fun verify(itemId: Long): Boolean =
+    suspend fun verify(itemId: Long): Boolean = verified(itemId) != null
+
+    /** The manifest, when all it lists is there. */
+    private suspend fun verified(itemId: Long): DownloadManifest? =
         withContext(Dispatchers.IO) {
             val dir = dirOf(itemId)
-            val manifest = DownloadManifest.read(dir) ?: return@withContext false
-            if (manifest.kind == ItemKind.Comic.wire) {
-                manifest.pages.isNotEmpty() &&
-                    manifest.pages.all { File(dir, DownloadLayout.pageName(it.index)).let { f -> f.isFile && f.length() > 0 } }
-            } else {
-                manifest.files.isNotEmpty() && manifest.files.all { File(dir, it.name).let { f -> f.isFile && f.length() == it.size } }
-            }
+            val manifest = DownloadManifest.read(dir) ?: return@withContext null
+            val whole =
+                if (manifest.kind == ItemKind.Comic.wire) {
+                    manifest.pages.isNotEmpty() &&
+                        manifest.pages.all { File(dir, DownloadLayout.pageName(it.index)).let { f -> f.isFile && f.length() > 0 } }
+                } else {
+                    manifest.files.isNotEmpty() && manifest.files.all { File(dir, it.name).let { f -> f.isFile && f.length() == it.size } }
+                }
+            manifest.takeIf { whole }
         }
 
     private suspend fun completeRow(itemId: Long): DownloadEntity? =
@@ -911,16 +917,11 @@ class DownloadManager(
         return dirOf(itemId).takeIf { verify(itemId) }
     }
 
-    override suspend fun manifest(itemId: Long): DownloadManifest? {
-        val dir = directory(itemId) ?: return null
-        return withContext(Dispatchers.IO) { DownloadManifest.read(dir) }
-    }
+    override suspend fun manifest(itemId: Long): DownloadManifest? = completeRow(itemId)?.let { verified(itemId) }
 
     override suspend fun bookFile(itemId: Long): LocalBookFile? {
-        val dir = directory(itemId) ?: return null
-        val manifest = withContext(Dispatchers.IO) { DownloadManifest.read(dir) } ?: return null
-        val file = manifest.files.firstOrNull() ?: return null
-        return LocalBookFile(File(dir, file.name), file.path.substringAfterLast('/'))
+        val file = manifest(itemId)?.files?.firstOrNull() ?: return null
+        return LocalBookFile(File(dirOf(itemId), file.name), file.path.substringAfterLast('/'))
     }
 
     /** The downloaded cover of an item, if there is one. */
@@ -1104,8 +1105,9 @@ class DownloadManager(
         val copies = withContext(Dispatchers.IO) { copiesDir?.let(BookCache::items).orEmpty() }
         val here = rows.keys + copies
         // The other formats of those books too: the stored book goes when none is left.
-        val works = rows.values.map { it.workId } + copies.mapNotNull { db.library().item(serverId, it)?.workId }
-        val beside = works.distinct().flatMap { db.library().itemIdsOf(serverId, it) }
+        val opened = copies.toList().chunked(LibraryDao.QUERY_PART).flatMap { db.library().worksOfItems(serverId, it) }
+        val works = (rows.values.map { it.workId } + opened).distinct()
+        val beside = works.chunked(LibraryDao.QUERY_PART).flatMap { db.library().itemIdsOfWorks(serverId, it) }
         val ids = (only?.filter { it in here || it in beside } ?: (here + beside).distinct()).filter { it > 0 }
         if (ids.isEmpty()) return
         val deleted = askDeleted(ids) ?: return
@@ -1236,7 +1238,6 @@ class DownloadManager(
 
         /** Room left on the device after the downloads. */
         const val MIN_FREE_BYTES = 100L * 1024 * 1024
-        private const val REPORT_BYTES = 256L * 1024
         private const val REPORT_MS = 500L
         private const val ASK_AT_ONCE = 500
     }

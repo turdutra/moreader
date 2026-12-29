@@ -273,6 +273,12 @@ abstract class LibraryDao {
         workId: Long,
     ): List<Long>
 
+    @Query("SELECT id FROM items WHERE serverId = :serverId AND workId IN (:workIds)")
+    abstract suspend fun itemIdsOfWorks(
+        serverId: Long,
+        workIds: List<Long>,
+    ): List<Long>
+
     /** An item the server deleted leaves what is stored, and its book with it when it was the last (ADR 0030). */
     @Transaction
     open suspend fun forgetItem(
