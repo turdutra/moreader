@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,6 +39,7 @@ class MainActivity : FragmentActivity() {
         supportFragmentManager.fragmentFactory = SafeFragmentFactory()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        withoutRoutes(intent)
         val container = (application as MoreaderApplication).container
         // Not again after a rotation: the screens keep what they took from the intent.
         if (savedInstanceState == null) {
@@ -104,6 +106,26 @@ internal fun inviteLinkOf(intent: Intent?): String? {
     // Far longer than any real invite link: not worth keeping (it would also be saved with the screen state).
     if (data.toString().length > InviteLink.MAX_LENGTH) return null
     return data.toString().takeIf { data.scheme == InviteLink.APP_SCHEME && data.host == InviteLink.APP_HOST }
+}
+
+/**
+ * What another app hands over is an invite link or a file, and each has its own way in (above and below). The navigation
+ * library reads links of its own from the activity's intent; moreader has none, so they are dropped.
+ */
+internal fun withoutRoutes(intent: Intent?) {
+    intent ?: return
+    if (intent.data?.scheme == "android-app") intent.data = null
+    try {
+        intent.extras
+            ?.keySet()
+            .orEmpty()
+            .filter { it.startsWith("android-support-nav:") }
+            .forEach(intent::removeExtra)
+    } catch (e: RuntimeException) {
+        // Extras of a class this app does not have: none of them is wanted then.
+        Log.w("MainActivity", "the extras of the intent cannot be read", e)
+        intent.replaceExtras(null as Bundle?)
+    }
 }
 
 /** The most files taken from one intent. */

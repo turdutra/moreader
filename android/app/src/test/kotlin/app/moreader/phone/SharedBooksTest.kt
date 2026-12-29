@@ -3,6 +3,7 @@ package app.moreader.phone
 import android.content.Intent
 import android.net.Uri
 import app.moreader.sharedBooksOf
+import app.moreader.withoutRoutes
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +24,25 @@ class SharedBooksTest {
             listOf(book, other),
             of(Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(book, other))),
         )
+    }
+
+    @Test fun `another app cannot name a screen of ours to open`() {
+        val intent =
+            Intent(Intent.ACTION_MAIN)
+                .putExtra("android-support-nav:controller:deepLinkIds", intArrayOf(1, 2))
+                .putExtra("android-support-nav:controller:deepLinkExtras", android.os.Bundle())
+                .putExtra("other", 1)
+        withoutRoutes(intent)
+        assertEquals(setOf("other"), intent.extras!!.keySet())
+
+        val address = Intent(Intent.ACTION_VIEW, Uri.parse("android-app://androidx.navigation/trash"))
+        withoutRoutes(address)
+        assertEquals(null, address.data)
+
+        val invite = Intent(Intent.ACTION_VIEW, Uri.parse("moreader://invite?code=1"))
+        withoutRoutes(invite)
+        assertEquals("moreader", invite.data!!.scheme)
+        withoutRoutes(null)
     }
 
     @Test fun `file paths, our own provider, invite links and a reopened task are not books`() {
