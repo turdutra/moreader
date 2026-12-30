@@ -1,8 +1,13 @@
 package app.moreader.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -187,6 +192,19 @@ class LibraryPhoneUiTest {
     // ---- the grid while the server's list changes under the phone books ----
 
     private fun serverBooks(count: Int) = (1..count).map { summary(it.toLong(), "Book %03d".format(it)) }
+
+    @Test fun `On this phone has the line above its books, and none when there are none`() {
+        var books by mutableStateOf(listOf(summary(5, "Downloaded")))
+        rule.setContent {
+            MoreaderTheme {
+                LocalBooksContent(books, false, null, {}, heading = { Text("All books here") })
+            }
+        }
+        val line = rule.onNodeWithText("All books here").getBoundsInRoot()
+        assertTrue(line.bottom <= rule.onNodeWithTag("work-5").getBoundsInRoot().top)
+        books = emptyList()
+        rule.onNodeWithText("All books here").assertDoesNotExist()
+    }
 
     @Test fun `a grid that is at its top stays there when server books land above the first phone book`() {
         // Phone books first (the server has not answered), then a page of the server's lands above them.

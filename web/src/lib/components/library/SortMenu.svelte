@@ -19,9 +19,11 @@
 		/** Left out where there is no default to set. */
 		ondefault?: (sort: string) => void;
 		isDefault?: boolean;
+		/** The button says the order in words, with an icon, and is flush right (the Library). */
+		words?: boolean;
 	}
 
-	let { fields, sort, onchoose, ondefault, isDefault = false }: Props = $props();
+	let { fields, sort, onchoose, ondefault, isDefault = false, words = false }: Props = $props();
 
 	const sections = $derived([
 		{
@@ -58,7 +60,32 @@
 	})}
 	{sections}
 	onselect={choose}
-	buttonClass="btn secondary small"
+	buttonClass={words ? 'btn secondary sort-words' : 'btn secondary small'}
+	end={words}
 >
-	{#snippet icon()}{t('common.sort')} <span aria-hidden="true">{arrow(sort)}</span>{/snippet}
+	{#snippet icon()}
+		{#if words}
+			<!-- Only a turned-around order has an arrow: "Recently added" says enough. -->
+			{t(SORT_NAMES[sort.field])}
+			{#if sort.reversed}<span aria-hidden="true">{arrow(sort)}</span>{/if}
+			<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+				<path fill="currentColor" d="M3 6h18v2H3zm0 5h12v2H3zm0 5h6v2H3z" />
+			</svg>
+		{:else}
+			{t('common.sort')} <span aria-hidden="true">{arrow(sort)}</span>
+		{/if}
+	{/snippet}
 </Menu>
+
+<style>
+	:global(.btn.secondary.sort-words) {
+		display: inline-flex;
+		gap: 0.4rem;
+		align-items: center;
+		min-height: 44px;
+		/* The icon ends where the books end. */
+		padding-inline-end: 0.25rem;
+		border-color: transparent;
+		color: var(--accent);
+	}
+</style>

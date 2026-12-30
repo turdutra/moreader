@@ -11,6 +11,8 @@
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
 	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
 	import SaveFilterDialog from '../lib/components/library/SaveFilterDialog.svelte';
+	import ListHeading from '../lib/components/library/ListHeading.svelte';
+	import SearchField from '../lib/components/library/SearchField.svelte';
 	import SeriesCard from '../lib/components/library/SeriesCard.svelte';
 	import SelectionMenu from '../lib/components/library/SelectionMenu.svelte';
 	import ShelfOrder from '../lib/components/library/ShelfOrder.svelte';
@@ -127,6 +129,8 @@
 	);
 	const count = $derived(organise ? filterCount(usable) : 0);
 	const filtered = $derived(here.q !== '' || count > 0);
+	/** Something narrows the list: "Show hidden" only adds to it. */
+	const narrowed = $derived(here.q !== '' || count > Number(usable.showHidden));
 	/** The one reading list in the filter, whose own order can be shown. */
 	const listShelf = $derived(orderedShelf(usable, folders.list));
 	const sortFields = $derived(listShelf === null ? WORK_SORTS : SHELF_SORTS);
@@ -161,6 +165,9 @@
 		const found = folders.list.find((f) => f.id === usable.shelves[0]);
 		return found?.mine && found.kind === 'folder' ? found : null;
 	});
+	/** The last list had books: the line stays while another is read, so the Sort button keeps the focus. */
+	let listed = $state(false);
+	const headed = $derived(reordering || (!error && (loading ? listed : entries.length > 0)));
 	const defaultDiffers = $derived(fallback !== null && !sameFilters(fallback, filters));
 
 	// The filter dialog and the other dialogs.
@@ -214,6 +221,7 @@
 			if (mine !== generation) return;
 			entries = offset === 0 ? result.items : appendEntries(entries, result.items);
 			total = result.total;
+			if (offset === 0) listed = result.items.length > 0;
 			workTotal = result.work_total;
 			error = null;
 		} catch (e) {
@@ -469,15 +477,13 @@
 	<div class="top">
 		<!-- Not a form: the ⋮ menu in it opens dialogs that have one. -->
 		<div class="search" role="search">
-			<label class="visually-hidden" for="search">{t('web.library.searchLabel')}</label>
-			<input
-				id="search"
-				type="search"
-				placeholder={t('web.library.searchPlaceholder')}
-				autocomplete="off"
-				bind:this={searchInput}
+			<SearchField
 				bind:value={searchText}
+				bind:input={searchInput}
 				oninput={onSearchInput}
+				onclear={clearSearch}
+				{count}
+				onfilter={organise ? openDialog : undefined}
 			/>
 			{#if !loading && !error}
 				<span class="count muted" role="status">{t('common.books', { count: workTotal })}</span>
@@ -494,26 +500,6 @@
 				/>
 			{/if}
 		</div>
-
-		{#if organise}
-			<div class="bar">
-				<button
-					class="btn secondary small"
-					type="button"
-					aria-haspopup="dialog"
-					onclick={openDialog}
-				>
-					{count > 0 ? t('web.library.filterCount', { count }) : t('web.library.filter')}
-				</button>
-				<SortMenu
-					fields={sortFields}
-					{sort}
-					onchoose={(value) => navigate({ sort: value })}
-					ondefault={sort.field === 'shelf' ? undefined : (value) => void chooseLibrarySort(value)}
-					isDefault={sortText(sort) === (defaultSort() ?? 'title')}
-				/>
-			</div>
-		{/if}
 
 		{#if selection.active}
 			<div class="selection" role="region" aria-label={t('web.library.selection')}>
@@ -568,6 +554,19 @@
 			</button>
 		{/if}
 	</div>
+{/if}
+
+{#if organise && headed}
+	<ListHeading filtering={narrowed}>
+		<SortMenu
+			words
+			fields={sortFields}
+			{sort}
+			onchoose={(value) => navigate({ sort: value })}
+			ondefault={sort.field === 'shelf' ? undefined : (value) => void chooseLibrarySort(value)}
+			isDefault={sortText(sort) === (defaultSort() ?? 'title')}
+		/>
+	</ListHeading>
 {/if}
 
 {#if reordering && listShelf !== null}
@@ -671,7 +670,7 @@
 {/if}
 
 <style>
-	/* Search, the view switch and the Filter button stay at the top. */
+	/* The search field, with the Filter button, stays at the top. */
 	.head {
 		position: sticky;
 		top: var(--header-h, 0px);
@@ -694,20 +693,9 @@
 		padding-top: 0.5rem;
 	}
 
-	.search input {
-		flex: 1 1 14rem;
-	}
-
 	.count {
 		font-size: 0.9rem;
 		white-space: nowrap;
-	}
-
-	.bar {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
-		align-items: center;
 	}
 
 	.applied {

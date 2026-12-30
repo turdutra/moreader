@@ -1,9 +1,9 @@
 package app.moreader.ui.library
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -38,6 +38,7 @@ fun LocalBooksContent(
     selection: CardSelection? = null,
     onOpenSeries: (Long) -> Unit = {},
     series: SeriesWords = SeriesWords(),
+    heading: (@Composable () -> Unit)? = null,
 ) {
     if (books.isEmpty()) {
         if (filtering) {
@@ -54,11 +55,14 @@ fun LocalBooksContent(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
         state = gridState,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = gridPadding(top = if (heading != null) 0.dp else 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier.fillMaxSize().testTag(LibraryTags.ON_PHONE_GRID),
     ) {
+        if (heading != null) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "heading", contentType = "heading") { heading() }
+        }
         items(books, key = { it.cardKey }, contentType = { if (it is SeriesEntry) "series" else "book" }) { card ->
             when (card) {
                 is WorkSummary -> {

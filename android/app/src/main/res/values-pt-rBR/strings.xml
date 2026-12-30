@@ -175,6 +175,8 @@
     <string name="invite_signed_in_body">Um link de convite cria uma conta nova. Para usá-lo neste aparelho, saia primeiro e abra o link de novo.</string>
     <string name="library_search">Buscar por título, autor ou série</string>
     <string name="library_search_clear">Limpar busca</string>
+    <string name="library_all_books">Todos os livros</string>
+    <string name="library_results">Resultados</string>
     <string name="filter_all">Todos</string>
     <string name="filter_pdf">PDF</string>
     <string name="filter_audio">Audiolivros</string>

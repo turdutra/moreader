@@ -2,17 +2,28 @@ package app.moreader.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import app.moreader.R
+import app.moreader.data.library.LibrarySort
+import app.moreader.data.library.SortKey
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.support.continueItem
@@ -20,13 +31,17 @@ import app.moreader.support.string
 import app.moreader.support.summary
 import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.LibraryContent
+import app.moreader.ui.library.LibraryHeading
 import app.moreader.ui.library.LibraryTags
 import app.moreader.ui.library.LibraryTop
 import app.moreader.ui.library.LibraryView
 import app.moreader.ui.library.OfflineBanner
+import app.moreader.ui.library.SortButton
+import app.moreader.ui.library.SortTags
 import app.moreader.ui.theme.MoreaderTheme
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +61,8 @@ class LibraryUiTest {
     private val continued = mutableListOf<Long>()
     private val queries = mutableListOf<String>()
     private var filters = 0
+    private var sort by mutableStateOf(LibrarySort.DEFAULT)
+    private val sorts = mutableListOf<SortKey>()
 
     private val notLoading = LoadState.NotLoading(endOfPaginationReached = true)
 
@@ -57,6 +74,8 @@ class LibraryUiTest {
         kind: ItemKind? = null,
         offline: Boolean = false,
         selection: CardSelection? = null,
+        /** The views of the switch; none: the server has shelves, so there is no switch (ADR 0036). */
+        views: List<LibraryView> = LibraryView.entries,
     ) {
         val works = flowOf(data).collectAsLazyPagingItems()
         MoreaderTheme {
@@ -68,6 +87,8 @@ class LibraryUiTest {
                     onQueryChange = { queries += it },
                     filterCount = if (kind == null) 0 else 1,
                     onFilter = { filters++ },
+                    views = views,
+                    sortButton = { if (views.isNotEmpty()) SortChoice() },
                 )
                 if (offline) OfflineBanner()
                 LibraryContent(
@@ -79,9 +100,26 @@ class LibraryUiTest {
                     onOpenWork = { opened += it },
                     onContinue = { continued += it.itemId },
                     selection = selection,
+                    heading =
+                        if (views.isEmpty()) {
+                            { LibraryHeading(filtering = query.isNotBlank() || kind != null) { SortChoice(words = true) } }
+                        } else {
+                            null
+                        },
                 )
             }
         }
+    }
+
+    @Composable
+    private fun SortChoice(words: Boolean = false) =
+        SortButton(sort, newServer = true, onChoose = { sorts += it }, onUseAsDefault = {}, words = words)
+
+    /** A finger gets 48 dp, also where the button is drawn smaller. */
+    private fun assertTouchTarget(node: SemanticsNodeInteraction) {
+        val touch = node.fetchSemanticsNode().touchBoundsInRoot
+        val least = with(rule.density) { 48.dp.toPx() } - 1
+        assertTrue("touch target $touch", touch.width >= least && touch.height >= least)
     }
 
     private fun loaded(vararg works: WorkSummary) =
@@ -169,6 +207,98 @@ class LibraryUiTest {
     @Test fun `the Filter button says how many filters are on`() {
         rule.setContent { Library(loaded(summary(1, "Dune")), kind = ItemKind.Audio) }
         rule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun `with shelves the Filter button is inside the search field and no row is under it`() {
+        rule.setContent { Library(loaded(summary(1, "Dune")), views = emptyList()) }
+        LibraryView.entries.forEach { rule.onNodeWithTag(LibraryTags.view(it)).assertDoesNotExist() }
+        val field = rule.onNodeWithTag(LibraryTags.SEARCH).getBoundsInRoot()
+        val filter = rule.onNodeWithTag(LibraryTags.FILTER)
+        assertTouchTarget(filter)
+        val at = filter.getBoundsInRoot()
+        assertTrue("inside the field", at.left > field.left && at.right <= field.right)
+        assertTrue("on its line", at.top >= field.top && at.bottom <= field.bottom)
+        filter.performClick()
+        assertEquals(1, filters)
+        // The list starts right under the field.
+        assertTrue(rule.onNodeWithTag(LibraryTags.GRID).getBoundsInRoot().top - field.bottom < 16.dp)
+    }
+
+    @Test fun `with text the clear button comes before Filter, which keeps its badge`() {
+        rule.setContent { Library(loaded(summary(1, "Dune")), query = "du", kind = ItemKind.Audio, views = emptyList()) }
+        val clear = rule.onNodeWithContentDescription(string(R.string.library_search_clear))
+        val filter = rule.onNodeWithTag(LibraryTags.FILTER).getBoundsInRoot()
+        assertTrue(clear.getBoundsInRoot().right <= filter.left)
+        rule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+        clear.performClick()
+        assertEquals(listOf(""), queries)
+    }
+
+    @Test fun `the line with the sort is below Continue and above the books, and opens the menu`() {
+        rule.setContent {
+            Library(loaded(summary(1, "Dune")), continueItems = listOf(continueItem(9, "Half read", 41.0)), views = emptyList())
+        }
+        val line = rule.onNodeWithTag(LibraryTags.LIST_HEADING).getBoundsInRoot()
+        assertTrue(rule.onNodeWithTag(LibraryTags.CONTINUE_ROW).getBoundsInRoot().bottom <= line.top)
+        assertTrue(line.bottom <= rule.onNodeWithTag("work-1").getBoundsInRoot().top)
+        rule.onNodeWithText(string(R.string.library_all_books)).assertIsDisplayed()
+        rule.onNodeWithTag(SortTags.BUTTON).assertTextContains(string(R.string.sort_title))
+        assertTouchTarget(rule.onNodeWithTag(SortTags.BUTTON))
+        rule.onNodeWithTag(SortTags.BUTTON).performClick()
+        rule.onNodeWithTag(SortTags.choice("added")).performClick()
+        assertEquals(listOf(SortKey.Added), sorts)
+    }
+
+    @Test fun `the sort button says the order, with an arrow only when it is turned around`() {
+        rule.setContent { Library(loaded(summary(1, "Dune")), views = emptyList()) }
+        sort = LibrarySort(SortKey.Added)
+        rule.onNodeWithTag(SortTags.BUTTON).assertTextEquals(string(R.string.sort_added))
+        sort = LibrarySort(SortKey.Title, reversed = true)
+        rule.onNodeWithTag(SortTags.BUTTON).assertTextEquals(string(R.string.sort_title) + " ↓")
+    }
+
+    @Test fun `while searching or filtering the line says Results`() {
+        rule.setContent { Library(loaded(summary(1, "Dune")), kind = ItemKind.Audio, views = emptyList()) }
+        rule.onNodeWithText(string(R.string.library_results)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.library_all_books)).assertDoesNotExist()
+    }
+
+    @Test fun `the line is not there when nothing was found`() {
+        rule.setContent { Library(loaded(), query = "zzz", views = emptyList()) }
+        rule.onNodeWithTag(LibraryTags.LIST_HEADING).assertDoesNotExist()
+    }
+
+    @Test fun `the line is not there while the first books load`() {
+        rule.setContent {
+            Library(
+                PagingData.empty(sourceLoadStates = LoadStates(LoadState.Loading, notLoading, notLoading)),
+                views = emptyList(),
+            )
+        }
+        rule.onNodeWithTag(LibraryTags.LIST_HEADING).assertDoesNotExist()
+    }
+
+    @Test fun `a Continue row that arrives after the books is on screen, above the line`() {
+        var continuing by mutableStateOf(emptyList<app.moreader.data.model.ContinueItem>())
+        rule.setContent {
+            Library(loaded(summary(1, "Dune")), continueItems = continuing, views = emptyList())
+        }
+        rule.onNodeWithTag(LibraryTags.LIST_HEADING).assertIsDisplayed()
+        continuing = listOf(continueItem(9, "Half read", 41.0))
+        rule.onNodeWithTag(LibraryTags.CONTINUE_ROW).assertIsDisplayed()
+    }
+
+    @Test fun `an older server keeps the row with the switch, Sort and Filter`() {
+        rule.setContent {
+            Library(loaded(summary(1, "Dune")), views = listOf(LibraryView.Books, LibraryView.Folders))
+        }
+        val field = rule.onNodeWithTag(LibraryTags.SEARCH).getBoundsInRoot()
+        val row = rule.onNodeWithTag(LibraryTags.view(LibraryView.Books)).getBoundsInRoot()
+        assertTrue(row.top >= field.bottom)
+        for (tag in listOf(LibraryTags.FILTER, SortTags.BUTTON)) {
+            assertTrue(tag, rule.onNodeWithTag(tag).getBoundsInRoot().top >= field.bottom)
+        }
+        rule.onNodeWithTag(LibraryTags.LIST_HEADING).assertDoesNotExist()
     }
 
     @Test fun `an empty library explains how books get there`() {

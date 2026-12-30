@@ -216,6 +216,7 @@ import app.moreader.ui.library.CardSelection
 import app.moreader.ui.library.ContinueAheadEffect
 import app.moreader.ui.library.FilterSheet
 import app.moreader.ui.library.LibraryContent
+import app.moreader.ui.library.LibraryHeading
 import app.moreader.ui.library.LibrarySettingsScreen
 import app.moreader.ui.library.LibraryTop
 import app.moreader.ui.library.LibraryView
@@ -2576,6 +2577,24 @@ private fun LibraryScaffold(
                     } else {
                         null
                     }
+                // With shelves the Sort button is on a line of the list itself, and the top has no row for it.
+                val heading: (@Composable () -> Unit)? =
+                    if (shelved) {
+                        {
+                            LibraryHeading(filtering = query.isNotBlank() || filter.narrows) {
+                                SortButton(
+                                    sort,
+                                    options.newServer,
+                                    viewModel::chooseSort,
+                                    viewModel::useSortAsDefault,
+                                    myOrder = myOrderShelf != null,
+                                    words = true,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (view) {
                         LibraryView.Books -> {
@@ -2587,6 +2606,7 @@ private fun LibraryScaffold(
                                     viewModel::moveInShelf,
                                     onRemove = { viewModel.removeFromShelf(order.shelf, it) },
                                     selection = cards,
+                                    heading = heading,
                                 )
                                 return@Box
                             }
@@ -2602,6 +2622,7 @@ private fun LibraryScaffold(
                                     selection = cards,
                                     onOpenSeries = onOpenSeries,
                                     series = SeriesWords(filter, query.isNotBlank()),
+                                    heading = heading,
                                 )
                                 return@Box
                             }
@@ -2627,6 +2648,7 @@ private fun LibraryScaffold(
                                 entries = entries,
                                 onOpenSeries = onOpenSeries,
                                 series = SeriesWords(filter, query.isNotBlank()),
+                                heading = heading,
                             )
                         }
 

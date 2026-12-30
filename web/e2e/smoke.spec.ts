@@ -269,15 +269,24 @@ test('log in, browse, search and filter the library', async () => {
 	await expect(dialog.getByRole('group', { name: 'Location', exact: true })).toHaveCount(0);
 	await dialog.getByRole('button', { name: 'Close' }).click();
 
+	// The line above the books says what is listed and carries the Sort button.
+	const heading = page.getByTestId('list-heading');
+	await expect(heading.getByRole('heading', { name: 'All books' })).toBeVisible();
+	await expect(heading.getByRole('button', { name: /^Sort: Title/ })).toBeVisible();
+
 	// --- Search narrows the grid ---------------------------------------------------------------
 	await page.getByRole('searchbox').fill('raven');
+	await expect(heading.getByRole('heading', { name: 'Results' })).toBeVisible();
 	await expect(page).toHaveURL(/[?&]q=raven/);
 	await expect(covers.first()).toBeVisible();
 	await expect.poll(() => covers.count()).toBeLessThan(LIBRARY_BOOKS);
 	await expect.poll(() => covers.count()).toBeGreaterThan(0);
-	await page.getByRole('searchbox').fill('');
+	// The ✕ inside the field empties it and leaves the cursor there.
+	await page.getByRole('button', { name: 'Clear search' }).click();
+	await expect(page.getByRole('searchbox')).toBeFocused();
 	await expect(page).not.toHaveURL(/q=/);
 	await expect(covers).toHaveCount(LIBRARY_BOOKS);
+	await expect(heading.getByRole('heading', { name: 'All books' })).toBeVisible();
 
 	// --- The library filter appears with a second library --------------------------------------
 	const extra = process.env.E2E_EXTRA_LIBRARY ?? '';

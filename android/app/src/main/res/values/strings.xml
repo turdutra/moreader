@@ -168,6 +168,8 @@
     <string name="invite_signed_in_body">An invite link creates a new account. To use it on this device, sign out first and open the link again.</string>
     <string name="library_search">Search title, author or series</string>
     <string name="library_search_clear">Clear search</string>
+    <string name="library_all_books">All books</string>
+    <string name="library_results">Results</string>
     <string name="filter_all">All</string>
     <string name="filter_pdf">PDF</string>
     <string name="filter_audio">Audiobooks</string>
