@@ -63,7 +63,6 @@ object OnboardingTags {
     const val CONTINUE = "server-continue"
     const val USERNAME = "login-username"
     const val PASSWORD = "login-password"
-    const val DEVICE_NAME = "login-device"
     const val SIGN_IN = "login-submit"
     const val HAVE_INVITE = "have-invite"
 }
@@ -77,7 +76,6 @@ class OnboardingActions(
     val onBack: () -> Unit,
     val onUsernameChange: (String) -> Unit,
     val onPasswordChange: (String) -> Unit,
-    val onDeviceNameChange: (String) -> Unit,
     val onLogin: () -> Unit,
     /** "I have an invite link" (ADR 0021). */
     val onInvite: () -> Unit = {},
@@ -282,17 +280,8 @@ private fun LoginStep(
         initial = state.password,
         onValueChange = actions.onPasswordChange,
         label = stringResource(R.string.login_password),
+        onDone = actions.onLogin,
         modifier = Modifier.testTag(OnboardingTags.PASSWORD),
-    )
-    OutlinedTextField(
-        value = state.deviceName,
-        onValueChange = actions.onDeviceNameChange,
-        label = { Text(stringResource(R.string.login_device_name)) },
-        supportingText = { Text(stringResource(R.string.login_device_name_hint)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { actions.onLogin() }),
-        modifier = Modifier.fillMaxWidth().testTag(OnboardingTags.DEVICE_NAME),
     )
     state.loginProblem?.let {
         Text(loginProblemText(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -315,13 +304,14 @@ private fun LoginStep(
     }
 }
 
-/** A secure field: no copying out of it, and screen readers do not read the password. */
+/** A secure field: no copying out of it, and screen readers do not read the password. [onDone]: the last field of the form. */
 @Composable
 internal fun PasswordField(
     initial: String,
     onValueChange: (String) -> Unit,
     label: String,
     modifier: Modifier = Modifier,
+    onDone: (() -> Unit)? = null,
 ) {
     var showPassword by rememberSaveable { mutableStateOf(false) }
     val password = rememberTextFieldState(initial)
@@ -340,7 +330,17 @@ internal fun PasswordField(
                 )
             }
         },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = if (onDone ==
+                null
+            ) {
+                ImeAction.Next
+            } else {
+                ImeAction.Go
+            },
+        ),
+        onKeyboardAction = { next -> onDone?.invoke() ?: next() },
         modifier = modifier.fillMaxWidth(),
     )
 }

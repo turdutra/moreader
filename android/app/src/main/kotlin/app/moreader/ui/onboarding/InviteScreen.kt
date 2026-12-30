@@ -48,7 +48,6 @@ class InviteActions(
     val onUsernameChange: (String) -> Unit,
     val onPasswordChange: (String) -> Unit,
     val onAgainChange: (String) -> Unit,
-    val onDeviceNameChange: (String) -> Unit,
     val onCreate: () -> Unit,
 )
 
@@ -139,16 +138,8 @@ private fun AccountStep(
         initial = state.again,
         onValueChange = actions.onAgainChange,
         label = stringResource(R.string.invite_password_again),
+        onDone = actions.onCreate,
         modifier = Modifier.testTag(InviteTags.AGAIN),
-    )
-    OutlinedTextField(
-        value = state.deviceName,
-        onValueChange = actions.onDeviceNameChange,
-        label = { Text(stringResource(R.string.login_device_name)) },
-        supportingText = { Text(stringResource(R.string.login_device_name_hint)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        modifier = Modifier.fillMaxWidth(),
     )
     state.problem?.let { Problem(it) }
     Button(

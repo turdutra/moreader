@@ -72,7 +72,6 @@ data class InviteState(
     val username: String = "",
     val password: String = "",
     val again: String = "",
-    val deviceName: String = "",
     val creating: Boolean = false,
     val problem: InviteProblem? = null,
 )
@@ -83,10 +82,11 @@ data class InviteState(
  */
 class InviteViewModel(
     private val sessions: SessionManager,
-    defaultDeviceName: String,
+    /** What the server lists under the session. */
+    private val deviceName: String,
     initialLink: String = "",
 ) : ViewModel() {
-    private val _state = MutableStateFlow(InviteState(linkInput = initialLink, deviceName = defaultDeviceName))
+    private val _state = MutableStateFlow(InviteState(linkInput = initialLink))
     val state: StateFlow<InviteState> = _state
 
     fun onLinkChange(value: String) =
@@ -97,8 +97,6 @@ class InviteViewModel(
     fun onPasswordChange(value: String) = _state.update { it.copy(password = value, problem = null) }
 
     fun onAgainChange(value: String) = _state.update { it.copy(again = value, problem = null) }
-
-    fun onDeviceNameChange(value: String) = _state.update { it.copy(deviceName = value) }
 
     fun check() {
         val s = _state.value
@@ -164,7 +162,7 @@ class InviteViewModel(
                     invite.link.code,
                     s.username.trim(),
                     s.password,
-                    s.deviceName.trim(),
+                    deviceName,
                 )
                 _state.update { it.copy(creating = false, password = "", again = "") }
             } catch (e: CancellationException) {

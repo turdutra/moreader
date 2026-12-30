@@ -130,8 +130,6 @@
     <string name="login_password">Password</string>
     <string name="login_show_password">Show password</string>
     <string name="login_hide_password">Hide password</string>
-    <string name="login_device_name">Device name</string>
-    <string name="login_device_name_hint">Shown in the list of your sessions on the server.</string>
     <string name="login_submit">Sign in</string>
     <string name="login_submitting">Signing in…</string>
     <string name="login_change_server">Use another server</string>

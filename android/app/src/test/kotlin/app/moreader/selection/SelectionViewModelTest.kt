@@ -22,6 +22,7 @@ import app.moreader.ui.library.SelectionViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
@@ -84,6 +85,15 @@ class SelectionViewModelTest {
     }
 
     private fun <T> await(block: suspend () -> T): T = runBlocking { withTimeout(10_000) { block() } }
+
+    /**
+     * The value of [of] that fits, once the action that brought it is over. It is there a moment before that, and what is asked
+     * of a busy model is not done: on the app's one main thread nothing gets in between, but this test is another thread.
+     */
+    private fun <T> SelectionViewModel.settled(
+        of: StateFlow<T>,
+        fits: (T) -> Boolean,
+    ): T = await { of.first { fits(it) }.also { busy.first { !it } } }
 
     private fun SelectionViewModel.selected(count: Int) = await { selection.first { it.ids.size == count } }
 
@@ -178,7 +188,7 @@ class SelectionViewModelTest {
 
         model.selectAll()
 
-        assertTrue(await { model.message.first { it != null } }!!.failure is ApiException)
+        assertTrue(model.settled(model.message) { it != null }!!.failure is ApiException)
         assertEquals(setOf(5L), model.selection.value.ids)
     }
 
@@ -210,7 +220,7 @@ class SelectionViewModelTest {
         val model = model()
         model.toggle(5)
         model.chooseFolder()
-        val asked = await { model.dialog.first { it != null } } as SelectionDialog.ChooseFolder
+        val asked = model.settled(model.dialog) { it != null } as SelectionDialog.ChooseFolder
         fake.json(
             "POST",
             "/api/v1/collections",
@@ -222,7 +232,7 @@ class SelectionViewModelTest {
 
         model.addToFolder(asked.folders.single())
 
-        await { model.message.first { it?.addedTo == "To read" } }
+        model.settled(model.message) { it?.addedTo == "To read" }
         assertEquals(
             listOf(5L),
             runBlocking {
@@ -243,7 +253,7 @@ class SelectionViewModelTest {
 
         model.hide()
 
-        assertTrue(await { model.message.first { it != null } }!!.unknownSeries)
+        assertTrue(model.settled(model.message) { it != null }!!.unknownSeries)
     }
 
     @Test fun `switching to Series ends the selection, and it comes back after the process died`() {
@@ -269,10 +279,10 @@ class SelectionViewModelTest {
         listOf(7L, 8L, 9L, -3L).forEach(model::toggle)
 
         model.hide()
-        val asked = await { model.dialog.first { it is SelectionDialog.ConfirmHide } } as SelectionDialog.ConfirmHide
+        val asked = model.settled(model.dialog) { it is SelectionDialog.ConfirmHide } as SelectionDialog.ConfirmHide
         assertEquals(1, asked.skipped)
         model.confirmHide()
-        val message = await { model.message.first { it != null } }!!
+        val message = model.settled(model.message) { it != null }!!
         assertEquals(listOf(8L, 9L), message.undo)
         assertEquals(setOf(7L, 8L, 9L), hiddenIds())
         assertTrue(
@@ -281,7 +291,7 @@ class SelectionViewModelTest {
         )
 
         model.undo(message)
-        await { model.message.first { it?.shown == 2 } }
+        model.settled(model.message) { it?.shown == 2 }
         assertEquals(setOf(7L), hiddenIds())
 
         fake.json("POST", "/api/v1/me/hidden", """{"hidden":2,"work_ids":[8,9]}""")
@@ -338,10 +348,10 @@ class SelectionViewModelTest {
         listOf(5L, 3L, -1L).forEach(model::toggle)
 
         model.chooseFolder()
-        val asked = await { model.dialog.first { it != null } } as SelectionDialog.ChooseFolder
+        val asked = model.settled(model.dialog) { it != null } as SelectionDialog.ChooseFolder
         model.addToFolder(asked.folders.single())
 
-        assertEquals("To read", await { model.message.first { it != null } }!!.addedTo)
+        assertEquals("To read", model.settled(model.message) { it != null }!!.addedTo)
         assertEquals(
             listOf(5L, 3L),
             runBlocking {
@@ -368,14 +378,14 @@ class SelectionViewModelTest {
         model.toggle(4)
 
         model.hide()
-        assertTrue(await { model.message.first { it != null } }!!.unknownSeries)
+        assertTrue(model.settled(model.message) { it != null }!!.unknownSeries)
         assertEquals(emptySet<Long>(), hiddenIds())
 
         fake.json("POST", "/api/v1/series/works", """{"ids":[41,42]}""")
         model.hide()
-        await { model.dialog.first { it != null } }
+        model.settled(model.dialog) { it != null }
         model.confirmHide()
-        await { model.message.first { it?.hidden == 2 } }
+        model.settled(model.message) { it?.hidden == 2 }
         assertEquals(setOf(41L, 42L), hiddenIds())
         await { model.hiddenSeries.first { it == setOf(4L) } }
 

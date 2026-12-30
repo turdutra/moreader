@@ -124,24 +124,14 @@ class OnboardingUiTest {
         rule.onNodeWithTag(OnboardingTags.SIGN_IN).assertIsNotEnabled()
         rule.onNodeWithTag(OnboardingTags.USERNAME).performTextInput("arthur")
         rule.onNodeWithTag(OnboardingTags.PASSWORD).performTextInput("s3cret")
-        rule.onNodeWithTag(OnboardingTags.DEVICE_NAME).assertIsDisplayed()
         rule.onNodeWithTag(OnboardingTags.SIGN_IN).assertIsEnabled().performClick()
 
         rule.await { sessions.state.value is SessionState.SignedIn }
         assertTrue(tokens.tokens.containsValue("tok-123"))
         val login = fake.requests.last { it.url.encodedPath == "/api/v1/auth/login" }
         assertTrue(login.body!!.utf8().contains(""""username":"arthur""""))
-    }
-
-    @Test fun `the device name defaults to something and is editable`() {
-        show()
-        typeUrl(urlText())
-        rule.onNodeWithTag(OnboardingTags.CHECK_SERVER).performClick()
-        rule.onNodeWithText(string(R.string.cleartext_confirm)).performClick()
-        rule.waitForText(string(R.string.server_found, "Test shelf"))
-        rule.onNodeWithTag(OnboardingTags.CONTINUE).performClick()
-        // Robolectric's Build.MODEL is "robolectric"
-        rule.onNodeWithText("Robolectric", substring = true, ignoreCase = true).assertIsDisplayed()
+        // Not asked for: the phone knows its name. Robolectric's Build.MODEL is "robolectric".
+        assertTrue(login.body!!.utf8().contains(""""device_name":"[^"]*robolectric[^"]*"""".toRegex(RegexOption.IGNORE_CASE)))
     }
 
     @Test fun `a wrong password is reported on the login form`() {

@@ -9,7 +9,7 @@ and series. Phase 7 adds downloads for offline use, offline-first data with sync
 What works now:
 
 - Onboarding: server address (checked with `GET /api/v1/info`, shows name and version, tells you to finish
-  the setup in the web UI on a fresh server), login with a device name (defaults to the phone model),
+  the setup in the web UI on a fresh server), login (the phone model is the name of the session),
   sign out (revokes the token on the server, then wipes the device).
 - Invite links (ADR 0021): "I have an invite link" on the first screen takes a pasted
   `https://<server>/invite/<code>` and makes the account. `moreader://invite?server=...&code=...` (the web page's

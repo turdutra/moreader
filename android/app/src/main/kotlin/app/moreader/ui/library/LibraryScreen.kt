@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,7 +46,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -461,7 +465,15 @@ private fun ContinueRow(
 ) {
     Column(Modifier.testTag(LibraryTags.CONTINUE_ROW), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.continue_title), style = MaterialTheme.typography.titleMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val row = rememberLazyListState()
+        // A row keeps the book it shows in its place: the one that was just read would come in to the left of the screen.
+        val newest = items.firstOrNull()?.itemId
+        var shownFirst by rememberSaveable { mutableStateOf(newest) }
+        LaunchedEffect(newest) {
+            if (newest != shownFirst) row.scrollToItem(0)
+            shownFirst = newest
+        }
+        LazyRow(state = row, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(items, key = { it.itemId }) { entry ->
                 Column(
                     Modifier

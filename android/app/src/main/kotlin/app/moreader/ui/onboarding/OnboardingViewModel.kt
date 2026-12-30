@@ -78,7 +78,6 @@ data class OnboardingState(
     val server: VerifiedServer? = null,
     val username: String = "",
     val password: String = "",
-    val deviceName: String = "",
     val loggingIn: Boolean = false,
     val loginProblem: LoginProblem? = null,
     /** The previous session was ended by the server, not by the user. */
@@ -89,7 +88,8 @@ data class OnboardingState(
 
 class OnboardingViewModel(
     private val sessions: SessionManager,
-    defaultDeviceName: String,
+    /** What the server lists under the session. */
+    private val deviceName: String,
     lastServerUrl: String?,
     sessionEnded: Boolean,
     serverNotNotified: Boolean = false,
@@ -98,7 +98,6 @@ class OnboardingViewModel(
         MutableStateFlow(
             OnboardingState(
                 urlInput = lastServerUrl?.trimEnd('/').orEmpty(),
-                deviceName = defaultDeviceName,
                 sessionEnded = sessionEnded,
                 serverNotNotified = serverNotNotified,
             ),
@@ -174,8 +173,6 @@ class OnboardingViewModel(
 
     fun onPasswordChange(value: String) = _state.update { it.copy(password = value, loginProblem = null) }
 
-    fun onDeviceNameChange(value: String) = _state.update { it.copy(deviceName = value) }
-
     val canSubmit: Boolean
         get() = _state.value.run { username.isNotBlank() && password.isNotEmpty() && !loggingIn }
 
@@ -187,7 +184,7 @@ class OnboardingViewModel(
         viewModelScope.launch {
             val problem =
                 try {
-                    sessions.login(server.url, server.info, s.username.trim(), s.password, s.deviceName.trim())
+                    sessions.login(server.url, server.info, s.username.trim(), s.password, deviceName)
                     null // the session state flips to SignedIn and this screen goes away
                 } catch (e: CancellationException) {
                     throw e
