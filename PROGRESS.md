@@ -1,6 +1,9 @@
 # Progress
 
 ## Done
+- 2026-12-30: v0.4.1 prepared: no row under the Library's search field (Filter in it, Sort and the count on a line above the books;
+  ADR 0036, the owner's choice), app and web. No database change. Not tried on a phone.
+- 2026-12-30: v0.4.0 released from f1dc28e (PR #75; image, signed APKs, notes).
 - 2026-12-30: the top of the Library (ADR 0036, amended; Android and web, on `feature/library-top`): Filter inside the
   search field, Sort on the "All books" / "Results" line above the books, no row between. Older servers keep the row.
   Web checks, tests and the browser test (40 steps) pass; ktlint and the Android test classes touched pass (the full
