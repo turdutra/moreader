@@ -486,7 +486,8 @@
 				onfilter={organise ? openDialog : undefined}
 			/>
 			{#if !loading && !error}
-				<span class="count muted" role="status">{t('common.books', { count: workTotal })}</span>
+				<!-- Said aloud after each search; seen on the line above the books. -->
+				<span class="visually-hidden" role="status">{t('common.books', { count: workTotal })}</span>
 			{/if}
 			{#if organise && !reordering}
 				<SelectionMenu
@@ -557,7 +558,7 @@
 {/if}
 
 {#if organise && headed}
-	<ListHeading filtering={narrowed}>
+	<ListHeading filtering={narrowed} count={loading ? null : workTotal}>
 		<SortMenu
 			words
 			fields={sortFields}
@@ -691,11 +692,6 @@
 		align-items: center;
 		width: 100%;
 		padding-top: 0.5rem;
-	}
-
-	.count {
-		font-size: 0.9rem;
-		white-space: nowrap;
 	}
 
 	.applied {

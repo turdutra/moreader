@@ -65,13 +65,22 @@ describe('the Sort button on the list', () => {
 });
 
 describe('ListHeading', () => {
-	const heading = (filtering: boolean) =>
+	const heading = (filtering: boolean, count: number | null = null) =>
 		render(ListHeading, {
-			props: { filtering, children: createRawSnippet(() => ({ render: () => '<b>sort</b>' })) }
+			props: {
+				filtering,
+				count,
+				children: createRawSnippet(() => ({ render: () => '<b>sort</b>' }))
+			}
 		}).body;
 
 	it('calls the whole list "All books" and a narrowed one "Results"', () => {
 		expect(seen(heading(false))).toBe('All books sort');
 		expect(seen(heading(true))).toBe('Results sort');
+	});
+
+	it('says how many there are, once that is known', () => {
+		expect(seen(heading(false, 10))).toBe('All books · 10 sort');
+		expect(seen(heading(true, 3))).toBe('Results · 3 sort');
 	});
 });

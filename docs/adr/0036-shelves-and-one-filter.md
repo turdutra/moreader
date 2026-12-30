@@ -50,7 +50,8 @@ Library by it.
 **Amended 2026-12-30 (the owner's choice): no row under the search field.** With the switch gone the row held only the
 Sort and Filter icons. The Filter button is now at the end of the search field, with its badge (after the ✕ when there is
 text). The Sort button is on a line above the books, below Continue, which scrolls with them: "All books", or "Results"
-while searching or filtering, and the order in words (with an arrow only when it is turned around). The line is also in
+while searching or filtering, and the order in words (with an arrow only when it is turned around). On the web it also says how many books there are
+("All books · 10"), which stood beside the search field. The line is also in
 "My order" and "On this phone", and is left out where no books are listed. An app on an older server keeps its row.
 
 ## Server

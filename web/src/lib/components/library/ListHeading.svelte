@@ -6,15 +6,20 @@
 	interface Props {
 		/** A search or a filter is on: "Results" instead of "All books". */
 		filtering: boolean;
+		/** How many books are listed; null while that is not known. */
+		count?: number | null;
 		/** The Sort button. */
 		children: Snippet;
 	}
 
-	let { filtering, children }: Props = $props();
+	let { filtering, count = null, children }: Props = $props();
 </script>
 
 <div class="listhead" data-testid="list-heading">
-	<h2>{filtering ? t('common.results') : t('common.allBooks')}</h2>
+	<h2>
+		{filtering ? t('common.results') : t('common.allBooks')}
+		{#if count !== null}<span class="muted">· {count}</span>{/if}
+	</h2>
 	{@render children()}
 </div>
 
@@ -30,5 +35,9 @@
 	h2 {
 		margin: 0;
 		font-size: var(--text-lg);
+	}
+
+	h2 .muted {
+		font-weight: normal;
 	}
 </style>
