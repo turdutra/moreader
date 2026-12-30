@@ -1,12 +1,16 @@
 package app.moreader.ui.library
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.library.LibrarySort
 import app.moreader.data.library.SeriesSort
@@ -69,9 +74,20 @@ fun SortButton(
     onUseAsDefault: () -> Unit,
     /** The filter is one reading list: its own order is offered too (ADR 0036). */
     myOrder: Boolean = false,
+    /** The button says the order in words beside its icon (the line above the list, ADR 0036). */
+    words: Boolean = false,
 ) {
     val choices = SortKey.entries.filter { if (it == SortKey.Shelf) myOrder else newServer || it.old }
-    Menu { close ->
+    // Only a turned-around order has an arrow: "Recently added" says enough.
+    val label =
+        if (!words) {
+            null
+        } else if (sort.reversed) {
+            sortLabel(sort)
+        } else {
+            sortName(sort.key)
+        }
+    Menu(label) { close ->
         choices.forEach { key ->
             Choice(sortName(key), key == sort.key, sort.descending.takeIf { key != SortKey.Shelf }, SortTags.choice(key.wire)) {
                 close()
@@ -109,11 +125,24 @@ fun SeriesSortButton(
 }
 
 @Composable
-private fun Menu(content: @Composable (close: () -> Unit) -> Unit) {
+private fun Menu(
+    /** Null: the icon alone. */
+    words: String? = null,
+    content: @Composable (close: () -> Unit) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.testTag(SortTags.BUTTON)) {
-            Icon(SortIcon, contentDescription = stringResource(R.string.sort_button))
+        val button = Modifier.testTag(SortTags.BUTTON)
+        if (words == null) {
+            IconButton(onClick = { open = true }, modifier = button) {
+                Icon(SortIcon, contentDescription = stringResource(R.string.sort_button))
+            }
+        } else {
+            TextButton(onClick = { open = true }, modifier = button, contentPadding = PaddingValues(start = 12.dp)) {
+                Text(words, maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                Icon(SortIcon, contentDescription = stringResource(R.string.sort_button))
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) { content { open = false } }
     }

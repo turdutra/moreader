@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -301,6 +302,15 @@ class SignedInRootTest {
         rule.onNodeWithTag(ShelfFilterTags.shelf(other)).performClick()
         rule.onNodeWithTag(FilterTags.APPLY).performClick()
         assertTrue("one shelf", downloadAllOffered())
+        rule.onNodeWithTag(LibraryTags.LIST_HEADING).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.library_results)).assertIsDisplayed()
+        rule.onNodeWithTag(SortTags.BUTTON).performClick()
+        rule.onNodeWithTag(SortTags.choice("shelf")).performClick()
+        rule.await { rule.onAllNodesWithTag(ShelfOrderTags.down(2)).fetchSemanticsNodes().isNotEmpty() }
+        // "My order" has the line too, or there would be no way back to another order.
+        rule.onNodeWithTag(SortTags.BUTTON).assertTextEquals(string(R.string.sort_my_order)).performClick()
+        rule.onNodeWithTag(SortTags.choice("title")).performClick()
+        rule.await { rule.onAllNodesWithTag(ShelfOrderTags.down(2)).fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithTag(SortTags.BUTTON).performClick()
         rule.onNodeWithTag(SortTags.choice("shelf")).performClick()
         rule.await { rule.onAllNodesWithTag(ShelfOrderTags.down(2)).fetchSemanticsNodes().isNotEmpty() }

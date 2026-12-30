@@ -1,6 +1,14 @@
 # Progress
 
 ## Done
+- 2026-12-30: v0.4.1 prepared: no row under the Library's search field (Filter in it, Sort and the count on a line above the books;
+  ADR 0036, the owner's choice), app and web. No database change. Not tried on a phone.
+- 2026-12-30: v0.4.0 released from f1dc28e (PR #75; image, signed APKs, notes).
+- 2026-12-30: the top of the Library (ADR 0036, amended; Android and web, on `feature/library-top`): Filter inside the
+  search field, Sort on the "All books" / "Results" line above the books, no row between. Older servers keep the row.
+  Web checks, tests and the browser test (40 steps) pass; ktlint and the Android test classes touched pass (the full
+  suite is left to CI). Not tried on a phone or emulator. Found: `just web-build` fails with the dev machine's Node 26
+  and 25 (`styleText('grey')` in SvelteKit's adapter); built with Node 24, as CI does.
 - 2026-12-30: v0.4.0 prepared: books and series in one list (ADR 0034), shelves and one filter (ADR 0036), Continue lists what is
   read now, books open faster far from the server (ADR 0035, 0037), second safety audit (#74). No database change since 0.3.0.
   Tried on a Pixel 9 against a private server with made-up books (also with the connection cut) and, for the times, against

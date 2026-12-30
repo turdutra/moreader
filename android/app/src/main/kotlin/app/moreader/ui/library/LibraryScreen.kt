@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,8 +56,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -101,11 +103,16 @@ object LibraryTags {
     const val ADD_BOOKS = "library-add-books"
 
     fun view(view: LibraryView) = "library-view-${view.name}"
+
+    /** "All books" or "Results", with the Sort button, above the list. */
+    const val LIST_HEADING = "library-list-heading"
 }
 
 /**
- * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the ⋮ menu, then the
- * Books · Series · Folders switch with the Filter button, which says how many filters are on.
+ * The top of the Library tab (ADR 0023): search (its placeholder follows the view) and the ⋮ menu. The Filter button
+ * says how many filters are on. With no [views] (shelves, ADR 0036) it is at the end of the search field, nothing is
+ * under it and the Sort button is on the list's [LibraryHeading]. An older server still has a row under the field: the
+ * Books · Series · Folders switch, Sort and Filter.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,7 +126,7 @@ fun LibraryTop(
     modifier: Modifier = Modifier,
     /** The views of the switch: without Series where the series are among the books (ADR 0034). */
     views: List<LibraryView> = LibraryView.entries,
-    /** The Sort button of the view; the folders keep their own order. */
+    /** The Sort button of the view, in the row under the field; the folders keep their own order. */
     sortButton: @Composable () -> Unit = {},
     /** After the search field: the ⋮ menu. */
     actions: @Composable RowScope.() -> Unit = {},
@@ -133,6 +140,13 @@ fun LibraryTop(
                 LibraryView.Folders -> R.string.folders_search
             },
         )
+    val filterButton: @Composable () -> Unit = {
+        IconButton(onClick = onFilter, modifier = Modifier.testTag(LibraryTags.FILTER)) {
+            BadgedBox(badge = { if (filterCount > 0) Badge { Text(filterCount.toString()) } }) {
+                Icon(JournalIcons.Filter, contentDescription = stringResource(R.string.filter_button))
+            }
+        }
+    }
     Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedTextField(
@@ -141,10 +155,13 @@ fun LibraryTop(
                 placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+                    Row {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.library_search_clear))
+                            }
                         }
+                        if (views.isEmpty()) filterButton()
                     }
                 },
                 singleLine = true,
@@ -155,10 +172,8 @@ fun LibraryTop(
             )
             actions()
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // With shelves the Library is one list (ADR 0036): no switch, the buttons stay where they were.
-            if (views.isEmpty()) Spacer(Modifier.weight(1f))
-            if (views.isNotEmpty()) {
+        if (views.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
                     views.forEachIndexed { index, entry ->
                         SegmentedButton(
@@ -181,14 +196,33 @@ fun LibraryTop(
                         }
                     }
                 }
-            }
-            sortButton()
-            IconButton(onClick = onFilter, modifier = Modifier.testTag(LibraryTags.FILTER)) {
-                BadgedBox(badge = { if (filterCount > 0) Badge { Text(filterCount.toString()) } }) {
-                    Icon(JournalIcons.Filter, contentDescription = stringResource(R.string.filter_button))
-                }
+                sortButton()
+                filterButton()
             }
         }
+    }
+}
+
+/**
+ * The line above the list where there is no switch (ADR 0036): what is listed, and the order with its menu. It is part
+ * of the list and scrolls with it.
+ */
+@Composable
+fun LibraryHeading(
+    /** A search or a filter is on: "Results" instead of "All books". */
+    filtering: Boolean,
+    modifier: Modifier = Modifier,
+    sortButton: @Composable () -> Unit,
+) {
+    Row(modifier.fillMaxWidth().testTag(LibraryTags.LIST_HEADING), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(if (filtering) R.string.library_results else R.string.library_all_books),
+            modifier = Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        sortButton()
     }
 }
 
@@ -225,6 +259,8 @@ fun <T : LibraryCard> LibraryContent(
     onOpenSeries: (Long) -> Unit = {},
     /** What a series card says of its books depends on what the list is narrowed by. */
     series: SeriesWords = SeriesWords(),
+    /** The line above the books, below the Continue row ([LibraryHeading]); left out where no books are listed. */
+    heading: (@Composable () -> Unit)? = null,
 ) {
     val refresh = works.loadState.refresh
     PullToRefreshBox(
@@ -250,6 +286,7 @@ fun <T : LibraryCard> LibraryContent(
                     entries,
                     onOpenSeries,
                     series,
+                    heading,
                 )
             }
 
@@ -296,6 +333,7 @@ fun <T : LibraryCard> LibraryContent(
                     entries,
                     onOpenSeries,
                     series,
+                    heading.takeIf { works.itemCount > 0 },
                 )
             }
         }
@@ -339,6 +377,9 @@ fun OfflineBanner(
     }
 }
 
+/** Around the cards of a grid. */
+internal fun gridPadding(top: Dp) = PaddingValues(start = 16.dp, top = top, end = 16.dp, bottom = 16.dp)
+
 /** The content types of a grid: a card is recycled only for one of its own kind. */
 private const val CARD = "book"
 private const val SERIES_CARD = "series"
@@ -361,6 +402,7 @@ private fun <T : LibraryCard> WorkGrid(
     cards: Boolean,
     onOpenSeries: (Long) -> Unit,
     words: SeriesWords,
+    heading: (@Composable () -> Unit)?,
 ) {
     // Server pages arrive in the order; the phone books are placed among the ones loaded (see [mixEntries]). The places
     // hold indexes into this snapshot of the list, and the lambdas below read the same snapshot: the live list may be
@@ -391,11 +433,14 @@ private fun <T : LibraryCard> WorkGrid(
     ) { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
     val wasAtTop = atTop
     val places = remember(entries, snapshot) { entries?.map { it.phone?.id ?: snapshot.getOrNull(it.index)?.cardKey } }
-    LaunchedEffect(places) { if (wasAtTop) gridState.requestScrollToItem(0) }
+    // The same for the Continue row when it arrives after the heading: the grid would keep the heading at the top.
+    val continuing = continueItems.isNotEmpty()
+    LaunchedEffect(places, continuing) { if (wasAtTop) gridState.requestScrollToItem(0) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minCellWidth.dp),
         state = gridState,
-        contentPadding = PaddingValues(16.dp),
+        // The heading has room of its own above its words: at the top of the list it needs no padding besides.
+        contentPadding = gridPadding(top = if (heading != null && continueItems.isEmpty()) 0.dp else 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize().testTag(LibraryTags.GRID),
@@ -405,6 +450,9 @@ private fun <T : LibraryCard> WorkGrid(
                 // While selecting, a tap here selects too.
                 ContinueRow(continueItems) { if (selection?.active == true) selection.onToggle(it.workId) else onContinue(it) }
             }
+        }
+        if (heading != null) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "heading", contentType = "heading") { heading() }
         }
         val card: @Composable (LibraryCard) -> Unit = { item ->
             when (item) {

@@ -2,6 +2,7 @@ package app.moreader.ui.library
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -53,8 +54,13 @@ fun ShelfOrderList(
     onRemove: (workId: Long) -> Unit,
     modifier: Modifier = Modifier,
     selection: CardSelection? = null,
+    heading: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(modifier.fillMaxSize().testTag(ShelfOrderTags.LIST)) {
+        // Also in the way back to another order: left out only when there is nothing to list.
+        if (heading != null && (order.books.isNotEmpty() || order.unknown > 0)) {
+            item(key = "heading") { Box(Modifier.padding(horizontal = 16.dp)) { heading() } }
+        }
         if (order.unknown > 0) {
             item(key = "unknown") {
                 Text(
