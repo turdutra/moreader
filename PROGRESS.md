@@ -1,6 +1,14 @@
 # Progress
 
 ## Done
+- 2026-12-30: v0.4.0 prepared: books and series in one list (ADR 0034), shelves and one filter (ADR 0036), Continue lists what is
+  read now, books open faster far from the server (ADR 0035, 0037), second safety audit (#74). No database change since 0.3.0.
+  Tried on a Pixel 9 against a private server with made-up books (also with the connection cut) and, for the times, against
+  Arthur's 0.3.0 server: comic from the server 1.3 s, made ready ahead 0.17 s, EPUB of 110 MB 2 to 3 s from its first page (6 s, once 14 s,
+  in a chapter with 30 MB of pictures: they are all waited for), page turns 0.23 s (comic) and 0.32 s (EPUB). Found there and fixed, both also
+  in 0.3.0: the app crashed when its screen was made anew with an EPUB open (rotation, language, a process that was ended), and
+  the Continue row did not show what had just been read. Sign-in no longer asks for a device name (the owner): the phone's model is sent.
+  Left, as in 0.3.0: a link inside a chapter lands about 50 px beside the page grid; vertical (Japanese) text does not turn on a tap.
 - 2026-12-29: second safety audit of the Android app, on `audit/android-safety-2` (the owner: did the speed work break anything?).
   It did not lose places or books, but some of it was fragile, now fixed with tests: a book that was fetched in parts is on the disk
   before it counts as one, does not fail for bytes that are here already, and leaves no file behind; an EPUB with an odd zip is waited
@@ -9,7 +17,7 @@
   Continue is made ready, and is named as the reason instead of the server. Shelves (#73): "Select all" and series cards take what is
   listed, also while a change waits and with "On this phone"; a default filter is not kept with a shelf the server does not know.
   Two quick taps on Back no longer leave an empty screen, and after a full pull the Library stays the one with
-  shelves. Tests whose clock nobody moved use a real one. Not tried on a phone. Rules to keep: `android/README.md`, "Standing firm".
+  shelves. Tests whose clock nobody moved use a real one. Tried on a phone on 2026-12-30 (below). Rules to keep: `android/README.md`, "Standing firm".
 - 2026-12-29: second Android speed audit, on `audit/android-speed-2` (ADR 0035; the owner: "opening books seems slow").
   Timed on a phone first, with a test app beside the real one (`assemblePerf`, timing marks) and `android/tools/perf.py`:
   the server is 185 ms away, and nearly all the time was waiting. Requests no longer wait for the acknowledgement of the
