@@ -88,10 +88,10 @@ class OutboxRunnerTest {
             delay(100) // the loop looked at an empty queue and sleeps
             outbox.enqueue(1, 7, "k", "a")
             runner.kickIn(300)
-            delay(200)
-            runner.kickIn(300)
-            delay(200)
+            runner.kickIn(60_000)
+            delay(600) // longer than the first wait, however slow the machine is
             assertEquals("the first wait was dropped", emptyList<String>(), seen.toList())
+            runner.kickIn(1)
             until { seen.toList() == listOf("a") }
         }
 

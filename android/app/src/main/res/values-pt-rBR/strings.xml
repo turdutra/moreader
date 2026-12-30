@@ -136,8 +136,6 @@
     <string name="login_password">Senha</string>
     <string name="login_show_password">Mostrar senha</string>
     <string name="login_hide_password">Ocultar senha</string>
-    <string name="login_device_name">Nome do aparelho</string>
-    <string name="login_device_name_hint">Aparece na lista das suas sessões no servidor.</string>
     <string name="login_submit">Entrar</string>
     <string name="login_submitting">Entrando…</string>
     <string name="login_change_server">Usar outro servidor</string>

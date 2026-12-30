@@ -1484,8 +1484,6 @@
 			"login_password": "@common.password",
 			"login_show_password": "Show password",
 			"login_hide_password": "Hide password",
-			"login_device_name": "Device name",
-			"login_device_name_hint": "Shown in the list of your sessions on the server.",
 			"login_submit": "@common.signIn",
 			"login_submitting": "Signing in…",
 			"login_change_server": "Use another server",

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.AccountServices
@@ -34,6 +36,7 @@ import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.comic.ComicSettingsStore
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.api.PutProgressRequestDto
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.ReadEntity
@@ -803,6 +806,35 @@ class SignedInRootTest {
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForText("Dune")
         rule.onNodeWithTag(DetailTags.TITLE).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun `what was read is in the Continue row as soon as the server has the place`() {
+        fake.json("GET", "/api/v1/items/12/progress", "null")
+        fake.json(
+            "PUT",
+            "/api/v1/items/12/progress",
+            """{"item_id":12,"locator":{"page":5},"percent":50.0,"updated_at":5,"changed_at":6}""",
+        )
+
+        fun read(
+            item: Int,
+            title: String,
+        ) = """{"item_id":$item,"work_id":1,"kind":"comic","title":"$title","authors":[],"percent":50.0,"updated_at":5}"""
+        // More than fit on the screen: the row could keep the first of them in its place.
+        val before = (21..26).map { read(it, "Older $it") }
+        fake.json("GET", "/api/v1/continue", before.joinToString(",", "[", "]"))
+        show(withDownloads = true)
+        rule.waitForText("Older 21")
+        fake.json("GET", "/api/v1/continue", (listOf(read(12, "Half read")) + before).joinToString(",", "[", "]"))
+        rule.onNodeWithText("Half read").assertDoesNotExist()
+
+        runBlocking { fixture().progress.put(12, PutProgressRequestDto(JsonObject(mapOf("page" to JsonPrimitive(5))), 50.0, 5)) }
+
+        rule.waitForText("Half read")
+        rule.onNodeWithTag(LibraryTags.continueItem(12)).assertIsDisplayed()
+        rule.waitUntil(5_000) { rule.onNodeWithTag(LibraryTags.continueItem(12)).getBoundsInRoot().left >= 0.dp }
     }
 
     @Test

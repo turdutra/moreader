@@ -11,7 +11,10 @@ import app.moreader.data.net.Reachability
 import app.moreader.data.phone.PhoneIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -37,6 +40,11 @@ class ProgressStore(
 
     /** When each item's position was last sent (milliseconds). */
     private val sentAt = ConcurrentHashMap<Long, Long>()
+
+    private val _saved = MutableStateFlow(0)
+
+    /** Counts the positions the server has taken from here: its Continue row is another one after each. */
+    val saved: StateFlow<Int> = _saved
 
     /** Whose row an item's position is: a book from the phone (ADR 0024) has its own, which is never sent. */
     private fun ownerOf(itemId: Long) = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else serverId
@@ -85,6 +93,7 @@ class ProgressStore(
     /** The outbox has sent the waiting position of [itemId]. */
     fun onSent(itemId: Long) {
         sentAt[itemId] = clock()
+        _saved.update { it + 1 }
     }
 
     private suspend fun store(
@@ -118,7 +127,7 @@ class ProgressStore(
     ): PutProgressResult {
         val local = body.asRow(itemId)
         if (PhoneIds.isPhone(itemId)) return PutProgressResult.Saved(local)
-        onSent(itemId)
+        sentAt[itemId] = clock()
         return try {
             val moved = rule.movedBy(rule.serverRow(itemId), local)
             if (moved != null) hold(moved) else send(itemId, body, body, again = true)
@@ -162,6 +171,7 @@ class ProgressStore(
                 rule.setBase(itemId, result.info)
                 dropQueued(itemId, queued)
                 merge(result.info)
+                _saved.update { it + 1 }
                 result
             }
 

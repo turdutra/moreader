@@ -490,7 +490,7 @@ private fun InviteRoute(
     val viewModel: InviteViewModel =
         viewModel(
             key = key,
-            factory = viewModelFactory { initializer { InviteViewModel(sessions, defaultDeviceName(), link) } },
+            factory = viewModelFactory { initializer { InviteViewModel(sessions, deviceName(), link) } },
         )
     val ui by viewModel.state.collectAsStateWithLifecycle()
     InviteScreen(
@@ -506,7 +506,6 @@ private fun InviteRoute(
                 onUsernameChange = viewModel::onUsernameChange,
                 onPasswordChange = viewModel::onPasswordChange,
                 onAgainChange = viewModel::onAgainChange,
-                onDeviceNameChange = viewModel::onDeviceNameChange,
                 onCreate = viewModel::create,
             ),
     )
@@ -527,7 +526,7 @@ private fun ServerAndLogin(
                     initializer {
                         OnboardingViewModel(
                             sessions = sessions,
-                            defaultDeviceName = defaultDeviceName(),
+                            deviceName = deviceName(),
                             lastServerUrl = state.lastServer?.url,
                             sessionEnded = state.sessionEnded,
                             serverNotNotified = state.serverNotNotified,
@@ -548,7 +547,6 @@ private fun ServerAndLogin(
                 onBack = viewModel::backToServer,
                 onUsernameChange = viewModel::onUsernameChange,
                 onPasswordChange = viewModel::onPasswordChange,
-                onDeviceNameChange = viewModel::onDeviceNameChange,
                 onLogin = viewModel::login,
                 onInvite = onInvite,
             ),
@@ -556,7 +554,7 @@ private fun ServerAndLogin(
 }
 
 /** The phone model ("Pixel 8"), which is what the server lists under the session. */
-fun defaultDeviceName(): String {
+fun deviceName(): String {
     val model = Build.MODEL?.trim().orEmpty()
     val maker = Build.MANUFACTURER?.trim().orEmpty()
     return when {
@@ -833,6 +831,16 @@ fun SignedInRoot(
         if (hiddenSent > 0) {
             libraryViewModel.refreshContinue()
             seriesListViewModel.reload()
+        }
+    }
+
+    // What was read here has reached the server: Continue shows it once the user is back at the Library.
+    val placesSaved by remember(deps) { deps.account?.progress?.saved ?: MutableStateFlow(0) }.collectAsStateWithLifecycle()
+    var placesShown by remember(deps) { mutableIntStateOf(placesSaved) }
+    LaunchedEffect(placesSaved, route) {
+        if (route == ROUTE_LIBRARY && placesSaved != placesShown) {
+            placesShown = placesSaved
+            libraryViewModel.refreshContinue()
         }
     }
 

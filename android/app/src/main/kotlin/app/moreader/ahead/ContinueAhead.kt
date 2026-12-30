@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -273,8 +274,11 @@ class ContinueAhead(
         itemId: Long,
         pages: Set<String>,
     ) {
-        withContext(Dispatchers.IO) { pages.forEach { loader.diskCache?.remove(it) } }
-        prepared.remove(itemId, pages)
+        // Both or neither: left in between, the note would speak of pages that are gone.
+        withContext(NonCancellable + Dispatchers.IO) {
+            pages.forEach { loader.diskCache?.remove(it) }
+            prepared.remove(itemId, pages)
+        }
     }
 
     private companion object {
