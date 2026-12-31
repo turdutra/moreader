@@ -1,6 +1,10 @@
 # Progress
 
 ## Done
+- 2026-12-31: CI runs for finished work, not every push (`ci/finished-work`): draft pull requests are skipped; a pull request no
+  longer builds the image, the APKs or the memory budget, none of which caught a failure of its own in December. The memory
+  budget runs weekly and before a release (`weekly.yml`). `image.yml` publishes only after the tests pass and the image has
+  started; before, it did not wait for them. APKs are signed for tags only. The publishing part first runs when this is merged.
 - 2026-12-30: v0.4.1 prepared: no row under the Library's search field (Filter in it, Sort and the count on a line above the books;
   ADR 0036, the owner's choice), app and web. No database change. Not tried on a phone.
 - 2026-12-30: v0.4.0 released from f1dc28e (PR #75; image, signed APKs, notes).

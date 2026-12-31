@@ -26,14 +26,15 @@ Not covered: a compromised NAS, TrueNAS or Tailscale account, and physical acces
 **Build and CI:**
 - GitHub Actions pinned to commit SHAs, base images pinned by digest, the `just` and `cargo-deny`
   versions fixed; Dependabot moves the pins weekly, a week after a release at the earliest (the two
-  tool versions in `ci.yml` and `just audit` are raised by hand);
+  tool versions in `ci.yml`, `weekly.yml` and `just audit` are raised by hand);
 - the workflow token only reads; only the image publishing job may write packages;
-- release APKs are signed by a job of their own that runs on pushes to `main` only and executes
+- release APKs are signed by a job of their own that runs on release tags only and executes
   nothing from the repository; the key lives in the `android-signing` environment;
 - `cargo deny` (advisories, licences, bans, sources; `deny.toml`) and `npm audit` run in CI and as
   `just audit`;
 - published images carry a provenance attestation and an SBOM;
-- CI starts the built image with compose.yaml's hardening and waits for it to be healthy.
+- the image is published only after the tests pass and it has started with compose.yaml's hardening
+  and become healthy.
 
 ## Why
 A parser bug should cost the container, not the NAS, and should find nothing to write to or run.
@@ -82,7 +83,7 @@ The target is under 100 MB idle, with scans and page serving bounded.
 | Peak during those | 934 MB (553 with 2 arenas) | 247 MB |
 | Idle after the startup scan of the fixtures | 14 MB | 14 MB |
 
-**The gate** (`just rss-check`, CI job `memory`; scripts/rss-check.sh):
+**The gate** (`just rss-check`, CI job `memory` in `weekly.yml`: weekly and before a release; scripts/rss-check.sh):
 - the server on the fixtures: `VmHWM` when the startup scan has finished under **80 MB** (measured
   29), `VmRSS` after signing in, listing and fetching every cover under **100 MB** (measured 34 to
   43, the target itself);

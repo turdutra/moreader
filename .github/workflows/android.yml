@@ -1,12 +1,14 @@
 # The Android app. Separate from ci.yml so that it only runs when android/ or the API contract changed.
 # Every action is pinned to a commit (the version is in the comment; Dependabot updates both), the
 # token can only read, and the Android signing key is only in the `android-sign` job, which runs on
-# pushes to main and release tags and executes no code from the repository (ADR 0018). A v* tag also
+# release tags and executes no code from the repository (ADR 0018). A v* tag also
 # attaches the signed APKs to its GitHub release (`release-apk`).
 name: android
 
 on:
+  # When a pull request is ready, not while it is a draft.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "android/**"
       - "!android/**/*.md"
@@ -30,29 +32,25 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
 
 jobs:
-  # The Android app (android/): ktlint, Android lint, unit and Robolectric tests, debug and unsigned release APKs to
-  # download from the run page. The API contract test reads openapi.json. Three parts side by side: one after the
-  # other they took 16 minutes. `android-sign` needs all three.
+  # The Android app (android/): ktlint, Android lint, unit and Robolectric tests and, on main and tags only, debug and
+  # unsigned release APKs to download from the run page. The API contract test reads openapi.json. The parts run side
+  # by side: one after the other they took 16 minutes. `android-sign` needs all three.
   android:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: lint
-            tasks: ktlintCheck lint lintRelease
-          - part: test
-            tasks: test
-          - part: apk
-            tasks: assembleDebug assembleRelease
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["lint","test"]' || '["lint","test","apk"]') }}
     defaults:
       run:
         working-directory: android
@@ -99,8 +97,12 @@ jobs:
       # No signing secrets here: this job runs the build scripts and plugins of every dependency, and
       # pull request code. The release APKs come out unsigned; `android-sign` signs them.
       # On a release tag the APKs get the tag's version (versionName and versionCode); else the one in server/Cargo.toml.
-      - run: ./gradlew --no-daemon ${VERSION_TAG:+-PmoreaderVersion="$VERSION_TAG"} ${{ matrix.tasks }}
+      - run: ./gradlew --no-daemon ${VERSION_TAG:+-PmoreaderVersion="$VERSION_TAG"} $TASKS
         env:
+          TASKS: >-
+            ${{ matrix.part == 'lint' && 'ktlintCheck lint lintRelease'
+            || matrix.part == 'test' && 'test'
+            || 'assembleDebug assembleRelease' }}
           VERSION_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.part == 'apk'
@@ -125,14 +127,15 @@ jobs:
             android/app/build/test-results/
           if-no-files-found: ignore
 
-  # Signs the release APKs that `android` built. Only on pushes to main, never for a pull request, and with nothing
+  # Signs the release APKs that `android` built. Only for a release tag, and with nothing
   # but GitHub's own artifact actions and the SDK's apksigner: no checkout, no Gradle. The secrets should live in the
-  # `android-signing` environment, restricted to the main branch (Settings → Environments), so that a changed
+  # `android-signing` environment, restricted to `v*` tags (Settings → Environments), so that a changed
   # workflow on another branch cannot read them either. Without the secrets the job does nothing.
   android-sign:
     needs: android
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: android-signing
     permissions: {}
     steps:
@@ -184,6 +187,7 @@ jobs:
     needs: android-sign
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

@@ -1,5 +1,5 @@
 # moreader task runner. `just` lists the recipes.
-# The same commands run in CI (.github/workflows/ci.yml).
+# The same commands run in CI (.github/workflows/).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 

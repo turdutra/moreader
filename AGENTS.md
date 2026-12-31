@@ -44,4 +44,6 @@ propose a new ADR instead.
 - This checkout has `core.fileMode=false` (ZFS dataset): git does not record the execute bit.
   For a new executable script (e.g. a Gradle wrapper) run `git update-index --chmod=+x <file>`.
 - Git: stage files by name, never `git add .`/`-A`. Check `git diff --cached --stat` before committing.
+- Before changing dependencies, containers, CI or secrets, read "Dependency security", "CI" and "App safety" in
+  `~/projects/apps/AGENTS.md`.
 - Do not put secrets (API keys for metadata providers, tokens) in the repo. They come from env vars.
