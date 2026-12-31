@@ -51,7 +51,7 @@ class OutboxHandlers(
     /** The server took a batch of hidden or unhidden works: its lists are other ones now. */
     private val onHiddenSent: () -> Unit = {},
     /** A folder made offline got its id from the server. */
-    private val onFolderCreated: (temporary: Long, real: Long) -> Unit = { _, _ -> },
+    private val onFolderCreated: suspend (temporary: Long, real: Long) -> Unit = { _, _ -> },
     /** The server took the waiting position of an item. */
     private val onProgressSent: (itemId: Long) -> Unit = {},
     private val transaction: Transaction = { it() },

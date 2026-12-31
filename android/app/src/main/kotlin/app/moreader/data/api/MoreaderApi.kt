@@ -38,6 +38,9 @@ class ApiException(
     val body: String = "",
 ) : Exception(message) {
     val isUnauthorized get() = status == 401
+
+    /** The server was restored from an older copy and takes nothing from this phone before the next sync (ADR 0038). */
+    val isRestored get() = status == 412
 }
 
 /** The answer to a progress PUT: stored, or refused because the server keeps a newer position. */
@@ -74,6 +77,10 @@ class MoreaderApi(
     private val json: Json = ApiJson,
     /** What is known about reaching the server: while it was just unreachable, reads fail at once. */
     private val reachability: Reachability? = null,
+    /** The `server_time` this login synced from last, 0 for none: every write says it (ADR 0038). */
+    private val synced: suspend () -> Long = { 0 },
+    /** The server refused a write because it was restored from an older copy. */
+    private val onRestored: () -> Unit = {},
 ) {
     /** Also the probe of [Reachability], so it is tried even while other reads fail at once. */
     suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer(), always = true)
@@ -974,9 +981,10 @@ class MoreaderApi(
         request: Request,
         callClient: OkHttpClient,
         take: (Response) -> T,
-    ): T =
-        suspendCancellableCoroutine { cont ->
-            val call = callClient.newCall(request)
+    ): T {
+        val sent = if (request.method == "GET") request else dated(request)
+        return suspendCancellableCoroutine { cont ->
+            val call = callClient.newCall(sent)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -997,10 +1005,18 @@ class MoreaderApi(
                 },
             )
         }
+    }
+
+    /** A write names books by ids. A server that has since given them to others must know what it is told is old. */
+    private suspend fun dated(request: Request): Request {
+        val time = synced()
+        return if (time > 0) request.newBuilder().header("moreader-synced", time.toString()).build() else request
+    }
 
     private fun errorOf(response: Response): ApiException {
         val body = runCatching { response.body.string() }.getOrDefault("")
         val parsed = runCatching { json.decodeFromString(ErrorBodyDto.serializer(), body) }.getOrNull()
+        if (response.code == 412) onRestored()
         return ApiException(
             status = response.code,
             code = parsed?.error,

@@ -173,6 +173,7 @@ import app.moreader.ui.common.LogoImage
 import app.moreader.ui.common.MessageState
 import app.moreader.ui.common.NoticeHost
 import app.moreader.ui.common.OfflineLine
+import app.moreader.ui.common.RestoredNotice
 import app.moreader.ui.common.label
 import app.moreader.ui.common.missingHere
 import app.moreader.ui.common.shelfProblemText
@@ -812,6 +813,7 @@ fun SignedInRoot(
     // Not over a book or the player: it can wait until the user is back at a tab.
     deps.account?.takeIf { showTabs }?.let { account ->
         GivenUpNotice(remember(account) { GivenUp(account.db.journal()) }, account.session.serverId)
+        account.lost?.let { RestoredNotice(it) }
     }
 
     // Leaving the Library ends the selection.

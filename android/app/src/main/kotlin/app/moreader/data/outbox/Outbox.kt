@@ -34,8 +34,12 @@ enum class OutboxOutcome {
                 is ApiException -> {
                     when (e.status) {
                         408 -> NoAnswer
-                        401, 429, 502, 503, 504, 507 -> Retry
+
+                        // 412: the server was restored from an older copy; the next sync comes first.
+                        401, 412, 429, 502, 503, 504, 507 -> Retry
+
                         in 400..499 -> Dropped
+
                         else -> Failed
                     }
                 }

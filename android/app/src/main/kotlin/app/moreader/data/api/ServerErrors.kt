@@ -38,6 +38,7 @@ fun serverErrorRes(code: String?): Int? =
         "setup_complete" -> R.string.server_error_setup_complete
         "delete_not_allowed" -> R.string.server_error_delete_not_allowed
         "library_not_writable" -> R.string.server_error_library_not_writable
+        "restored" -> R.string.server_error_restored
         "library_unavailable" -> R.string.server_error_library_unavailable
         "unsafe_path" -> R.string.server_error_unsafe_path
         "file_changed" -> R.string.server_error_file_changed

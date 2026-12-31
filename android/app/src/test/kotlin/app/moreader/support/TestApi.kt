@@ -138,7 +138,11 @@ class TestHttp(
             .addNetworkInterceptor { chain -> down?.let { throw it } ?: chain.proceed(chain.request()) }
             .build()
 
-    fun api(base: HttpUrl) = MoreaderApi(base, client, reachability = reachability)
+    fun api(
+        base: HttpUrl,
+        synced: suspend () -> Long = { 0 },
+        onRestored: () -> Unit = {},
+    ) = MoreaderApi(base, client, reachability = reachability, synced = synced, onRestored = onRestored)
 }
 
 object Json {

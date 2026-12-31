@@ -25,24 +25,19 @@ import app.moreader.data.download.DownloadManifest
 import app.moreader.data.download.DownloadState
 import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.ManifestFile
-import app.moreader.data.model.ClippingKind
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
-import app.moreader.data.sync.AnnotationCreateOp
-import app.moreader.data.sync.AnnotationIdOp
-import app.moreader.data.sync.AnnotationUpdateOp
-import app.moreader.data.sync.BookmarkCreateOp
-import app.moreader.data.sync.BookmarkIdOp
-import app.moreader.data.sync.BookmarkUpdateOp
-import app.moreader.data.sync.ClippingCreateOp
-import app.moreader.data.sync.ClippingIdOp
-import app.moreader.data.sync.ClippingUpdateOp
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.ProgressPutOp
 import app.moreader.data.sync.ReadCreateOp
 import app.moreader.data.sync.SyncWriter
-import app.moreader.data.sync.rectDto
+import app.moreader.data.sync.queueClippingNote
+import app.moreader.data.sync.queueClippingRemoval
+import app.moreader.data.sync.queueMarkRemoval
+import app.moreader.data.sync.queueMarkText
+import app.moreader.data.sync.queueNewClipping
+import app.moreader.data.sync.queueNewMark
 import app.moreader.data.sync.toDto
 import app.moreader.data.sync.toEntity
 import kotlinx.coroutines.CancellationException
@@ -50,10 +45,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -205,7 +197,8 @@ class PhoneLinker(
 
     /** The item a book was, when the server has it again. */
     private suspend fun originItem(itemId: Long?): ItemDetailDto? {
-        if (itemId == null) return null
+        // Below 0: an id the server lost ([app.moreader.data.db.PhoneDao.loseOrigins]).
+        if (itemId == null || itemId < 0) return null
         return try {
             api.item(itemId)
         } catch (e: ApiException) {
@@ -229,7 +222,8 @@ class PhoneLinker(
         val matches: List<FingerprintMatchDto>
         val item: ItemDetailDto
         if (row.fingerprints.isEmpty()) {
-            // A comic that was a download has its pages, not the file: only its own item can be it (ids are not reused).
+            // A comic that was a download has its pages, not the file: only its own item can be it. (An id is another
+            // book's only after a restore, and then it is no origin any more.)
             item = originItem(origin) ?: return LinkResult.NotFound
             matches = emptyList()
         } else {
@@ -429,12 +423,8 @@ class PhoneLinker(
             // Copied before: what was written since (the note) or removed on the phone book follows.
             if (clipping.updatedAt > there.updatedAt && !there.deleted && (clipping.deleted || clipping.note != there.note)) {
                 journal.upsertClipping(there.copy(note = clipping.note, deleted = clipping.deleted, updatedAt = clipping.updatedAt))
-                if (clipping.deleted) {
-                    writer.queue(OutboxKinds.CLIPPING_DELETE, ClippingIdOp.serializer(), ClippingIdOp(id))
-                } else {
-                    val fields = buildJsonObject { put("note", clipping.note) }
-                    writer.queue(OutboxKinds.CLIPPING_UPDATE, ClippingUpdateOp.serializer(), ClippingUpdateOp(id, fields))
-                }
+                val changed = there.copy(note = clipping.note)
+                if (clipping.deleted) writer.queueClippingRemoval(changed) else writer.queueClippingNote(changed)
             }
             return
         }
@@ -449,24 +439,7 @@ class PhoneLinker(
                 sourceHighlightId = highlight,
             )
         journal.upsertClipping(moved)
-        val locator = clipping.locatorJson?.let { runCatching { ApiJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        val rect = moved.rectDto()
-        writer.queue(
-            OutboxKinds.CLIPPING_CREATE,
-            ClippingCreateOp.serializer(),
-            ClippingCreateOp(
-                itemId = item.id,
-                id = id,
-                kind = ClippingKind.entries.firstOrNull { it.wire == clipping.kind } ?: return,
-                note = clipping.note,
-                locator = locator,
-                pageIndex = clipping.pageIndex,
-                rect = rect,
-                positionS = clipping.positionS,
-                spanS = clipping.spanS,
-                sourceHighlightId = highlight,
-            ),
-        )
+        writer.queueNewClipping(moved)
     }
 
     /**
@@ -489,11 +462,7 @@ class PhoneLinker(
                     if (mine != null && !mine.deleted) personal.upsertAnnotation(moved)
                 } else if (mark.updatedAt >= theirs.updatedAt) {
                     personal.upsertAnnotation(moved)
-                    if (mark.page != null) {
-                        writer.queue(OutboxKinds.BOOKMARK_DELETE, BookmarkIdOp.serializer(), BookmarkIdOp(mark.id))
-                    } else {
-                        writer.queue(OutboxKinds.ANNOTATION_DELETE, AnnotationIdOp.serializer(), AnnotationIdOp(mark.id))
-                    }
+                    writer.queueMarkRemoval(mark)
                 }
             }
 
@@ -501,7 +470,7 @@ class PhoneLinker(
                 // Removed elsewhere, or never sent: removed only when the server's removal is the later word.
                 if (mine != null && mine.deleted && mine.updatedAt >= mark.updatedAt) return
                 personal.upsertAnnotation(moved)
-                queueCreate(moved, locator)
+                writer.queueNewMark(moved, locator)
             }
 
             // The same moment: an unchanged mark has the same text, and [updateMark] leaves it.
@@ -512,30 +481,6 @@ class PhoneLinker(
             else -> {
                 personal.mergeAnnotation(theirs.toEntity(writer.serverId))
             }
-        }
-    }
-
-    private suspend fun queueCreate(
-        mark: AnnotationEntity,
-        locator: JsonObject,
-    ) {
-        val page = mark.page
-        if (page != null) {
-            val pages = (locator["pages"] as? JsonPrimitive)?.intOrNull ?: page
-            writer.queue(OutboxKinds.BOOKMARK_CREATE, BookmarkCreateOp.serializer(), BookmarkCreateOp(mark.itemId, mark.id, page, pages))
-            mark.note?.let { note ->
-                writer.queue(
-                    OutboxKinds.BOOKMARK_UPDATE,
-                    BookmarkUpdateOp.serializer(),
-                    BookmarkUpdateOp(mark.id, buildJsonObject { put("note", note) }),
-                )
-            }
-        } else {
-            writer.queue(
-                OutboxKinds.ANNOTATION_CREATE,
-                AnnotationCreateOp.serializer(),
-                AnnotationCreateOp(mark.itemId, mark.id, mark.kind, locator, mark.color, mark.note),
-            )
         }
     }
 
@@ -555,7 +500,7 @@ class PhoneLinker(
         val locator = withServerFile(parsed, fileIds)
         val moved = mark.copy(serverId = writer.serverId, id = id, itemId = itemId, locatorJson = locator.toString())
         personal.upsertAnnotation(moved)
-        queueCreate(moved, locator)
+        writer.queueNewMark(moved, locator)
     }
 
     /** The phone book's mark was changed after it was copied: the later text wins, as everywhere. */
@@ -564,17 +509,9 @@ class PhoneLinker(
         mark: AnnotationEntity,
     ) {
         if (there.note == mark.note && there.color == mark.color) return
-        personal.upsertAnnotation(there.copy(note = mark.note, color = mark.color, updatedAt = mark.updatedAt))
-        val fields =
-            buildJsonObject {
-                put("note", mark.note)
-                if (there.page == null) mark.color?.let { put("color", it) }
-            }
-        if (there.page != null) {
-            writer.queue(OutboxKinds.BOOKMARK_UPDATE, BookmarkUpdateOp.serializer(), BookmarkUpdateOp(there.id, fields))
-        } else {
-            writer.queue(OutboxKinds.ANNOTATION_UPDATE, AnnotationUpdateOp.serializer(), AnnotationUpdateOp(there.id, fields))
-        }
+        val changed = there.copy(note = mark.note, color = mark.color, updatedAt = mark.updatedAt)
+        personal.upsertAnnotation(changed)
+        writer.queueMarkText(changed)
     }
 
     /** A finished read of the work with the day it was marked, unless one is already there. */

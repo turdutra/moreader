@@ -48,7 +48,8 @@ fun GivenUpNotice(
     )
 }
 
-private val OutboxGroup.label: Int
+/** What the user is told a kind of change is. */
+internal val OutboxGroup.label: Int
     get() =
         when (this) {
             OutboxGroup.Listening -> R.string.given_up_listening
@@ -63,6 +64,8 @@ private val OutboxGroup.label: Int
 
             OutboxGroup.Clippings -> R.string.clippings_title
 
-            // Positions and unknown kinds are never given up.
-            OutboxGroup.Settings, OutboxGroup.Positions, OutboxGroup.Other -> R.string.given_up_settings
+            OutboxGroup.Positions -> R.string.given_up_positions
+
+            // Unknown kinds are never given up.
+            OutboxGroup.Settings, OutboxGroup.Other -> R.string.given_up_settings
         }

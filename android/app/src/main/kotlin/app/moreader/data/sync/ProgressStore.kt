@@ -53,7 +53,7 @@ class ProgressStore(
      * Stores [body] for [itemId] in Room at once, then sends it unless another device moved the position meanwhile
      * ([PositionRule]): then it waits, and [PutProgressResult.Stale] carries theirs for the question. Network trouble
      * is not an error: the row is queued before any request (a process killed mid-request loses nothing) and dropped
-     * once the server has it. A 4xx other than 408/429 is thrown.
+     * once the server has it. A 4xx other than 408/412/429 is thrown.
      */
     suspend fun put(
         itemId: Long,
@@ -135,7 +135,7 @@ class ProgressStore(
             throw e
         } catch (e: ApiException) {
             if (e.isUnauthorized) onUnauthorized()
-            if (e.status in 400..499 && e.status != 408 && e.status != 429 && !e.isUnauthorized) {
+            if (e.status in 400..499 && e.status != 408 && e.status != 429 && !e.isUnauthorized && !e.isRestored) {
                 dropQueued(itemId, body) // refused for good
                 throw e
             }
