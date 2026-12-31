@@ -1,6 +1,7 @@
 # Publishes ghcr.io/<owner>/moreader. `latest` and `main` follow the main branch;
-# tags like v0.2.0 publish 0.2.0 and 0.2. Actions are pinned to commits (ADR 0018); the image
-# carries a provenance attestation and an SBOM (`docker buildx imagetools inspect`).
+# tags like v0.2.0 publish 0.2.0 and 0.2. Nothing is published before the tests pass (ci.yml; for a
+# tag weekly.yml too) and the image has started the way compose.yaml runs it. Actions are pinned to
+# commits (ADR 0018); the image carries a provenance attestation and an SBOM (`docker buildx imagetools inspect`).
 name: image
 
 on:
@@ -26,8 +27,21 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  slow-checks:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/weekly.yml
+
   publish:
+    needs: [test, slow-checks]
+    # `slow-checks` is skipped on main; without this condition that would skip `publish` too.
+    if: >-
+      ${{ !cancelled() && needs.test.result == 'success'
+      && (needs.slow-checks.result == 'success' || needs.slow-checks.result == 'skipped') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write # push to ghcr.io
@@ -36,11 +50,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
@@ -50,7 +59,56 @@ jobs:
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Build the image (not pushed yet)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: moreader:ci
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start it as a non-root user with a read-only filesystem
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect -f '{{.Config.User}}' moreader:ci)" = "65532:65532"
+
+          # The image's own user and no mounts: /config must be writable through the image's volume.
+          docker run -d --name plain --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true moreader:ci
+          for _ in $(seq 30); do
+            docker exec plain /usr/local/bin/moreader healthcheck && break
+            sleep 2
+          done
+          docker exec plain /usr/local/bin/moreader healthcheck
+
+          # compose.yaml itself (user 568, hardening, HEALTHCHECK), with runner folders for the datasets.
+          mkdir -p "$RUNNER_TEMP/books" "$RUNNER_TEMP/audiobooks" "$RUNNER_TEMP/config"
+          sudo chown 568:568 "$RUNNER_TEMP/config"
+          cat > "$RUNNER_TEMP/smoke.yaml" <<EOF
+          services:
+            moreader:
+              image: moreader:ci
+              volumes:
+                - $RUNNER_TEMP/books:/books:ro
+                - $RUNNER_TEMP/audiobooks:/audiobooks:ro
+                - $RUNNER_TEMP/config:/config
+          EOF
+          docker compose -f compose.yaml -f "$RUNNER_TEMP/smoke.yaml" up -d --wait --wait-timeout 90
+          curl -fsS http://127.0.0.1:8080/healthz
+      - name: Container logs
+        if: failure()
+        run: |
+          docker logs plain || true
+          docker logs moreader || true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The layers come from the build above, which this builder still has: what was tried is what is published.
+      - name: Publish it
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -58,5 +116,3 @@ jobs:
           sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
