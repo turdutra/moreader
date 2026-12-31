@@ -78,7 +78,10 @@ The defaults assume a home NAS that you and your family reach over Tailscale
 
 **Update:** read what changed, snapshot the config dataset, raise the version in compose.yaml and
 redeploy. **Roll back:** put the old version back; if the newer one migrated the database, restore the
-snapshot too (an older server does not open a newer database).
+snapshot too (an older server does not open a newer database). A restored database knows nothing of what came
+after the snapshot: reviews, highlights and places made since are gone from the server, and the Android app goes on
+showing its copies without sending them again (`docs/adr/0038-a-restored-database.md` proposes a way). Sign-ins
+revoked since the snapshot work again: use "Sign out everywhere".
 
 **What the container may do:** run as an unprivileged user with no capabilities and no way to gain
 privileges, write to `/config` and a small in-memory `/tmp` and nowhere else, use at most 1 GiB of
