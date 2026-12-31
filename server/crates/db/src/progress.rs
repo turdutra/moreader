@@ -56,7 +56,8 @@ pub struct NewProgress {
 pub enum PutOutcome {
     /// The position was stored (it was new, or at least as new as the stored one).
     Stored(Progress),
-    /// The stored position is newer: nothing changed. Holds the stored row.
+    /// The stored position is newer, or KOReader's is behind it: nothing changed. Holds the stored
+    /// row.
     Stale(Progress),
 }
 
@@ -85,6 +86,42 @@ pub async fn put(
     new: &NewProgress,
     now: i64,
 ) -> Result<PutOutcome> {
+    write(db, user_id, item_id, new, None, now).await
+}
+
+/// A push of KOReader, for [`put_from_koreader`].
+#[derive(Debug, Clone, Copy)]
+pub struct KoreaderPush<'a> {
+    /// The device's name, as in the `koreader.device` of the locator it writes.
+    pub device: &'a str,
+    /// The book is somewhere else in KOReader than at its previous push (or this is the first).
+    pub moved: bool,
+}
+
+/// [`put`] for a position KOReader pushed (ADR 0011, amendment "never backwards"). KOReader cannot
+/// ask its reader, and it pushes whenever a book is closed: a place that is further on, and that
+/// another device or client wrote, stays ([`PutOutcome::Stale`]). A finished book can be read
+/// again: there the push counts once the reader has moved in KOReader.
+pub async fn put_from_koreader(
+    db: &Db,
+    user_id: i64,
+    item_id: i64,
+    new: &NewProgress,
+    push: KoreaderPush<'_>,
+    now: i64,
+) -> Result<PutOutcome> {
+    write(db, user_id, item_id, new, Some(push), now).await
+}
+
+/// The check and the write in one statement, so that no other write comes between them.
+async fn write(
+    db: &Db,
+    user_id: i64,
+    item_id: i64,
+    new: &NewProgress,
+    koreader: Option<KoreaderPush<'_>>,
+    now: i64,
+) -> Result<PutOutcome> {
     let stored: Option<Progress> = sqlx::query_as(
         "INSERT INTO progress
              (user_id, item_id, locator_json, percent, position_s, updated_at, changed_at, device_id)
@@ -96,7 +133,11 @@ pub async fn put(
              updated_at   = excluded.updated_at,
              changed_at   = excluded.changed_at,
              device_id    = excluded.device_id
-         WHERE excluded.updated_at >= progress.updated_at OR progress.updated_at > ?7 + 60
+         WHERE (excluded.updated_at >= progress.updated_at OR progress.updated_at > ?7 + 60)
+           AND (?9 IS NULL
+                OR progress.percent <= excluded.percent
+                OR json_extract(progress.locator_json, '$.koreader.device') IS ?9
+                OR (progress.percent >= ?11 AND ?10))
          RETURNING *",
     )
     .bind(user_id)
@@ -107,6 +148,9 @@ pub async fn put(
     .bind(new.updated_at)
     .bind(now)
     .bind(new.device_id)
+    .bind(koreader.map(|k| k.device))
+    .bind(koreader.is_some_and(|k| k.moved))
+    .bind(FINISHED_PERCENT)
     .fetch_all(db.pool())
     .await?
     .pop();

@@ -26,13 +26,18 @@
 //! KOReader's own position in a `koreader` field), through the same last-write-wins rule as
 //! `PUT /items/{id}/progress`; a row that is somehow newer is left alone.
 //!
+//! KOReader pushes whenever a book is closed and cannot ask its reader, so a push never moves the
+//! place backwards that the web, the app or another KOReader device wrote further on: it is only
+//! stored as KOReader's own ([`progress::put_from_koreader`]). The device that wrote the row may go
+//! back, and a finished book follows KOReader again once the reader has moved there.
+//!
 //! KOReader's `GET` handling (`plugins/kosync.koplugin/main.lua`): it needs `percentage` (without it
 //! it says "No progress found"), shows `percentage` and `device` in its prompt, decides who is newer
 //! from `timestamp`, and jumps with `progress` only: `GotoPage(tonumber(progress))` for PDF-like
 //! documents and `GotoXPointer(progress)` for reflowable ones. A percentage alone cannot be applied.
-//! So when the web reader's position is newer than KOReader's, a PDF is answered with the web page
-//! number as `progress` (KOReader jumps there), but an EPUB, whose web position is a CFI that
-//! cannot be turned into a KOReader xpointer, gets KOReader's own stored position back (the web
+//! So when the web reader's position is newer than KOReader's (or was kept because it is further
+//! on), a PDF is answered with the web page number as `progress` (KOReader jumps there), but an
+//! EPUB, whose web position is a CFI that cannot be turned into a KOReader xpointer, gets KOReader's own stored position back (the web
 //! position then reaches KOReader only after KOReader pushes again). That is a known limit.
 //!
 //! These routes are not part of `openapi.json` (a protocol of its own, not the REST API); the
@@ -49,7 +54,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use db::app_passwords::Purpose;
-use db::progress::{self, NewProgress};
+use db::progress::{self, FINISHED_PERCENT, KoreaderPush, NewProgress};
 use db::{ItemKind, kosync, libraries};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -264,9 +269,11 @@ pub(crate) async fn put_progress(
         device_id: body.device_id.chars().take(MAX_DEVICE_CHARS).collect(),
         updated_at: now,
     };
+    let before = kosync::get_progress(&state.db, user.id, &stored.document).await?;
+    let moved = before.is_none_or(|b| b.progress != stored.progress);
     kosync::put_progress(&state.db, &stored).await?;
     // The KOReader position is stored; mirroring it to the web reader must not fail the push.
-    if let Err(e) = mirror_to_web(&state, &user.access, &stored).await {
+    if let Err(e) = mirror_to_web(&state, &user.access, &stored, moved).await {
         tracing::warn!(error = ?e, "cannot copy a KOReader position to the web progress");
     }
     Ok(Json(json!({ "document": body.document, "timestamp": now })))
@@ -287,11 +294,13 @@ async fn document_item(
     Ok(kosync::item_for_document(&state.db, access, document).await?)
 }
 
-/// Write a pushed KOReader position to the user's web `progress` row of the same item.
+/// Write a pushed KOReader position to the user's web `progress` row of the same item. `moved`: it
+/// is not the position KOReader pushed the last time.
 async fn mirror_to_web(
     state: &AppState,
     access: &db::access::Access,
     p: &kosync::Progress,
+    moved: bool,
 ) -> Result<(), ApiError> {
     let Some(target) = document_item(state, access, &p.document).await? else {
         return Ok(());
@@ -339,18 +348,40 @@ async fn mirror_to_web(
         updated_at: p.updated_at,
         device_id: None,
     };
-    // Last write wins, as for PUT /items/{id}/progress: a newer web row (`Stale`) stays.
-    progress::put(&state.db, p.user_id, target.item_id, &new, p.updated_at).await?;
+    // Last write wins, as for PUT /items/{id}/progress, but never backwards over another device:
+    // a newer web row, or one further on, stays (`Stale`).
+    let push = KoreaderPush {
+        device: &p.device,
+        moved,
+    };
+    progress::put_from_koreader(
+        &state.db,
+        p.user_id,
+        target.item_id,
+        &new,
+        push,
+        p.updated_at,
+    )
+    .await?;
     Ok(())
 }
 
-/// The web reader's position as a KOReader answer, if the web row is newer than `than` (the
-/// stored KOReader push, or 0) and KOReader can use it: a PDF page. See the module docs.
+/// The web row is further on than what KOReader pushed, by another device, in a book that is not
+/// finished: the push did not replace it.
+fn kept_ahead(web: &progress::Progress, locator: &Value, pushed: &kosync::Progress) -> bool {
+    web.percent > pushed.percentage * 100.0
+        && web.percent < FINISHED_PERCENT
+        && locator["koreader"]["device"].as_str() != Some(pushed.device.as_str())
+}
+
+/// The web reader's position as a KOReader answer, if the web row is newer than the stored
+/// KOReader push (or was kept because it is further on) and KOReader can use it: a PDF page. See
+/// the module docs.
 async fn web_position_for_koreader(
     state: &AppState,
     access: &db::access::Access,
     document: &str,
-    than: i64,
+    pushed: Option<&kosync::Progress>,
 ) -> Result<Option<Value>, ApiError> {
     let user_id = access.user_id;
     let Some(target) = document_item(state, access, document).await? else {
@@ -362,10 +393,10 @@ async fn web_position_for_koreader(
     let Some(web) = progress::get(&state.db, user_id, target.item_id).await? else {
         return Ok(None);
     };
-    if web.updated_at <= than {
+    let locator: Value = serde_json::from_str(&web.locator_json).unwrap_or(Value::Null);
+    if pushed.is_some_and(|p| web.updated_at <= p.updated_at && !kept_ahead(&web, &locator, p)) {
         return Ok(None);
     }
-    let locator: Value = serde_json::from_str(&web.locator_json).unwrap_or(Value::Null);
     let Some(page) = locator["locations"]["position"]
         .as_i64()
         .filter(|page| *page >= 1)
@@ -391,8 +422,9 @@ pub(crate) async fn get_progress(
 ) -> Result<Json<Value>, ApiError> {
     let user = sync_user(&state, &ip, &headers).await?;
     let stored = kosync::get_progress(&state.db, user.id, &document).await?;
-    let than = stored.as_ref().map_or(0, |p| p.updated_at);
-    if let Some(web) = web_position_for_koreader(&state, &user.access, &document, than).await? {
+    if let Some(web) =
+        web_position_for_koreader(&state, &user.access, &document, stored.as_ref()).await?
+    {
         return Ok(Json(web));
     }
     let Some(p) = stored else {

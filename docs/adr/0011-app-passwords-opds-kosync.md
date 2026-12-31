@@ -60,3 +60,21 @@ password for anyone who sees it.
 - KOReader pushes carry no client timestamp, so a push is always "now": reading further on the web
   and then closing an out-of-date book in KOReader overwrites the web position (same as two devices
   without a sync strategy).
+
+## Amendment (2026-12-31): KOReader never moves a place backwards over another device's
+This replaces the last point above. ADR 0015 (amendment 3) made it a rule that no device writes over a place another device
+moved, without asking. KOReader cannot ask, and it pushes whenever a book is closed, so the server decides:
+
+| The stored place | A push further back |
+|---|---|
+| written by the web, the app or another KOReader device (by the device name in the locator) | only stored as KOReader's own; the place stays |
+| written by the same KOReader device | moves it: going back there was on purpose |
+| of a finished book (99% or more) | moves it once the reader has moved in KOReader since its last push (reading it again); closing the book where it was does not |
+
+- A push that is as far or further moves the place, as before. The check and the write are one statement
+  (`db::progress::put_from_koreader`).
+- For a **PDF**, KOReader is still offered the page that was kept, although its own push is newer.
+- What it costs: going back on purpose in KOReader, after reading further elsewhere, does not reach the other devices until KOReader
+  is past that place, or the place is moved there.
+- The two programs count percent differently, so a push from the same page can be a little behind. It is then left out, and the web's
+  place is the more exact one anyway.

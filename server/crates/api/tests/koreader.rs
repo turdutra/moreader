@@ -145,11 +145,16 @@ impl Fixture {
     }
 
     async fn put(&self, document: &str, progress: &str, percentage: f64) -> Res {
+        self.put_from(document, progress, percentage, "Kobo Libra")
+            .await
+    }
+
+    async fn put_from(&self, document: &str, progress: &str, percentage: f64, device: &str) -> Res {
         self.send(self.auth(Req::put("/koreader/syncs/progress")).json(json!({
             "document": document,
             "progress": progress,
             "percentage": percentage,
-            "device": "Kobo Libra",
+            "device": device,
             "device_id": "A1B2C3",
         })))
         .await
@@ -613,6 +618,76 @@ async fn a_newer_web_row_is_not_overwritten_by_a_koreader_push() {
         )
         .await;
     assert_eq!(r.status, StatusCode::CONFLICT);
+}
+
+/// The web reader at `percent` of the EPUB, saved a minute ago (older than any push of the test).
+async fn web_was_at(l: &Linked, item: i64, percent: f64) {
+    let a_minute_ago = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64 - 60;
+    let body = json!({"locator": {"href": "c9.xhtml", "locations": {"position": 12}},
+                      "percent": percent, "updated_at": a_minute_ago});
+    let r = l.web_put(item, body).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}
+
+#[tokio::test]
+async fn closing_an_out_of_date_book_in_koreader_does_not_move_the_place_back() {
+    let l = linked().await;
+    web_was_at(&l, l.epub_item, 60.0).await;
+    // Closed where it was, and read on a little from there: both are behind the web.
+    for (xp, at) in [
+        ("/body/DocFragment[2]", 0.2),
+        ("/body/DocFragment[3]", 0.25),
+    ] {
+        let r = l.f.put(&l.epub_doc, xp, at).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+        let kept = l.web_progress(l.epub_item).await;
+        assert_eq!(kept["percent"], 60.0, "{kept}");
+        assert_eq!(kept["locator"]["href"], "c9.xhtml");
+        // KOReader's own position is kept for KOReader.
+        assert_eq!(l.f.get(&l.epub_doc).await.json["progress"], xp);
+    }
+
+    // Read past the web's place: now KOReader is the one that is further on.
+    l.f.put(&l.epub_doc, "/body/DocFragment[7]", 0.7).await;
+    let web = l.web_progress(l.epub_item).await;
+    assert!(
+        (web["percent"].as_f64().unwrap() - 70.0).abs() < 1e-9,
+        "{web}"
+    );
+    // The row is KOReader's: the same device may go back, another one may not.
+    l.f.put(&l.epub_doc, "/body/DocFragment[5]", 0.5).await;
+    assert_eq!(l.web_progress(l.epub_item).await["percent"], 50.0);
+    let r =
+        l.f.put_from(&l.epub_doc, "/body/DocFragment[1]", 0.1, "Old Kindle")
+            .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(l.web_progress(l.epub_item).await["percent"], 50.0);
+}
+
+#[tokio::test]
+async fn a_finished_book_follows_koreader_again_once_it_is_read_there() {
+    let l = linked().await;
+    l.kosync_at(&l.epub_doc, "/body/DocFragment[8]", 0.8, 1_000)
+        .await;
+    web_was_at(&l, l.epub_item, 100.0).await;
+    // Opened and closed where it was: still finished.
+    l.f.put(&l.epub_doc, "/body/DocFragment[8]", 0.8).await;
+    assert_eq!(l.web_progress(l.epub_item).await["percent"], 100.0);
+    // Started again in KOReader.
+    l.f.put(&l.epub_doc, "/body/DocFragment[1]", 0.02).await;
+    assert_eq!(l.web_progress(l.epub_item).await["percent"], 2.0);
+}
+
+#[tokio::test]
+async fn koreader_is_still_offered_the_pdf_page_it_did_not_move_back() {
+    let l = linked().await;
+    web_was_at(&l, l.pdf_item, 30.0).await;
+    l.f.put(&l.pdf_doc, "3", 0.075).await;
+    assert_eq!(l.web_progress(l.pdf_item).await["percent"], 30.0);
+    // The push is newer than the web's page, but the web is the one further on.
+    let r = l.f.get(&l.pdf_doc).await;
+    assert_eq!(r.json["progress"], "12");
+    assert_eq!(r.json["device"], "moreader web");
 }
 
 #[tokio::test]
