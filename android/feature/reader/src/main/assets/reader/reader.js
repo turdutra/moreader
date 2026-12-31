@@ -10,6 +10,7 @@ import '../foliate/view.js'
 import { Overlayer } from '../foliate/overlayer.js'
 import { isMarkupType, sanitizeMarkup } from './sanitize.js'
 import { contextOf, findQuote, sentencesOf } from './marks.js'
+import { noteBehind } from './notes.js'
 
 const host = document.getElementById('host')
 // The sentence for a chapter that cannot be cleaned; `open` brings it in the app's language.
@@ -315,6 +316,37 @@ function onSectionLoaded(doc, index) {
   })
 }
 
+// The footnote or endnote behind a link, read from its chapter: shown now, or parsed for this.
+async function noteOf(a, href) {
+  const doc = a.ownerDocument
+  const from = contents().find(c => c.doc === doc)?.index
+  if (from === undefined) return null
+  try {
+    const at = await view.book.resolveHref(href)
+    if (!at || typeof at.anchor !== 'function') return null
+    const there = at.index === from ? doc : await view.book.sections[at.index]?.createDocument?.()
+    const target = there && at.anchor(there)
+    if (target?.nodeType !== 1) return null
+    const after = at.index === from
+      ? (a.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      : at.index > from
+    return noteBehind(a, target, after)
+  } catch (e) {
+    console.warn('Cannot read the note of a link', e)
+    return null
+  }
+}
+
+let pressed = null
+
+// The app shows the note, or goes there and keeps the way back.
+async function onLink({ a, href }) {
+  pressed = a
+  const found = await noteOf(a, href)
+  if (pressed !== a) return
+  post({ type: 'link', href: String(href), note: found?.text ?? null, hidden: found?.hidden ?? false })
+}
+
 function relocation(v, sectionFraction, loc) {
   const index = loc.section.current
   return {
@@ -417,6 +449,10 @@ async function open({ url, fileName, mimeType, restore: target, settings, unsafe
     v.addEventListener('external-link', event => {
       event.preventDefault()
       post({ type: 'external', url: String(event.detail.href_ ?? '') })
+    })
+    v.addEventListener('link', event => {
+      event.preventDefault()
+      void onLink(event.detail)
     })
     // foliate's own `relocate` has the position in the whole book but not inside the chapter; the
     // renderer's has the chapter fraction. The view's handler runs first, so `lastLocation` is current.

@@ -57,6 +57,15 @@ sealed interface FoliateEvent {
         val url: String,
     ) : FoliateEvent
 
+    /** A link inside the book was tapped. The page has not moved. */
+    data class Link(
+        val href: String,
+        /** The words of the footnote or endnote behind it; null when it leads somewhere else. */
+        val note: String?,
+        /** The page does not show the note: there is no place to go to. */
+        val hidden: Boolean,
+    ) : FoliateEvent
+
     data class Failed(
         val message: String,
         /** Which of our errors this is (null: the engine's own words, in [message]). */
@@ -163,6 +172,10 @@ object FoliateMessages {
                 obj.string("url")?.let { FoliateEvent.ExternalLink(it) }
             }
 
+            "link" -> {
+                link(obj)
+            }
+
             "error" -> {
                 FoliateEvent.Failed(
                     message = obj.string("message").orEmpty().take(300),
@@ -245,6 +258,15 @@ object FoliateMessages {
                     ),
             )
         return FoliateEvent.Selected(ReaderSelection(text, locator, lowerHalf))
+    }
+
+    private fun link(obj: JsonObject): FoliateEvent? {
+        if (!obj.only("type", "href", "note", "hidden")) return null
+        val href = obj.string("href")?.takeIf { it.isNotEmpty() && it.length <= MAX_HREF_CHARS } ?: return null
+        val hidden = obj.strictBool("hidden") ?: return null
+        val note = obj["note"]
+        val text = if (note == null || note is JsonNull) null else obj.string("note")?.takeIf { it.isNotBlank() } ?: return null
+        return FoliateEvent.Link(href, text?.take(MAX_NOTE_CHARS), hidden)
     }
 
     private fun searchResults(obj: JsonObject): FoliateEvent? {
@@ -338,6 +360,7 @@ object FoliateMessages {
     /** Longer selections are refused: a highlight may hold 4 KiB, a little more is kept to be able to say so. */
     private const val MAX_SELECTION_CHARS = 8_000
     private const val MAX_CONTEXT_CHARS = 400
+    private const val MAX_NOTE_CHARS = 100_000
     private const val MAX_CFI_CHARS = 4_096
     private const val MAX_HREF_CHARS = 1_024
     private const val MAX_LABEL_CHARS = 200

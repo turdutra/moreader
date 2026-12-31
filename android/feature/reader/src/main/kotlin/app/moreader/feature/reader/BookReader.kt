@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -146,6 +148,9 @@ object ReaderTags {
     const val MARKS = "reader-marks-button"
     const val READ_ALOUD = "reader-read-aloud"
     const val ON_ITS_WAY = "reader-on-its-way"
+    const val WAY_BACK = "reader-way-back"
+    const val NOTE = "reader-footnote"
+    const val GO_TO_NOTE = "reader-go-to-note"
 }
 
 /**
@@ -193,6 +198,7 @@ fun BookReader(
     val session = remember(book) { ReaderSession(book.format, book.title) }
     val latestTurn by rememberUpdatedState(onUserTurn)
     session.userTurn = { latestTurn() }
+    session.visitedFrom = returnTo
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -224,7 +230,7 @@ fun BookReader(
 
     fun showHit(index: Int) {
         val hit = session.search.hits.getOrNull(index) ?: return
-        session.userTurn()
+        session.jump()
         hitIndex = index
         session.commands?.showHit(hit)
     }
@@ -283,9 +289,12 @@ fun BookReader(
             modifier
                 .fillMaxSize()
                 .background(Color(colors.background))
-                .testTag(ReaderTags.ROOT)
-                // Swipes happen inside the engines' views: a drag over the page is seen here on its way down to them.
-                .pointerInput(session) {
+                .testTag(ReaderTags.ROOT),
+        ) {
+            // Swipes happen inside the engines' views: a drag over the page is seen here on its way down to them. Around
+            // the page only: dragging the slider is not turning a page.
+            Box(
+                Modifier.fillMaxSize().pointerInput(session) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         var dragged = false
@@ -293,25 +302,26 @@ fun BookReader(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val finger = event.changes.firstOrNull { it.id == down.id }
                             if (finger != null && (finger.position - down.position).getDistance() > viewConfiguration.touchSlop * 2) {
-                                session.userTurn()
+                                session.turned()
                                 dragged = true
                             }
                         } while (event.changes.any { it.pressed })
                         if (dragged) session.asked()
                     }
                 },
-        ) {
-            if (!session.gaveUp) {
-                key(session.build) {
-                    // Built again after its web views were gone: where the reader was, not where the book opened.
-                    val from = remember { if (session.build == 0) start else session.position ?: start }
-                    when (book.format.engine) {
-                        ReaderEngine.Readium -> {
-                            ReadiumBookHost(book, from, prefs, session, onPosition)
-                        }
+            ) {
+                if (!session.gaveUp) {
+                    key(session.build) {
+                        // Built again after its web views were gone: where the reader was, not where the book opened.
+                        val from = remember { if (session.build == 0) start else session.position ?: start }
+                        when (book.format.engine) {
+                            ReaderEngine.Readium -> {
+                                ReadiumBookHost(book, from, prefs, session, onPosition)
+                            }
 
-                        ReaderEngine.Foliate -> {
-                            FoliateReaderHost(book.file, book.format, book.sourceName, from, prefs, session, onPosition)
+                            ReaderEngine.Foliate -> {
+                                FoliateReaderHost(book.file, book.format, book.sourceName, from, prefs, session, onPosition)
+                            }
                         }
                     }
                 }
@@ -331,11 +341,17 @@ fun BookReader(
                 book.arriving?.let { PageOnItsWay(it, session, Modifier.align(Alignment.Center)) }
             }
             session.error?.let { error -> ErrorState(error, onExit, Modifier.align(Alignment.Center)) }
-            if (returnTo != null && !session.loading) {
+            // After a jump the button is over the page until a page is turned, then in the bottom bar.
+            val jumped = session.jumpedFrom?.takeIf { session.justJumped && !session.chromeVisible && it != session.position }
+            if ((returnTo ?: jumped) != null && !session.loading) {
                 OutlinedButton(
                     onClick = {
-                        session.commands?.goTo(returnTo)
-                        onReturn()
+                        if (returnTo != null) {
+                            session.commands?.goTo(returnTo)
+                            onReturn()
+                        } else {
+                            session.wayBack()?.let { session.commands?.goTo(it) }
+                        }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier =
@@ -480,7 +496,7 @@ fun BookReader(
         if (showContents) {
             ModalBottomSheet(onDismissRequest = { showContents = false }) {
                 ContentsList(session.toc) { entry ->
-                    session.userTurn()
+                    session.jump()
                     session.commands?.goTo(entry)
                     showContents = false
                     session.chromeVisible = false
@@ -515,7 +531,7 @@ fun BookReader(
                     onOpen = {
                         showMarks = false
                         session.chromeVisible = false
-                        session.userTurn()
+                        session.jump()
                         session.commands?.goToMark(it)
                     },
                     onEdit = { editing = it.id },
@@ -566,6 +582,7 @@ fun BookReader(
                     },
             )
         }
+        session.note?.let { note -> NoteSheet(note, onClose = { session.note = null }) }
         refused?.let { message ->
             AlertDialog(
                 onDismissRequest = { refused = null },
@@ -612,6 +629,34 @@ fun BookReader(
                 },
                 dismissButton = { TextButton(onClick = { onNewerAnswer(false) }) { Text(stringResource(R.string.reader_newer_keep)) } },
             )
+        }
+    }
+}
+
+/** A footnote or endnote, read without leaving the page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NoteSheet(
+    note: BookNote,
+    onClose: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onClose, modifier = Modifier.testTag(ReaderTags.NOTE)) {
+        Column(Modifier.padding(horizontal = 24.dp).windowInsetsPadding(WindowInsets.navigationBars)) {
+            Text(stringResource(R.string.reader_footnote), style = MaterialTheme.typography.titleSmall)
+            Text(
+                note.text,
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            note.go?.let { go ->
+                TextButton(
+                    onClick = {
+                        onClose()
+                        go()
+                    },
+                    modifier = Modifier.testTag(ReaderTags.GO_TO_NOTE),
+                ) { Text(stringResource(R.string.reader_go_to_note)) }
+            }
         }
     }
 }
@@ -800,7 +845,7 @@ private const val SPOT_SETTLE_MS = 400L
 private const val SPOT_FLASH_MS = 3_000L
 
 @Composable
-private fun BottomBar(
+internal fun BottomBar(
     session: ReaderSession,
     onSearch: (() -> Unit)?,
     onMarks: (() -> Unit)?,
@@ -833,13 +878,19 @@ private fun BottomBar(
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
                     dragging?.let {
-                        session.userTurn()
+                        session.jump()
                         session.commands?.goToFraction(it)
                     }
                     dragging = null
                 },
                 modifier = Modifier.testTag(ReaderTags.SLIDER).semantics { contentDescription = description },
             )
+            if (session.jumpedFrom != null && session.jumpedFrom != session.position && session.visitedFrom == null) {
+                TextButton(
+                    onClick = { session.wayBack()?.let { session.commands?.goTo(it) } },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag(ReaderTags.WAY_BACK),
+                ) { Text(stringResource(R.string.reader_return_place)) }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 onSearch?.let {
                     IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.SEARCH)) {

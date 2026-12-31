@@ -20,6 +20,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.BookNote
 import app.moreader.feature.reader.R
 import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderError
@@ -167,6 +168,16 @@ internal fun FoliateReaderHost(
 
                             is FoliateEvent.ExternalLink -> {
                                 session.externalUrl = event.url
+                            }
+
+                            is FoliateEvent.Link -> {
+                                val go = { run(FoliateCommands.goToHref(event.href)) }
+                                val jump = {
+                                    session.jump()
+                                    go()
+                                }
+                                session.followed(event.note?.let { BookNote(it, jump.takeUnless { event.hidden }) })
+                                if (event.note == null) go()
                             }
 
                             is FoliateEvent.Failed -> {

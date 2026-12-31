@@ -63,6 +63,21 @@ class Reader2BridgeTest {
         for (message in wrong) assertNull(message.take(120), parse(message))
     }
 
+    @Test fun `a link says where it leads and the note behind it`() {
+        assertEquals(
+            FoliateEvent.Link("#n1", "The note.", hidden = false),
+            parse("""{"type":"link","href":"#n1","note":"The note.","hidden":false}"""),
+        )
+        assertEquals(
+            FoliateEvent.Link("filepos:0000123", null, hidden = false),
+            parse("""{"type":"link","href":"filepos:0000123","note":null,"hidden":false}"""),
+        )
+        assertNull(parse("""{"type":"link","href":"","note":null,"hidden":false}"""))
+        assertNull(parse("""{"type":"link","href":"#n1","note":7,"hidden":false}"""))
+        assertNull(parse("""{"type":"link","href":"#n1","note":"The note."}"""))
+        assertNull(parse("""{"type":"link","href":"#n1","note":null,"hidden":false,"extra":1}"""))
+    }
+
     @Test fun `tapped highlights are named by an id of the right shape only`() {
         assertEquals(
             FoliateEvent.MarkTapped("0f8b6c1e-1234-4a5b-9c3d-aaaabbbbcccc"),

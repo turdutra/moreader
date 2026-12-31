@@ -22,6 +22,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.text.HtmlCompat
 import androidx.core.view.doOnAttach
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
@@ -30,6 +31,7 @@ import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.BookNote
 import app.moreader.feature.reader.PageAction
 import app.moreader.feature.reader.R
 import app.moreader.feature.reader.ReaderCommands
@@ -51,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
+import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.OverflowableNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -61,6 +64,7 @@ import org.readium.r2.navigator.preferences.Configurable
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.DelicateReadiumApi
 import org.readium.r2.shared.ExperimentalReadiumApi
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.services.locateProgression
 import org.readium.r2.shared.util.AbsoluteUrl
@@ -218,10 +222,27 @@ private fun epubMount(
     onPageLoaded: () -> Unit,
 ): Mount {
     val factory = EpubNavigatorFactory(book.publication)
+    var go: (Link) -> Unit = {}
     val listener =
         object : EpubNavigatorFragment.Listener {
             override fun onExternalLinkActivated(url: AbsoluteUrl) {
                 session.externalUrl = url.toString()
+            }
+
+            override fun shouldFollowInternalLink(
+                link: Link,
+                context: HyperlinkNavigator.LinkContext?,
+            ): Boolean {
+                val text = (context as? HyperlinkNavigator.FootnoteContext)?.let { noteText(it.noteContent) }
+                val note =
+                    text?.let {
+                        BookNote(it) {
+                            session.jump()
+                            go(link)
+                        }
+                    }
+                session.followed(note)
+                return note == null
             }
         }
     val selection = ReadiumSelection(session)
@@ -242,6 +263,7 @@ private fun epubMount(
         )
     val fragment = fragmentFactory.instantiate(EpubNavigatorFragment::class.java.classLoader!!, EpubNavigatorFragment::class.java.name)
     val navigator = fragment as EpubNavigatorFragment
+    go = { navigator.go(it, animated = false) }
     return object : Mount(fragment) {
         override fun onViewCreated(
             fragment: Fragment,
@@ -279,6 +301,27 @@ private fun epubMount(
         }
     }
 }
+
+/**
+ * The words of a note Readium found behind a link that the book marks as a reference (HTML, cleaned by Readium), one
+ * line per paragraph. Null when there is nothing to read: the link pointed at the number of the note only, or at a
+ * whole chapter. Then the link is followed.
+ */
+internal fun noteText(html: String): String? {
+    val text =
+        HtmlCompat
+            .fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT)
+            .lines()
+            .map { it.trim(*NOTE_EDGES) }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    return text.takeIf { it.length <= MAX_NOTE_CHARS && NOTE_WORD.containsMatchIn(it) }
+}
+
+/** Spaces, the mark that stands for a picture, and the arrows of a link back to the text. */
+private val NOTE_EDGES = charArrayOf(' ', '\u00a0', '\t', '\ufffc', '\u21a9', '\u2191', '\u2934', '\ufe0e', '\ufe0f')
+private val NOTE_WORD = Regex("\\p{L}{2}")
+private const val MAX_NOTE_CHARS = 8_000
 
 private fun pdfMount(
     book: ReadiumBook,

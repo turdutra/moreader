@@ -220,10 +220,7 @@ object FoliateCommands {
             $fontRule
             img, svg, video { max-width: 100%; }
             pre { white-space: pre-wrap !important; }
-            aside[epub|type~="footnote"], aside[epub|type~="endnote"],
-            aside[epub|type~="note"], aside[epub|type~="rearnote"] {
-                display: none;
-            }
+            aside[epub|type~="footnote"] { display: none; }
             """.trimIndent()
     }
 }

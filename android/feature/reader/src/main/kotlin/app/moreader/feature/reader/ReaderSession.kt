@@ -71,6 +71,14 @@ internal sealed interface ReaderError {
     data object WebViewTooOld : ReaderError
 }
 
+/** The footnote or endnote behind a link that was tapped, shown over the page. */
+internal data class BookNote(
+    /** Its words, one line per paragraph. */
+    val text: String,
+    /** Goes to the note's own place in the book; null when the page does not show it. */
+    val go: (() -> Unit)?,
+)
+
 /**
  * The state the reader chrome shows (title, contents, progress) and the handle to the engine behind
  * it. One per open book; the engine host fills it in, the screen reads it.
@@ -170,8 +178,55 @@ internal class ReaderSession(
     /** The user is moving through the book themselves (not a layout change): ends a visit to a clipping. */
     var userTurn: () -> Unit = {}
 
+    var note by mutableStateOf<BookNote?>(null)
+
+    /** While visiting a clipping: where the user really is. */
+    var visitedFrom: BookPosition? = null
+
+    /**
+     * Where the reader was before the last jump (contents, link, slider, search, highlight). A jump counts as reading
+     * there, but the way back stays, also after turning pages, until it is taken or the book is closed.
+     */
+    var jumpedFrom by mutableStateOf<BookPosition?>(null)
+        private set
+
+    /** No page was turned since the jump: the reader may still be looking for the place. */
+    var justJumped by mutableStateOf(false)
+        private set
+
+    /**
+     * The user goes somewhere else in the book. Jumping again without reading there (another try with the slider) keeps
+     * the first place: that is where they were.
+     */
+    fun jump() {
+        val from = visitedFrom ?: jumpedFrom?.takeIf { justJumped } ?: position
+        userTurn()
+        if (from == null) return
+        jumpedFrom = from
+        justJumped = true
+    }
+
+    /** The user turned the page: they read on where they are. */
+    fun turned() {
+        justJumped = false
+        userTurn()
+    }
+
+    /** "Back to where I was": the place, which is then used up. */
+    fun wayBack(): BookPosition? =
+        jumpedFrom.also {
+            jumpedFrom = null
+            justJumped = false
+        }
+
+    /** A tapped link inside the book: its note is shown, or (null) the reader goes there, which the caller does. */
+    fun followed(note: BookNote?) {
+        this.note = note
+        if (note == null) jump()
+    }
+
     fun handle(action: PageAction) {
-        if (action != PageAction.ToggleChrome) userTurn()
+        if (action != PageAction.ToggleChrome) turned()
         when (action) {
             PageAction.Next -> if (rtl) commands?.previous() else commands?.next()
             PageAction.Previous -> if (rtl) commands?.next() else commands?.previous()
