@@ -1072,6 +1072,9 @@ export interface paths {
 		 *     access (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the
 		 *     answer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed
 		 *     and replace it. See `resync`.
+		 *
+		 *     **A restored database** (ADR 0038): when `since` is from a time that this database does not know,
+		 *     the answer has `restored` and is complete too. See there.
 		 */
 		get: operations['get_my_changes'];
 		put?: never;
@@ -2319,6 +2322,7 @@ export interface components {
 			hidden_libraries: number[];
 			hidden_works: components['schemas']['HiddenChange'][];
 			reads: components['schemas']['ReadChange'][];
+			restored?: components['schemas']['RestoredInfo'] | null;
 			/**
 			 * @description True when an admin changed what you may see at or after the `since` you sent (libraries,
 			 *     age limit, role). Entries that became forbidden are not sent as deletions, so a client must
@@ -4025,6 +4029,30 @@ export interface components {
 			 * @description Null when the item is not known any more: the scan that follows finds the files again.
 			 */
 			work_id?: number | null;
+		};
+		/**
+		 * @description What the server still knows for sure after its database was restored from an older copy.
+		 *
+		 *     Until the client has taken over an answer with this, its writes may name books by ids that are
+		 *     others' now. A client that sends the `server_time` it synced from last as the header
+		 *     `moreader-synced` with every write is refused then: `412`, `restored`.
+		 */
+		RestoredInfo: {
+			/**
+			 * Format: int64
+			 * @description Items up to this id are the same books as before. A higher id you hold may be another book's now.
+			 */
+			known_item: number;
+			/**
+			 * Format: int64
+			 * @description Everything stored up to this time is there (unix seconds). What changed later may be lost.
+			 */
+			known_until: number;
+			/**
+			 * Format: int64
+			 * @description The same for works.
+			 */
+			known_work: number;
 		};
 		/** @description A review in the changes feed. */
 		ReviewChange: components['schemas']['ReviewInfo'] & {

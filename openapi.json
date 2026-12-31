@@ -5605,7 +5605,7 @@
           "reviews"
         ],
         "summary": "Your reviews and reads changed at or after `since` (unix seconds), deleted ones included as\ntombstones, oldest change first.",
-        "description": "To sync, remember `server_time` of an answer and send it as `since` the next time. It is\nalready 5 seconds behind the server's clock, so a write that was still in flight is not\nmissed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for\nreviews and by `id` for reads; the newest `updated_at` wins).\n\n**Access changes**: this feed only carries what you may see *now*. When an admin changes your\naccess (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the\nanswer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed\nand replace it. See `resync`.",
+        "description": "To sync, remember `server_time` of an answer and send it as `since` the next time. It is\nalready 5 seconds behind the server's clock, so a write that was still in flight is not\nmissed; `since` is inclusive and a row that comes again is harmless (apply it by `work_id` for\nreviews and by `id` for reads; the newest `updated_at` wins).\n\n**Access changes**: this feed only carries what you may see *now*. When an admin changes your\naccess (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the\nanswer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed\nand replace it. See `resync`.\n\n**A restored database** (ADR 0038): when `since` is from a time that this database does not know,\nthe answer has `restored` and is complete too. See there.",
         "operationId": "get_my_changes",
         "parameters": [
           {
@@ -11617,6 +11617,17 @@
               "$ref": "#/components/schemas/ReadChange"
             }
           },
+          "restored": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RestoredInfo",
+                "description": "Set when the server's database was restored from an older copy (ADR 0038) and the `since` you\nsent is from the time that was lost. The answer is complete, as if `since` were 0, but what\nyou hold may be the only copy of what was written after `known_until`: look for that before\nyou replace it, and send it again."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resync": {
             "type": "boolean",
             "description": "True when an admin changed what you may see at or after the `since` you sent (libraries,\nage limit, role). Entries that became forbidden are not sent as deletions, so a client must\n**drop everything it holds from this feed** (reviews, reads, folders, folder entries, hidden\nworks, annotations, clippings; and its cached works, items, covers and downloads of books it can no\nlonger fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep\n`server_time` as usual. Always false for `since=0`."
@@ -15541,6 +15552,32 @@
             ],
             "format": "int64",
             "description": "Null when the item is not known any more: the scan that follows finds the files again."
+          }
+        }
+      },
+      "RestoredInfo": {
+        "type": "object",
+        "description": "What the server still knows for sure after its database was restored from an older copy.\n\nUntil the client has taken over an answer with this, its writes may name books by ids that are\nothers' now. A client that sends the `server_time` it synced from last as the header\n`moreader-synced` with every write is refused then: `412`, `restored`.",
+        "required": [
+          "known_until",
+          "known_item",
+          "known_work"
+        ],
+        "properties": {
+          "known_item": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items up to this id are the same books as before. A higher id you hold may be another book's now."
+          },
+          "known_until": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everything stored up to this time is there (unix seconds). What changed later may be lost."
+          },
+          "known_work": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same for works."
           }
         }
       },
