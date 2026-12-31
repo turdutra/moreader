@@ -57,3 +57,25 @@ storage or the server.
 - Rendering EPUB sections ourselves with `srcdoc`: foliate-js already solved pagination and
   restoring positions.
 - A separate `<audio>` per page: playback would stop on navigation.
+
+## Amendment (2026-12-31): notes open in place, and a jump has a way back
+Both ideas come from Sanguine (github.com/OmarGoubail/sanguine, MIT); no code was taken.
+
+**Notes.** The page hid footnotes, endnotes and other notes (`epubCss`) and nothing showed them: pressing the number led to
+hidden text and moved the saved place. Now a link says where it leads before anything moves (`EpubEngine.onLink`), and
+`reader/notes.ts` decides whether that is a note:
+
+- the book says so (`epub:type` or `role`, on the link or on the note), or
+- the link looks like a reference (raised, `[3]`, `*`) **and** leads forwards to a paragraph of at most 1,500 characters. A link
+  backwards is the way back from a note.
+
+The note is shown as plain text in a popup of the app: the book's markup stays in its sandboxed frame (ADR 0009). "Go to the note"
+goes to its place. Only `aside` footnotes are still hidden; endnotes and other notes stay on their page, where a chapter of notes would
+otherwise be empty.
+
+**The way back.** Contents, links, the slider, search and highlights count as reading there, as before: the place is saved. But the
+place the reader came from is kept (`reader/returnPoint.svelte.ts`) and offered in the bottom bar, also after turning pages, until it is
+used or the book is closed. Jumping again without turning a page keeps the first place. This is not a visit (ADR 0023), which does not
+move the saved place and ends with a page turn. PDF has it too; comics and audio do not.
+
+A report of the same page again (foliate sends one when a link gets the focus) no longer saves anything.

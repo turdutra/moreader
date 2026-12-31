@@ -11,6 +11,7 @@
 	import {
 		createEpubEngine,
 		type BookInfo,
+		type BookLink,
 		type EpubEngine,
 		type FileHint,
 		type Relocation,
@@ -24,6 +25,7 @@
 		type RestoreTarget
 	} from '../reader/locator';
 	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import {
@@ -42,8 +44,10 @@
 	import { clippingDialogOpen } from '../journal/dialogs';
 	import { ReaderTools } from '../reader/tools.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
+	import NotePopup from './NotePopup.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
+	import ReturnButton from './ReturnButton.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import { t } from '../i18n/index.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
@@ -139,12 +143,62 @@
 		void tools.toggleBookmark(bookmarksHere, () => engine?.pagePosition() ?? null);
 	}
 
+	/** The page on screen, to come back to. */
+	let here: Relocation | null = null;
+
+	const START: RestoreTarget = { kind: 'fraction', fraction: 0 };
+
 	/** The reader chose to go somewhere. */
 	async function goThere(move: () => Promise<void> | undefined) {
 		tools.close();
+		note = null;
 		tracking = true;
 		await move();
 		aloudBar?.moved();
+	}
+
+	/** Where the reader was before a jump. */
+	const back = new ReturnPoint<Relocation>();
+	const placeOf = (r: Relocation) => r.cfi ?? r.fraction;
+
+	/** Go somewhere else in the book (contents, link, slider, search, highlight), with a way back. */
+	async function jump(move: () => Promise<void> | undefined) {
+		const from = here;
+		// While visiting a clipping the way back is there already, to the saved place.
+		const looking = visiting(itemId);
+		await goThere(move);
+		if (from && here && !looking && placeOf(here) !== placeOf(from)) back.jumped(from);
+	}
+
+	async function goBackToPlace() {
+		const place = back.take();
+		if (!place) return;
+		await goThere(() => engine?.restore(restoreTarget(positionOf(place)) ?? START));
+	}
+
+	/** The note of the link that was pressed, open next to it. */
+	let note = $state.raw<{ text: string; hidden: boolean; link: BookLink } | null>(null);
+	let pressed: BookLink | null = null;
+
+	async function followLink(link: BookLink) {
+		pressed = link;
+		const found = await link.note;
+		if (pressed !== link) return; // another one was pressed meanwhile
+		tools.close();
+		if (found) note = { ...found, link };
+		else await jump(() => engine?.goToHref(link.href));
+	}
+
+	function goToNote() {
+		const href = note?.link.href;
+		if (href !== undefined) void jump(() => engine?.goToHref(href));
+	}
+
+	/** Says whether there was one. */
+	function closeNote(): boolean {
+		const was = note !== null;
+		note = null;
+		return was;
 	}
 
 	/** On a phone the side panel covers the page: get it out of the way after a jump. */
@@ -156,13 +210,8 @@
 		const locator = parseLocator(a.locator);
 		if (!locator) return;
 		uncover();
-		await goThere(() => engine?.show(locator));
+		await jump(() => engine?.show(locator));
 	}
-
-	/** The page on screen, to come back to. */
-	let here: Relocation | null = null;
-
-	const START: RestoreTarget = { kind: 'fraction', fraction: 0 };
 
 	function positionOf(r: Relocation) {
 		return epubLocator({
@@ -199,7 +248,7 @@
 		const cfi = hit.cfi;
 		if (!cfi) return;
 		uncover();
-		await goThere(() => engine?.show({ href: '', locations: { cfi } }));
+		await jump(() => engine?.show({ href: '', locations: { cfi } }));
 	}
 
 	function openSearch() {
@@ -261,14 +310,22 @@
 		fraction = r.fraction;
 		tocHref = r.tocHref;
 		where = r.tocLabel ?? '';
+		// The same page again (foliate reports it when a link gets the focus) is no news to save.
+		const same = here !== null && placeOf(here) === placeOf(r);
 		here = r;
-		if (!tracking) return;
+		if (!tracking || same) return;
 		// A swipe or a scroll: the user reads on from where they are.
-		if (r.turned) endVisit(itemId);
+		if (r.turned) {
+			endVisit(itemId);
+			back.turned();
+			note = null;
+		}
 		save(r);
 	}
 
 	async function act(action: PageAction) {
+		// With a note open the page behind it stays: a tap (or key) only closes the note.
+		if (closeNote()) return;
 		if (action === 'toggle-chrome') {
 			// A tap with a popup open only closes it.
 			if (tools.close()) return;
@@ -281,16 +338,18 @@
 
 	/** A page turn of the user ends a visit, when the page really changed. */
 	async function turn(direction: 1 | -1) {
-		const from = here?.cfi ?? here?.fraction;
+		const from = here && placeOf(here);
 		await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
-		if (visiting(itemId) && here && (here.cfi ?? here.fraction) !== from) {
+		if (!here || placeOf(here) === from) return;
+		back.turned();
+		if (visiting(itemId)) {
 			endVisit(itemId);
 			save(here);
 		}
 	}
 
 	function escape() {
-		if (tools.close()) return;
+		if (closeNote() || tools.close()) return;
 		if (panel === 'search') closeSearch();
 		else panel = 'none';
 	}
@@ -318,7 +377,7 @@
 
 	async function goToToc(item: TocItem) {
 		panel = 'none';
-		await goThere(() => engine?.goToHref(item.href));
+		await jump(() => engine?.goToHref(item.href));
 	}
 
 	async function jumpToConflict() {
@@ -341,8 +400,14 @@
 		instance.onRelocate(onRelocate);
 		instance.onAction((a) => void act(a));
 		instance.onCommand((c) => (c === 'escape' ? escape() : openSearch()));
-		instance.onSelection((s) => tools.select(s));
-		instance.onMarkClick((id, rect) => tools.openMark(id, rect));
+		instance.onSelection((s) => {
+			if (s) note = null;
+			tools.select(s);
+		});
+		instance.onMarkClick((id, rect) => {
+			if (!closeNote()) tools.openMark(id, rect);
+		});
+		instance.onLink((link) => void followLink(link));
 
 		void (async () => {
 			try {
@@ -463,7 +528,23 @@
 	<div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
 		<div class="host" bind:this={host}></div>
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
-		<div class="visit-slot"><VisitBanner {itemId} /></div>
+		{#if note}
+			<NotePopup
+				text={note.text}
+				rect={note.link.rect}
+				width={stageWidth}
+				height={stageHeight}
+				language={engine?.language() ?? workLanguage}
+				ongo={note.hidden ? undefined : goToNote}
+				onclose={closeNote}
+			/>
+		{/if}
+		<div class="visit-slot">
+			<VisitBanner {itemId} />
+			{#if back.place && back.fresh && !chrome && !visiting(itemId)}
+				<ReturnButton place="" floating onclick={() => void goBackToPlace()} />
+			{/if}
+		</div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
 		{/if}
@@ -631,6 +712,12 @@
 
 	<footer class="bar bottom" hidden={!chrome}>
 		<span class="where" title={where}>{where}</span>
+		{#if back.place && !visiting(itemId)}
+			<ReturnButton
+				place={`${Math.round(back.place.fraction * 100)}%`}
+				onclick={() => void goBackToPlace()}
+			/>
+		{/if}
 		<input
 			type="range"
 			aria-label={t('reader.positionInBook')}
@@ -644,7 +731,7 @@
 			onchange={async (e) => {
 				const value = Number((e.currentTarget as HTMLInputElement).value) / 1000;
 				dragFraction = null;
-				await goThere(() => engine?.goToFraction(value));
+				await jump(() => engine?.goToFraction(value));
 			}}
 		/>
 		<span class="pct" aria-live="off">{percentText}</span>

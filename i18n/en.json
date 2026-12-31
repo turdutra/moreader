@@ -1371,7 +1371,9 @@
 		"stayHere": "Stay here",
 		"smallerText": "Smaller text",
 		"largerText": "Larger text",
-		"highlightsBookmarks": "Highlights and bookmarks"
+		"highlightsBookmarks": "Highlights and bookmarks",
+		"footnote": "Footnote",
+		"goToNote": "Go to the note"
 	},
 	"android": {
 		"app": {
@@ -2390,7 +2392,9 @@
 			"reader_save_page": "@common.savePage",
 			"reader_save_region": "@common.saveRegion",
 			"reader_clippings_count": "@common.clippingsInBook",
-			"reader_return_place": "@common.backToMyPlace"
+			"reader_return_place": "@common.backToMyPlace",
+			"reader_footnote": "@reader.footnote",
+			"reader_go_to_note": "@reader.goToNote"
 		},
 		"comic": {
 			"comic_page_of": "Page {page:d} of {total:d}",

@@ -124,6 +124,8 @@ export function marginMaxInline(margin: Margin): number {
 /**
  * The CSS injected into every chapter of an EPUB. `!important` is needed to win over the book's
  * own style sheet. Sizes use `rem` on purpose: they follow the root size we set.
+ * A footnote is hidden because its link shows it (notes.ts). Endnotes and other notes stay on their
+ * page: a chapter of notes would be empty without them.
  */
 export function epubCss(settings: ReaderSettings, systemDark: boolean): string {
 	const c = themeColors(settings.theme, systemDark);
@@ -146,9 +148,6 @@ export function epubCss(settings: ReaderSettings, systemDark: boolean): string {
     }
     img, svg, video { max-width: 100%; }
     pre { white-space: pre-wrap !important; }
-    aside[epub|type~="footnote"], aside[epub|type~="endnote"],
-    aside[epub|type~="note"], aside[epub|type~="rearnote"] {
-        display: none;
-    }
+    aside[epub|type~="footnote"] { display: none; }
 `;
 }

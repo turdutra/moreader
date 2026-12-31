@@ -14,8 +14,10 @@ import {
 	type BrowserContext,
 	type Locator,
 	type ConsoleMessage,
+	type Frame,
 	type Page
 } from '@playwright/test';
+import { notesEpub } from './global-setup';
 
 const baseURL = process.env.E2E_BASE_URL;
 const user = process.env.E2E_ADMIN_USER ?? 'admin';
@@ -802,6 +804,88 @@ test('visiting a clipping does not move the saved position: ebook', async () => 
 	await page.goto('/journal');
 	await page.waitForTimeout(500);
 	expect(await progressOf(page, ids.aliceItem)).toEqual(before);
+});
+
+test('notes open in place, and a jump has a way back', async () => {
+	// Another book in the place of "Alice", whose positions do not reach the server.
+	const content = '**/api/v1/files/*/content';
+	const progress = `**/api/v1/items/${ids.aliceItem}/progress`;
+	const saved: number[] = [];
+	await page.route(content, (route) =>
+		route.fulfill({ body: notesEpub(), contentType: 'application/epub+zip' })
+	);
+	await page.route(progress, async (route) => {
+		if (route.request().method() !== 'PUT') return route.fulfill({ json: null });
+		const body = route.request().postDataJSON() as { percent: number };
+		saved.push(body.percent);
+		await route.fulfill({ json: { ...body, item_id: ids.aliceItem, device_id: null } });
+	});
+	try {
+		await page.goto(`/read/${ids.aliceItem}`);
+		await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+		await page.waitForTimeout(1000);
+		// The chapters are frames in a closed shadow root: found by their heading (one that is still
+		// loading answers at the next try).
+		const chapter = async (title: string): Promise<Frame> => {
+			let found: Frame | undefined;
+			await expect
+				.poll(
+					async () => {
+						for (const frame of page.frames().slice(1)) {
+							const heading = await frame
+								.evaluate(() => document.querySelector('h1')?.textContent)
+								.catch(() => null);
+							if (heading === title) found = frame;
+						}
+						return found !== undefined;
+					},
+					{ message: `chapter ${title} is shown` }
+				)
+				.toBe(true);
+			return found!;
+		};
+		const link = async (name: string) =>
+			(await chapter('One')).getByRole('link', { name, exact: true }).click({ timeout: 10_000 });
+		const popup = page.getByTestId('note-popup');
+		const back = page.getByTestId('return-point');
+
+		// The footnote the page hides: read in place, nothing moves, and there is no place to go to.
+		await link('1');
+		await expect(popup).toContainText('The hidden footnote.');
+		await expect(popup.getByRole('button', { name: 'Go to the note' })).toHaveCount(0);
+		await page.waitForTimeout(SAVE_WAIT_MS);
+		expect(saved).toEqual([]);
+		await expect(back).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(popup).toHaveCount(0);
+
+		// A raised number: the note is in another chapter, and can be gone to.
+		const before = await page.locator('.reader .pct').innerText();
+		await link('2');
+		await expect(popup).toContainText('2. The endnote.');
+		await popup.getByRole('button', { name: 'Go to the note' }).click();
+		await expect(popup).toHaveCount(0);
+		await chapter('Notes');
+		await expect(back).toHaveText(`↩ ${before}`);
+		await back.click();
+		await chapter('One');
+		await expect(back).toHaveCount(0);
+
+		// An ordinary link goes there; the way back is still there after turning pages.
+		await link('chapter two');
+		await chapter('Two');
+		await page.keyboard.press('ArrowRight');
+		await page.waitForTimeout(500);
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(() => saved.at(-1) ?? 0, { timeout: 20_000 }).toBeGreaterThan(30);
+		await back.click();
+		await chapter('One');
+		// Going back is where the reader is now.
+		await expect.poll(() => saved.at(-1), { timeout: 20_000 }).toBeLessThan(10);
+	} finally {
+		await page.unroute(content);
+		await page.unroute(progress);
+	}
 });
 
 test('a review draft survives filters, a reload and a change in another tab', async () => {

@@ -23,12 +23,14 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import Menu from './Menu.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
+	import ReturnButton from './ReturnButton.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import VisitBanner from './VisitBanner.svelte';
 
 	interface Props {
@@ -157,8 +159,28 @@
 	/** A page turn of the user ends a visit, when there is a page to turn to. */
 	function turn(delta: 1 | -1) {
 		const next = clampPage(page + delta, pages);
-		if (next !== page) endVisit(itemId);
+		if (next !== page) {
+			endVisit(itemId);
+			back.turned();
+		}
 		goTo(next);
+	}
+
+	/** The page before a jump. */
+	const back = new ReturnPoint<number>();
+
+	/** Go somewhere else in the book (slider, page number, search, highlight), with a way back. */
+	function jumpTo(n: number, move: (n: number) => void = goTo) {
+		const from = page;
+		// While visiting a clipping the way back is there already, to the saved page.
+		const looking = visiting(itemId);
+		move(n);
+		if (page !== from && !looking) back.jumped(from);
+	}
+
+	function goBackToPlace() {
+		const place = back.take();
+		if (place !== null) goTo(place);
 	}
 
 	/** Go to the place of a clipping: the quote flashed, the region outlined. */
@@ -330,11 +352,12 @@
 
 	function jumpToAnnotation(a: Annotation) {
 		const n = pdfPageOf(parseLocator(a.locator), pages);
-		if (n !== null) showOn(n, textOf(a));
+		if (n !== null) jumpTo(n, () => showOn(n, textOf(a)));
 	}
 
 	function jumpToHit(hit: SearchHit) {
-		if (hit.page) showOn(hit.page, { before: hit.before, highlight: hit.match, after: hit.after });
+		const quote = { before: hit.before, highlight: hit.match, after: hit.after };
+		if (hit.page) jumpTo(hit.page, (n) => showOn(n, quote));
 	}
 
 	function openSearch() {
@@ -411,7 +434,7 @@
 		event.preventDefault();
 		const n = parsePageInput(pageText, pages);
 		if (n === null) pageText = String(page);
-		else goTo(n);
+		else jumpTo(n);
 	}
 
 	function onKeydown(event: KeyboardEvent) {
@@ -447,10 +470,10 @@
 				turn(-1);
 				break;
 			case 'Home':
-				goTo(1);
+				jumpTo(1);
 				break;
 			case 'End':
-				goTo(pages);
+				jumpTo(pages);
 				break;
 			case '+':
 			case '=':
@@ -822,6 +845,9 @@
 	{/if}
 
 	<footer class="bar bottom">
+		{#if back.place !== null && !visiting(itemId)}
+			<ReturnButton place={t('common.pageN', { page: back.place })} onclick={goBackToPlace} />
+		{/if}
 		<input
 			type="range"
 			aria-label={t('common.page1')}
@@ -830,7 +856,7 @@
 			step="1"
 			value={page}
 			disabled={phase !== 'ready'}
-			onchange={(e) => goTo(Number((e.currentTarget as HTMLInputElement).value))}
+			onchange={(e) => jumpTo(Number((e.currentTarget as HTMLInputElement).value))}
 		/>
 		<span class="pct">{percent}%</span>
 	</footer>

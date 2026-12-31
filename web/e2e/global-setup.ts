@@ -76,6 +76,59 @@ export function tinyPdf(): Buffer {
 	return Buffer.from(out, 'latin1');
 }
 
+/**
+ * An EPUB with every kind of note: a footnote the page hides, a raised number that leads to an
+ * unmarked note in another chapter, and an ordinary link to a chapter.
+ */
+export function notesEpub(): Buffer {
+	const page = (title: string, body: string) =>
+		'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" ' +
+		`xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><title>${title}</title></head>` +
+		`<body><h1>${title}</h1>${body}</body></html>`;
+	const filler = '<p>Filler so that the chapter has several pages. </p>'.repeat(150);
+	const files: Record<string, string> = {
+		'one.xhtml': page(
+			'One',
+			'<p>A marked note<a epub:type="noteref" href="#fn1">1</a>, a raised one' +
+				'<a href="notes.xhtml#n2"><sup>2</sup></a> and <a href="two.xhtml">chapter two</a>.</p>' +
+				'<aside epub:type="footnote" id="fn1"><p>The hidden <i>footnote</i>.</p></aside>' +
+				filler
+		),
+		'two.xhtml': page('Two', filler),
+		'notes.xhtml': page('Notes', '<p id="n1">1. Another.</p><p id="n2">2. The endnote.</p>')
+	};
+	const names = Object.keys(files);
+	const opf =
+		'<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" ' +
+		'version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+		'<dc:identifier id="id">notes</dc:identifier><dc:title>Notes</dc:title><dc:language>en' +
+		'</dc:language></metadata><manifest>' +
+		'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
+		names
+			.map((n, i) => `<item id="c${i}" href="${n}" media-type="application/xhtml+xml"/>`)
+			.join('') +
+		`</manifest><spine>${names.map((_, i) => `<itemref idref="c${i}"/>`).join('')}</spine></package>`;
+	const nav = page(
+		'Contents',
+		`<nav epub:type="toc"><ol>${names
+			.map((n) => `<li><a href="${n}">${n.replace('.xhtml', '')}</a></li>`)
+			.join('')}</ol></nav>`
+	);
+	const container =
+		'<?xml version="1.0"?>\n<container version="1.0" ' +
+		'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile ' +
+		'full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
+	return zipStored(
+		Object.entries({
+			mimetype: 'application/epub+zip',
+			'META-INF/container.xml': container,
+			'book.opf': opf,
+			'nav.xhtml': nav,
+			...files
+		}).map(([name, text]) => ({ name, data: Buffer.from(text, 'utf8') }))
+	);
+}
+
 /** A solid-colour PNG (8-bit RGB), `width` x `height` pixels. */
 export function tinyPng(
 	width: number,

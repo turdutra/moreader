@@ -20,6 +20,7 @@ import { fromFoliate, type SearchUpdate } from '../search/results';
 import { sentencesFromSsml } from '../speech/sentences';
 import type { Sentence, SpeechSource } from '../speech/speaker';
 import { rangeOfQuote, spanOfRange, textNodes, textsOf } from './domText';
+import { noteBehind, type BookNote } from './notes';
 import { actionForKey, actionForTap, type PageAction } from './pageActions';
 import type { Box } from './popover';
 import { isMarkupType, sanitizeMarkup, stripActiveContent } from './sanitize';
@@ -84,6 +85,15 @@ export interface Relocation {
 	turned?: boolean;
 }
 
+/** A link to another place in the book that was pressed. Nothing has moved yet. */
+export interface BookLink {
+	href: string;
+	/** Where the link is on screen. */
+	rect: Box;
+	/** The footnote or endnote behind it, or null when it leads somewhere else. */
+	note: Promise<BookNote | null>;
+}
+
 /** The name and MIME type the downloaded bytes are given (see `bookFileHint`). */
 export interface FileHint {
 	name: string;
@@ -107,6 +117,8 @@ export interface EpubEngine {
 	onRelocate(listener: (r: Relocation) => void): void;
 	/** A key was pressed or the page was tapped (also inside the book's frame). */
 	onAction(listener: (a: PageAction) => void): void;
+	/** A link inside the book was pressed: the listener shows its note or goes there. */
+	onLink(listener: (link: BookLink) => void): void;
 	/** Escape or "find" pressed inside the book. */
 	onCommand(listener: (c: ReaderCommand) => void): void;
 	/** The selection changed (or moved); null when nothing is selected. */
@@ -147,6 +159,10 @@ function toToc(items: FoliateTocItem[] | undefined): TocItem[] {
 	}));
 }
 
+/** Not `instanceof`: the elements belong to the frames of the chapters. */
+const isElement = (value: unknown): value is Element =>
+	typeof value === 'object' && value !== null && (value as Node).nodeType === 1;
+
 /** Only web links open outside the reader, and never with access to this page. */
 function openExternal(href: string): void {
 	try {
@@ -170,6 +186,7 @@ export function createEpubEngine(): EpubEngine {
 	const commandListeners: ((c: ReaderCommand) => void)[] = [];
 	const emitCommand = (c: ReaderCommand) => commandListeners.forEach((l) => l(c));
 	const selectionListeners: ((s: SelectionInfo | null) => void)[] = [];
+	const linkListeners: ((link: BookLink) => void)[] = [];
 	const markListeners: ((id: string, rect: Box) => void)[] = [];
 	let marks = new Map<string, MarkSpec>();
 	/** What is drawn in each chapter's overlay, to take away what was deleted. */
@@ -189,8 +206,8 @@ export function createEpubEngine(): EpubEngine {
 	const cssValue = (name: string) =>
 		getComputedStyle(document.documentElement).getPropertyValue(name).trim() || 'currentColor';
 
-	/** A range of the chapter's frame, in the coordinates of `host`. */
-	function boxOf(doc: Document, range: Range): Box {
+	/** A range (or element) of the chapter's frame, in the coordinates of `host`. */
+	function boxOf(doc: Document, range: Range | Element): Box {
 		const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
 		const outer = host?.getBoundingClientRect();
 		const r = range.getBoundingClientRect();
@@ -241,6 +258,29 @@ export function createEpubEngine(): EpubEngine {
 			return rangeOfQuote(doc.body, quote, locator.locations?.progression);
 		}
 		return fromCfi;
+	}
+
+	/** The note behind a link, read from its chapter: shown now, or parsed for this. */
+	async function noteOf(a: Element, href: string): Promise<BookNote | null> {
+		const doc = a.ownerDocument;
+		const from = contents().find((c) => c.doc === doc)?.index;
+		const book = view?.book;
+		if (!book || from === undefined) return null;
+		try {
+			const at = await book.resolveHref(href); // MOBI and AZW3 answer later
+			if (!at || typeof at.anchor !== 'function') return null;
+			const there = at.index === from ? doc : await book.sections[at.index]?.createDocument?.();
+			const target: unknown = there && at.anchor(there);
+			if (!isElement(target)) return null;
+			const after =
+				at.index === from
+					? (a.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+					: at.index > from;
+			return noteBehind(a, target, after);
+		} catch (e) {
+			console.warn('Cannot read the note of a link', e);
+			return null;
+		}
 	}
 
 	function drawMarks(): void {
@@ -560,6 +600,12 @@ export function createEpubEngine(): EpubEngine {
 				const { href_ } = (event as CustomEvent<{ href_: string }>).detail;
 				openExternal(href_);
 			});
+			v.addEventListener('link', (event) => {
+				event.preventDefault();
+				const { a, href } = (event as CustomEvent<{ a: Element; href: string }>).detail;
+				const link = { href, rect: boxOf(a.ownerDocument, a), note: noteOf(a, href) };
+				linkListeners.forEach((l) => l(link));
+			});
 			// foliate's own `relocate` has the position in the whole book but not inside the chapter;
 			// the renderer's has the chapter fraction. The view's handler runs first (it was registered
 			// first), so `lastLocation` is already current when this one runs.
@@ -642,6 +688,10 @@ export function createEpubEngine(): EpubEngine {
 
 		onSelection(listener) {
 			selectionListeners.push(listener);
+		},
+
+		onLink(listener) {
+			linkListeners.push(listener);
 		},
 
 		clearSelection() {
