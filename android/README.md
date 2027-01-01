@@ -584,10 +584,12 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 | --- | --- |
 | `Timeline.kt` | the continuous timeline of a multi-file book (global position = start of the track + offset), chapters, resume rule; the same rules as `web/src/lib/player/timeline.ts` |
 | `SleepTimer.kt` | 15/30/45/60 minutes or end of chapter, with a 15-second fade-out (at 2x the chapter fade is in wall-clock time) |
+| `PlaybackRules.kt` | going back after a pause, what counts as a jump, skip silence near a chapter's end, the shake (ADR 0039, slice 1) |
+| `CarLibrary.kt`, `CarIds.kt`, `CarCovers.kt` | what Android Auto lists, read from Room; the media ids; the covers' content provider |
 | `ListeningTracker.kt`, `ListeningOutbox.kt` | wall-clock listening time cut into chunks of 60 s with a UUID `client_id`; each chunk is stored in the app-wide outbox at once (with its book), so closing the player or opening another book loses nothing; a failed upload stays and is re-sent unchanged, so the server counts it once; a 4xx other than 408/429 is dropped |
 | `ProgressSaver.kt`, `ProgressBodies.kt` | the position at most every 15 s while playing, at once on pause/stop/close, the latest one only; `ProgressStore.keep` stores each of them and sends one a minute (ADR 0032); a `409` is not an error: the server's row is reported (the player offers "Jump there") and the position is not sent again |
 | `AudiobookLoader.kt` | item + files + chapters + saved position, track order (track number, then natural file order), a chapter per file when the book has none |
-| `PlaybackManager.kt`, `PlaybackService.kt`, `ControllerPolicy.kt` | the ExoPlayer and the MediaSession around it; who may connect to the session |
+| `PlaybackManager.kt`, `PlaybackService.kt`, `ControllerPolicy.kt` | the ExoPlayer and the MediaLibrarySession around it; who may connect to the session |
 
 **Authenticated streaming.** ExoPlayer reads `/api/v1/files/{id}/content` through `OkHttpDataSource` built from the
 app's one `OkHttpClient`, derived with `forStreaming()` (`data/net/Http.kt`: `newBuilder()` keeps the cleartext guard,
@@ -598,29 +600,52 @@ and checks the token, the `Range` header of a seek, the guard and that the token
 
 **One timeline.** The files of a book are concatenated into a single media item (`ConcatenatingMediaSource2`, with
 the durations the server knows), so the position, duration, seeking and the system seek bar are over the whole book.
-A file without a known length is given an estimate from its size (only seeking is affected). The notification's
-previous/next buttons go to the previous/next chapter (`BookPlayer`, a `ForwardingPlayer`), and skip back/forward use
-the intervals the listener chose (10/15/30 s and 15/30/45/60 s, kept in DataStore).
+A file without a known length is given an estimate from its size (only seeking is affected). "Next" and "previous" of
+a headset, the car and the notification skip the chosen seconds (10/15/30 s back, 15/30/45/60 s forward, kept in
+DataStore), or change chapter when the listener turned that on (`BookPlayer`, a `ForwardingPlayer`); the notification's
+buttons carry the icon of the seconds, or a plain one where Media3 has none (45, 60).
 
-**Who may control the session.** `PlaybackService` is exported (the system must reach it), so `SessionGate`
-(`MediaSession.Callback.onConnect`) accepts only the app itself, controllers the platform vouches for
-(`ControllerInfo.isTrusted`: system UI, the media notification, apps with media control or notification access) and
-the packages in `ControllerPolicy.SYSTEM_PACKAGES` (system UI, Bluetooth, Android Auto when it is declared); any other
-installed app is rejected, so it cannot read the title and cover or press play. Accepted controllers other than the
-app get the player's commands without `SET_MEDIA_ITEM` and `CHANGE_MEDIA_ITEMS`, and `onAddMediaItems` /
-`onSetMediaItems` fail for them: only moreader chooses what plays (items from outside would be fetched with the app's
-HTTP client). Not testable without a device: that Bluetooth and headset buttons really arrive as one of those
-packages on every Android version; if a device's button presses stop working, look at the controller's package in
-`onConnect` and add it to the list.
+**Per book, on the device** (Room 16, `data/db/PlayerData.kt`): speed, skip silence and louder (`LoudnessEnhancer`, in a
+`try`: some devices refuse it). A new book starts with the last speed chosen, with silences and volume as they are.
+"Where I was" keeps the newest 100 jumps and pauses of a book; it goes at sign-out.
+
+**After a pause** playing goes back by its length (under 10 s nothing, under 1 min 3 s, under 5 min 10 s, under 30 min
+20 s, else 30 s), never before the chapter, and not when the place changed meanwhile. Until playing passes the place of
+the pause again nothing is saved, so no other device takes the step back for a wish. The pause is remembered in the
+marks, so it also works after the process died. After more than 5 minutes the server is asked again where the book is.
+
+**Sleep timer.** When it fires the place goes back by the fade. From the fade until 30 s after, a shake or "play" starts
+the same timer again (a chapter timer then waits for the next chapter). The accelerometer is registered only in that
+window, with a wake lock for the part after the pause. Skip silence is off for the last 30 s before the chapter's end.
+
+**Jumps** (to a chapter, a bookmark, along a bar, or more than a minute) offer "Back to ..." for a minute of listening.
+
+**With the app closed**, "play" on a headset or in the car resumes the last book at its place and speed
+(`onPlaybackResumption`, `ResumeButtonReceiver`). Opened from outside the app, where no question can be seen, another
+device's later place is taken when nothing of this phone waits to be sent; "Back to" and "Where I was" keep the old one.
+
+**Who may control the session.** `PlaybackService` is exported (the system must reach it), so `LibraryGate.onConnect`
+accepts only the app itself, controllers the platform vouches for (`ControllerInfo.isTrusted`: system UI, the media
+notification, apps with media control or notification access) and the packages in `ControllerPolicy.SYSTEM_PACKAGES`
+(system UI, Bluetooth, Android Auto); any other installed app is rejected. Only the app and Android Auto
+(`ControllerPolicy.mayChangeMedia`) may browse the library and choose a book; the others get the player's commands
+without `SET_MEDIA_ITEM` and `CHANGE_MEDIA_ITEMS`. What is chosen is only a name: `PlaybackManager` opens the book, and
+nothing from outside is ever put into the player (it would be fetched with the app's HTTP client). Not testable without
+a device: that Bluetooth and headset buttons really arrive as one of those packages on every Android version; if a
+device's button presses stop working, look at the controller's package in `onConnect` and add it to the list.
 
 **Audio focus and noisy events** are ExoPlayer's: `setAudioAttributes(speech, handleAudioFocus = true)` and
 `setHandleAudioBecomingNoisy(true)`. The player belongs to `PlaybackManager`, which outlives the service; the service
 wraps it in a `MediaSession` and a foreground notification (`mediaPlayback`). Android 13+ asks for the notification
 permission when the first book starts; playback works without it.
 
-**Android Auto is not declared.** It needs a `MediaLibraryService` with a browse tree and a way to turn a media id into
-the concatenated book (the session's `onSetMediaItems` would replace the concatenated source). That is a small,
-separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a change of the base class.
+**Android Auto** (`res/xml/automotive_app_desc.xml`): reading now, recently added, series and what is on the phone,
+search, and the chapters of a book that has several files or, when downloaded, several chapters (such a book opens as a
+list with "Continue" first). All of it is read from Room, without the books the user hid or unticked libraries; without
+the server only what is on the phone is listed. Signed out, the tree is one line asking to sign in. Covers are
+`content://<app>.covers/...` addresses of a provider that is **not exported**: Android Auto is granted each one it is
+handed, and a cover that is not on the phone is fetched by the app, so the token never leaves it. A side-loaded app
+shows in Android Auto only with "Unknown sources" enabled in Android Auto's developer settings.
 
 ## Comics and series
 
@@ -695,7 +720,13 @@ missing keep rule shows as a crash in Readium, Media3 or a serializer on first u
 **Not tested without a device (6b-2):** real audio playback and seeking in real MP3/M4B files, the foreground service
 and its notification, the lock-screen and Bluetooth/headset controls, audio focus and the unplugged-headphones pause,
 the sleep timer fade as heard, the notification permission prompt, the comic reader on real pages and gestures (the
-module has its own tests), image loading through Coil, and Android Auto (not declared).
+module has its own tests), image loading through Coil.
+
+**Only a phone, a headset or a car can show (audio player, Android Auto):** that the app appears in Android Auto at all,
+its lists, search, voice search and covers there; "play" from a headset, Bluetooth or the car with the app not running
+(also that Android lets the service start in the foreground in time while the book still loads); next and previous of real
+buttons; the icons in the notification and the car; the shake's strength and whether the sensor still reports with the
+screen off; `LoudnessEnhancer` and skip silence as heard; going back after a phone call; the sleep timer's last words.
 
 **Not tested without a device (arriving books):** Readium's web views waiting for parts that have not come (how many wait
 at once, what the page shows meanwhile), Android's own zip reader on a file with holes, and all of it on a poor line.
