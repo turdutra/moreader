@@ -657,13 +657,26 @@ shows in Android Auto only with "Unknown sources" enabled in Android Auto's deve
   with its own 256 MB disk cache (so reading does not push covers out), cleared on sign-out.
 - **Memory.** A page is decoded to at most 32 MB (8 megapixels, `PageDecode`): its request carries a size box derived
   from the width asked, the shape the server measured and that budget, with `Precision.INEXACT` and `Scale.FIT`, so a
-  tall webtoon strip is scaled down to fit and a page narrower than asked is never enlarged. (A strip of 800x30000 px is
-  decoded at about 480x18000 px: sharpness is traded for not crashing; cutting very tall images into tiles that
-  are decoded on demand would keep all the pixels and is future work.) The two Coil loaders have explicit memory
-  caches (`ImageMemory`): pages 15% and covers 10% of the heap class, 25% together, where Coil's default gives each
-  loader 25%. The pages' one is emptied when the reader is left.
+  page narrower than asked is never enlarged. The two Coil loaders have explicit memory caches (`ImageMemory`): pages
+  15% and covers 10% of the heap class, 25% together. The pages' one is emptied when the reader is left.
+- **Tall pages** (three times as high as wide, or more, and over 32 MB) keep their sharpness: `TallDecoder` decodes
+  them at the width shown, never wider than they are, region by region into immutable strips of at most 8 MB
+  (`StripImage`), of which only those drawn reach the GPU. The limit counts for the whole page (`tallLimitBytes`):
+  half the memory class in bytes, at most 192 MB, 32 MB on a low-RAM device; above it the page is scaled down to it.
+  An 800x30000 page is 92 MB at its own width (before: 473x17700, 32 MB). It cannot end the app by itself: the bitmaps
+  are outside the Java heap, no single one is too large to draw, a failed allocation falls back to the usual 32 MB
+  decode, and only the pages composed (on screen and their neighbours) are held, as the memory cache keeps none that
+  large. Preloading only brings such a page to the disk. Each region reads the rows above it again (Mihon's warning).
+- **What of a page is shown** (ADR 0039 slice 8, paged modes): borders of one even colour are found on a 256 px copy
+  off the main thread (`findContent`, kept for as long as the app runs) and not shown; a wide page is two screens in
+  reading order (`buildSpreads(split = …)`). Bookmarks, clippings and the place stay those of the whole page
+  (`toShown`/`toWhole`). Brightness, warmth and grey are a colour matrix on drawing. The web reader has the same rules
+  (`pageView.ts`); `fixtures/comic-view.json` checks both.
+- **The next volume** is got ready three pages before the end (`ahead/NextVolumeAhead`): its book, page list and first
+  three pages on the disk, once, and only on an unmetered network without data or battery saver.
 - `ComicSettingsStore` keeps the reader settings per series (`series-<id>`, or `work-<id>` without one) in DataStore;
-  the first time, the direction comes from the work's (or its series') `reading_direction`.
+  the first time, it starts from the default made with "Use for all comics" (else the reader's own), and the direction
+  comes from the work's (or its series') `reading_direction`.
 - Progress is `{type:"comic", page, pages}` with `percent = page/pages` through `rememberPageReporter` (2 s debounce)
   and a `ProgressSaver` on the app scope, so the last page is saved even when the reader closes at once. A `409`
   leaves the server's newer position alone. The start page is the saved one (the first one for a finished comic).
@@ -722,6 +735,10 @@ missing keep rule shows as a crash in Readium, Media3 or a serializer on first u
 and its notification, the lock-screen and Bluetooth/headset controls, audio focus and the unplugged-headphones pause,
 the sleep timer fade as heard, the notification permission prompt, the comic reader on real pages and gestures (the
 module has its own tests), image loading through Coil.
+
+**Only a phone can show (comic reader, ADR 0039 slice 8):** how long a tall page takes to decode in strips and
+whether scrolling stays smooth, what such pages do to a phone short of memory, seams between strips on a real GPU, how
+well borders are found on real scans, and whether a page visibly moves when its borders are found late.
 
 **Only a phone, a headset or a car can show (audio player, Android Auto):** that the app appears in Android Auto at all,
 its lists, search, voice search and covers there; "play" from a headset, Bluetooth or the car with the app not running

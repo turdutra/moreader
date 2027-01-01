@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -75,6 +76,7 @@ class ComicReaderTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val requested = CopyOnWriteArrayList<String>()
+    private val decoders = CopyOnWriteArrayList<Pair<String, Boolean>>()
     private val changes = CopyOnWriteArrayList<Pair<Int, Int>>()
     private val settingsChanges = CopyOnWriteArrayList<ComicSettings>()
     private var exits = 0
@@ -88,6 +90,7 @@ class ComicReaderTest {
                 add(
                     Interceptor { chain ->
                         requested.add(chain.request.data.toString())
+                        decoders.add(chain.request.data.toString() to (chain.request.decoderFactory != null))
                         chain.proceed()
                     },
                 )
@@ -229,6 +232,58 @@ class ComicReaderTest {
     fun anEmptyComicSaysSo() {
         show(source = FakeSource(count = 0))
         rule.onNodeWithText("This comic has no pages.").assertIsDisplayed()
+    }
+
+    // --- wide pages in halves --------------------------------------------------------------------
+
+    /** Page 2 is wide. */
+    private fun withSpread() = FakeSource(count = 4, dims = { if (it == 1) 1400 to 900 else 600 to 900 })
+
+    @Test
+    fun aWidePageIsReadInTwoHalvesAndCountsAsOne() {
+        show(source = withSpread(), settings = ComicSettings(splitWide = true))
+        next()
+        assertShowing("Page 2 of 4")
+        next()
+        assertShowing("Page 2 of 4")
+        next()
+        assertShowing("Page 3 of 4")
+        assertEquals(listOf(2 to 4, 3 to 4), changes.toList())
+        // Back from page 3: the second half of page 2, then its first, then page 1.
+        previous()
+        previous()
+        assertShowing("Page 2 of 4")
+        previous()
+        assertShowing("Page 1 of 4")
+    }
+
+    @Test
+    fun splittingIsOffByDefault() {
+        show(source = withSpread())
+        next()
+        next()
+        assertShowing("Page 3 of 4")
+    }
+
+    @Test
+    fun useForAllComicsHandsOverTheSettings() {
+        var used: ComicSettings? = null
+        rule.setContent {
+            SettingsPanel(ComicSettings(grey = true), ReaderTheme.NIGHT.palette(), {}, {}, onUseForAll = { used = ComicSettings(grey = true) })
+        }
+        rule.onNodeWithText("Use for all comics").performScrollTo().performClick()
+        assertEquals(ComicSettings(grey = true), used)
+        rule.onNodeWithText("Now the default for comics").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPageOfUnknownShapeIsPreloadedAsItWillBeShown() {
+        // Else a scaled-down copy would sit in the memory cache under the sharp one's name.
+        show(source = FakeSource(dims = { null }))
+        settle()
+        val pages = decoders.filterNot { it.first.endsWith("?w=$THUMBNAIL_MAX_WIDTH_PX") }
+        assertTrue(pages.any { it.first.startsWith("page/3?") })
+        assertTrue("$pages", pages.all { it.second })
     }
 
     // --- what is loaded first --------------------------------------------------------------------

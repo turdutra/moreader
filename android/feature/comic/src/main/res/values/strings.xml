@@ -53,4 +53,11 @@
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
     <string name="comic_return_place">Back to where I was</string>
+    <string name="comic_cut_margins">Cut margins</string>
+    <string name="comic_split_wide">Split wide pages</string>
+    <string name="comic_brightness">Brightness</string>
+    <string name="comic_warmth">Warmth</string>
+    <string name="comic_grey">Shades of grey</string>
+    <string name="comic_use_for_all">Use for all comics</string>
+    <string name="comic_used_for_all">Now the default for comics</string>
 </resources>

@@ -440,7 +440,14 @@
 		"changesForEveryone": "This changes the book for everyone.",
 		"asFound": "As found",
 		"shelfNotDeleted": "Nothing was deleted. {error}",
-		"savedFilterShelfGone": "A shelf in “{name}” is gone, so the filter was not applied."
+		"savedFilterShelfGone": "A shelf in “{name}” is gone, so the filter was not applied.",
+		"cutMargins": "Cut margins",
+		"splitWide": "Split wide pages",
+		"brightness": "Brightness",
+		"warmth": "Warmth",
+		"greyscale": "Shades of grey",
+		"useForAllComics": "Use for all comics",
+		"usedForAllComics": "Now the default for comics"
 	},
 	"web": {
 		"language": {
@@ -2469,7 +2476,14 @@
 			"comic_save_page": "@common.savePage",
 			"comic_save_region": "@common.saveRegion",
 			"comic_clippings_count": "@common.clippingsInBook",
-			"comic_return_place": "@common.backToMyPlace"
+			"comic_return_place": "@common.backToMyPlace",
+			"comic_cut_margins": "@common.cutMargins",
+			"comic_split_wide": "@common.splitWide",
+			"comic_brightness": "@common.brightness",
+			"comic_warmth": "@common.warmth",
+			"comic_grey": "@common.greyscale",
+			"comic_use_for_all": "@common.useForAllComics",
+			"comic_used_for_all": "@common.usedForAllComics"
 		}
 	},
 	"genre": {
