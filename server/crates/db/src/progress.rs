@@ -96,6 +96,18 @@ pub struct KoreaderPush<'a> {
     pub device: &'a str,
     /// The book is somewhere else in KOReader than at its previous push (or this is the first).
     pub moved: bool,
+    /// Both places are known in the book: which is further on is told by them, not by the percent.
+    pub compared: Option<Compared<'a>>,
+}
+
+/// A stored position that was compared, by its place in the book, with the one being pushed.
+#[derive(Debug, Clone, Copy)]
+pub struct Compared<'a> {
+    /// The stored locator the comparison was made with. When the row holds another by the time of
+    /// the write, the percent decides.
+    pub locator_json: &'a str,
+    /// The pushed place is before the stored one.
+    pub behind: bool,
 }
 
 /// [`put`] for a position KOReader pushed (ADR 0011, amendment "never backwards"). KOReader cannot
@@ -135,7 +147,8 @@ async fn write(
              device_id    = excluded.device_id
          WHERE (excluded.updated_at >= progress.updated_at OR progress.updated_at > ?7 + 60)
            AND (?9 IS NULL
-                OR progress.percent <= excluded.percent
+                OR CASE WHEN progress.locator_json IS ?12 THEN NOT ?13
+                        ELSE progress.percent <= excluded.percent END
                 OR json_extract(progress.locator_json, '$.koreader.device') IS ?9
                 OR (progress.percent >= ?11 AND ?10))
          RETURNING *",
@@ -151,6 +164,8 @@ async fn write(
     .bind(koreader.map(|k| k.device))
     .bind(koreader.is_some_and(|k| k.moved))
     .bind(FINISHED_PERCENT)
+    .bind(koreader.and_then(|k| k.compared).map(|c| c.locator_json))
+    .bind(koreader.and_then(|k| k.compared).is_some_and(|c| c.behind))
     .fetch_all(db.pool())
     .await?
     .pop();
