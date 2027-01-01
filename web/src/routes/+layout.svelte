@@ -13,6 +13,7 @@
 	import { withoutFilters } from '../lib/library/filters';
 	import { viewMemory } from '../lib/library/view';
 	import { closePlayer, player } from '../lib/player/player.svelte';
+	import { clearMarks as clearPlayMarks } from '../lib/player/playerStore';
 	import { guardRedirect } from '../lib/url';
 	import { resetFolders } from '../lib/organise/folders.svelte';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
@@ -88,8 +89,10 @@
 
 	// Signing out (or an expired session) stops the audio: the next person must not hear it.
 	$effect(() => {
-		if (session.phase === 'ready' && session.user === null && player.itemId !== null) {
-			void closePlayer();
+		if (session.phase === 'ready' && session.user === null) {
+			if (player.itemId !== null) void closePlayer();
+			// After the close, which notes its pause at once.
+			clearPlayMarks();
 		}
 	});
 

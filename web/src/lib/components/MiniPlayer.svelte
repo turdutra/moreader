@@ -5,7 +5,7 @@
 	import { audioBookmarkLocator, audioPositionOf } from '../annotations/list';
 	import { AnnotationStore } from '../annotations/store.svelte';
 	import { formatClock } from '../format';
-	import { t } from '../i18n/index.svelte';
+	import { intlLocale, t } from '../i18n/index.svelte';
 	import { session } from '../session.svelte';
 	import type { ClippingEntry } from '../api/journal';
 	import { DEFAULT_SPAN_S, SPAN_CHOICES, momentClipping, spotOf } from '../journal/clippings';
@@ -28,9 +28,12 @@
 		previousChapter,
 		rewind,
 		seek,
+		setChapterKeys,
 		setRate,
+		setRewindAfterPause,
 		setSleep,
-		togglePlay
+		togglePlay,
+		undoJump
 	} from '../player/player.svelte';
 	import { SLEEP_MINUTES, sleepLabel } from '../player/sleepTimer';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
@@ -152,6 +155,21 @@
 		setRate(Number((event.currentTarget as HTMLSelectElement).value));
 	}
 
+	function checked(event: Event): boolean {
+		return (event.currentTarget as HTMLInputElement).checked;
+	}
+
+	/** When a mark was made: the time, with the day for an older one. */
+	function markedAt(ms: number): string {
+		const when = new Date(ms);
+		const today = when.toDateString() === new Date().toDateString();
+		return when.toLocaleString(intlLocale(), {
+			...(today ? {} : { day: 'numeric', month: 'short' }),
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	}
+
 	function sleepOff() {
 		setSleep(null);
 	}
@@ -192,6 +210,26 @@
 				</div>
 			</div>
 
+			<fieldset class="switches">
+				<legend>{t('common.controls')}</legend>
+				<label>
+					<input
+						type="checkbox"
+						checked={player.rewindAfterPause}
+						onchange={(e) => setRewindAfterPause(checked(e))}
+					/>
+					{t('common.rewindAfterPause')}
+				</label>
+				<label>
+					<input
+						type="checkbox"
+						checked={player.chapterKeys}
+						onchange={(e) => setChapterKeys(checked(e))}
+					/>
+					{t('web.player.chapterKeys')}
+				</label>
+			</fieldset>
+
 			{#if store && player.workId !== null}
 				<section aria-label={t('common.bookmarks')}>
 					<AnnotationsPanel
@@ -224,8 +262,34 @@
 					{/each}
 				</ol>
 			{/if}
+
+			{#if player.marks.length > 0}
+				<details class="history">
+					<summary>{t('common.whereIWas')}</summary>
+					<ol aria-label={t('common.whereIWas')}>
+						{#each player.marks as m, i (i)}
+							<li>
+								<button onclick={() => seek(m.position_s)}>
+									<span class="time">{formatClock(m.position_s)}</span>
+									<span>{m.kind === 'jump' ? t('common.jumped') : t('common.paused')}</span>
+									<span class="len">{markedAt(m.at)}</span>
+								</button>
+							</li>
+						{/each}
+					</ol>
+				</details>
+			{/if}
 		</div>
 	{/if}
+
+	<!-- Always there, so that a screen reader hears the offer when it appears. -->
+	<div class="undo" role="status">
+		{#if player.undo !== null}
+			<button class="btn small secondary" onclick={undoJump}>
+				{t('common.backToTime', { time: formatClock(player.undo) })}
+			</button>
+		{/if}
+	</div>
 
 	{#if draft}
 		<form class="draft" onsubmit={saveBookmark} aria-label={t('web.player.newBookmark')}>
@@ -601,6 +665,68 @@
 
 	.chip.off {
 		color: var(--danger);
+	}
+
+	.switches {
+		display: grid;
+		gap: 0.3rem;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		font-size: 0.85rem;
+	}
+
+	.switches legend {
+		padding: 0;
+		color: var(--muted);
+	}
+
+	.undo {
+		display: flex;
+		justify-content: center;
+	}
+
+	.undo button {
+		margin-top: var(--space-2);
+	}
+
+	.history {
+		margin-bottom: 0.75rem;
+	}
+
+	.history summary {
+		cursor: pointer;
+		font-size: 0.85rem;
+		color: var(--muted);
+	}
+
+	.history ol {
+		list-style: none;
+		margin: 0.3rem 0 0;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
+	.history li + li {
+		border-top: 1px solid var(--border);
+	}
+
+	.history button {
+		display: grid;
+		grid-template-columns: 5rem 1fr auto;
+		gap: 0.5rem;
+		width: 100%;
+		padding: 0.45rem 0.7rem;
+		border: 0;
+		background: transparent;
+		color: var(--text);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.history button:hover {
+		background: var(--bg);
 	}
 
 	.chapters {
