@@ -376,3 +376,77 @@ pub async fn listening_for_item(
     .await?;
     Ok(rows)
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct ReadingSession {
+    pub id: i64,
+    pub user_id: i64,
+    pub item_id: i64,
+    pub started_at: i64,
+    pub seconds: i64,
+    pub words: Option<i64>,
+    pub device_id: Option<i64>,
+    pub client_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewReading {
+    pub started_at: i64,
+    /// 1 to 3600 (the database rejects other values).
+    pub seconds: i64,
+    /// 0 to 100,000, or not known.
+    pub words: Option<i64>,
+    pub device_id: Option<i64>,
+    /// As [`NewListening::client_id`].
+    pub client_id: Option<String>,
+}
+
+/// Append a chunk of reading time. Returns the stored row and whether it is new, as
+/// [`add_listening`].
+pub async fn add_reading(
+    db: &Db,
+    user_id: i64,
+    item_id: i64,
+    new: &NewReading,
+) -> Result<(ReadingSession, bool)> {
+    let inserted: Option<ReadingSession> = sqlx::query_as(
+        "INSERT INTO reading_sessions
+             (user_id, item_id, started_at, seconds, words, device_id, client_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING
+         RETURNING *",
+    )
+    .bind(user_id)
+    .bind(item_id)
+    .bind(new.started_at)
+    .bind(new.seconds)
+    .bind(new.words)
+    .bind(new.device_id)
+    .bind(&new.client_id)
+    .fetch_all(db.pool())
+    .await?
+    .pop();
+    if let Some(row) = inserted {
+        return Ok((row, true));
+    }
+    let existing: ReadingSession =
+        sqlx::query_as("SELECT * FROM reading_sessions WHERE user_id = ? AND client_id = ?")
+            .bind(user_id)
+            .bind(&new.client_id)
+            .fetch_one(db.pool())
+            .await?;
+    Ok((existing, false))
+}
+
+/// The reading chunks of a user on an item, oldest first.
+pub async fn reading_for_item(db: &Db, user_id: i64, item_id: i64) -> Result<Vec<ReadingSession>> {
+    let rows = sqlx::query_as(
+        "SELECT * FROM reading_sessions WHERE user_id = ? AND item_id = ?
+         ORDER BY started_at, id",
+    )
+    .bind(user_id)
+    .bind(item_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
