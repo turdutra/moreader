@@ -15,6 +15,10 @@ pub const MAX_COMPANION_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// OPFs of a few MB; 8 MB leaves room for them.
 pub const MAX_EPUB_OPF_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Largest chapter of an EPUB read into memory to find a place in it (KOReader sync, ADR 0011), by
+/// the bytes actually produced. The same as `domain::xpointer::MAX_CHAPTER_BYTES`.
+pub const MAX_EPUB_CHAPTER_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Allocation limit applied to lofty (audio tags). It bounds every single tag item, such as an
 /// embedded picture, that lofty will allocate. This is lofty's own default, set explicitly so the
 /// bound does not change silently with a lofty upgrade.

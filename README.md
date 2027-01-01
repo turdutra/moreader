@@ -520,10 +520,25 @@ support as the REST file route), because apps cannot use `/api`. OPDS 2.0 (JSON)
 username and the MD5 of the password in `x-auth-user`/`x-auth-key`; the server stores a hash of
 that for each app password. *Register* is refused (403, with a hint): accounts are made in
 moreader. KOReader names a book by a hash of the file; with the default *Binary* matching
-method that is its partial MD5, which moreader computes for EPUB and PDF files (lazily, when
-`GET /api/v1/koreader/progress` asks) so each position can be linked to the book it belongs to.
-Linking it to the web reader's own progress is not done yet. The *Filename* matching method
-works for syncing between KOReader devices but cannot be linked to a book.
+method that is its partial MD5, which moreader computes for EPUB and PDF files (lazily) so that a
+position can be linked to the book it belongs to. The *Filename* matching method works for syncing
+between KOReader devices but cannot be linked to a book.
+
+**Positions go both ways** between KOReader and the web reader and the app
+([ADR 0011](docs/adr/0011-app-passwords-opds-kosync.md)):
+
+- **EPUB:** KOReader's exact place is turned into ours, and the web and the app open there. The other
+  way, KOReader is offered the place you reached on the web or in the app and jumps to it. The web
+  reader's place is exact; the app's is a share of the chapter, so KOReader may open a page off.
+- When a place cannot be told (a book that is not well formed, a MOBI or FB2), only the percentage
+  goes from KOReader to moreader, and KOReader keeps its own position.
+- **PDF:** the page, both ways.
+- A push from KOReader never moves your place backwards over one another device wrote.
+
+In KOReader, *Progress sync → Automatically keep documents in sync* makes it push and pull by itself;
+otherwise use *Push progress from this device* and *Pull progress from other devices*. Pulling asks
+before it jumps forward, and by default ignores a position older than your last page turn
+(*Sync behavior*).
 
 OPDS and KOReader follow the same rules as the web: books you hid are not listed, and books you may
 not access are neither listed nor downloadable (the feeds have no folder view).

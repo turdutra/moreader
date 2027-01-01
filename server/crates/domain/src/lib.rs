@@ -7,6 +7,7 @@ pub mod genre;
 pub mod link;
 pub mod manga;
 pub mod similar;
+pub mod xpointer;
 
 use std::fmt;
 
