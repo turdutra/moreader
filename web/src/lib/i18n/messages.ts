@@ -101,6 +101,12 @@ export const en = {
 	'common.unknown': 'Unknown',
 	'common.sleepTimer': 'Sleep timer',
 	'common.endOfChapter': 'End of chapter',
+	'common.rewindAfterPause': 'Go back a little after a pause',
+	'common.backToTime': 'Back to {time}',
+	'common.whereIWas': 'Where I was',
+	'common.jumped': 'Jumped',
+	'common.paused': 'Paused',
+	'common.controls': 'Controls',
 	'common.wantToRead': 'Want to read',
 	'common.reading': 'Reading',
 	'common.finished': 'Finished',
@@ -642,6 +648,7 @@ export const en = {
 	'web.player.bookmarkMoment': 'Bookmark this moment',
 	'web.player.hideSettings': 'Hide chapters and settings',
 	'web.player.showSettings': 'Show chapters and settings',
+	'web.player.chapterKeys': 'Headset and keyboard: next and previous change chapter',
 	'web.player.close': 'Close player',
 	'web.appPasswords.any': 'OPDS and KOReader sync',
 	'web.appPasswords.opds': 'OPDS catalogue only',
@@ -1381,6 +1388,12 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.unknown': 'Desconhecido',
 	'common.sleepTimer': 'Timer de sono',
 	'common.endOfChapter': 'Fim do capítulo',
+	'common.rewindAfterPause': 'Voltar um pouco depois de uma pausa',
+	'common.backToTime': 'Voltar para {time}',
+	'common.whereIWas': 'Onde eu estava',
+	'common.jumped': 'Pulo',
+	'common.paused': 'Pausa',
+	'common.controls': 'Controles',
 	'common.wantToRead': 'Quero ler',
 	'common.reading': 'Lendo',
 	'common.finished': 'Concluído',
@@ -1922,6 +1935,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'web.player.bookmarkMoment': 'Marcar este momento',
 	'web.player.hideSettings': 'Ocultar capítulos e ajustes',
 	'web.player.showSettings': 'Mostrar capítulos e ajustes',
+	'web.player.chapterKeys': 'Fone e teclado: próximo e anterior trocam de capítulo',
 	'web.player.close': 'Fechar player',
 	'web.appPasswords.any': 'OPDS e sincronização do KOReader',
 	'web.appPasswords.opds': 'Somente catálogo OPDS',
@@ -2573,6 +2587,7 @@ export interface MessageArgs {
 	'common.becauseYouLiked': 'title';
 	'common.page': 'page';
 	'common.percent': 'percent';
+	'common.backToTime': 'time';
 	'common.duration.seconds': 'count';
 	'common.duration.minutes': 'count';
 	'common.duration.hours': 'count';

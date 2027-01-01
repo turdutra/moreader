@@ -2,6 +2,7 @@
 // checks; the player calls `sleepDue` on every time update.
 
 import { t } from '../i18n/index.svelte';
+import { FADE_MS } from './playbackRules';
 
 export type SleepSpec = { kind: 'minutes'; minutes: number } | { kind: 'chapter' };
 
@@ -36,6 +37,24 @@ export function sleepDue(timer: SleepTimer | null, nowMs: number, position: numb
 	if (!timer) return false;
 	if (timer.kind === 'minutes') return nowMs >= timer.endsAtMs;
 	return position >= timer.endPosition - END_SLACK_S;
+}
+
+/**
+ * The volume now: 1, falling to 0 over the last `FADE_MS` before the timer fires. A chapter's end
+ * is counted in listening time: at 2x its last seconds pass twice as fast.
+ */
+export function sleepVolume(
+	timer: SleepTimer | null,
+	nowMs: number,
+	position: number,
+	speed: number
+): number {
+	if (!timer) return 1;
+	const leftMs =
+		timer.kind === 'minutes'
+			? timer.endsAtMs - nowMs
+			: ((timer.endPosition - position) * 1000) / speed;
+	return Math.min(Math.max(leftMs / FADE_MS, 0), 1);
 }
 
 /** Milliseconds left on a minutes timer (0 when due); null for the chapter timer or no timer. */
