@@ -16,6 +16,9 @@ lopdf = "0.48.0"
 # MOBI/AZW3 metadata (headers only: the book text is never decompressed here).
 mobi = "0.8.0"
 mp4ameta = "0.13.0"
+# One chapter of an EPUB (`epubchapter`): hrefs are URLs, and a parser that does not recurse.
+percent-encoding = "2.3.2"
+quick-xml = "0.42"
 rbook = "0.7.13"
 regex = "1.13.2"
 # RAR for comics (.cbr/.rar): pure Rust, Apache-2.0, extraction only (no writer, no encryption,

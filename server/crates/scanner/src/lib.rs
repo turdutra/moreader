@@ -18,6 +18,7 @@ pub mod comicinfo;
 pub mod comicname;
 pub mod companion;
 pub mod epub;
+pub mod epubchapter;
 pub mod fb2;
 pub mod fingerprint;
 pub mod group;

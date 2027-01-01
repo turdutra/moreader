@@ -20,25 +20,30 @@
 //! For the binary hash, the files of the library get a `koreader_md5` lazily
 //! ([`hash_new_files`]) so that [`list_progress`] can tell which book a position belongs to.
 //!
-//! # Link to the web reader's progress (ADR 0011, amendment)
+//! # Link to the web reader's progress (ADR 0011, amendments)
 //! When the document is one of our EPUB or PDF files, a push also writes the user's `progress` row
-//! of that item (`percent` = KOReader's `percentage` x 100, `updated_at` = now, the locator holds
-//! KOReader's own position in a `koreader` field), through the same last-write-wins rule as
-//! `PUT /items/{id}/progress`; a row that is somehow newer is left alone.
+//! of that item (`updated_at` = now, the locator holds KOReader's own position in a `koreader`
+//! field), through the same last-write-wins rule as `PUT /items/{id}/progress`; a row that is
+//! somehow newer is left alone. For an EPUB whose pointer is found in the book
+//! ([`crate::places`]), the locator is a place (`href`, `progression`, `totalProgression`, the words
+//! around it) and `percent` is counted as the web reader does; otherwise it is KOReader's
+//! percentage.
 //!
 //! KOReader pushes whenever a book is closed and cannot ask its reader, so a push never moves the
 //! place backwards that the web, the app or another KOReader device wrote further on: it is only
-//! stored as KOReader's own ([`progress::put_from_koreader`]). The device that wrote the row may go
-//! back, and a finished book follows KOReader again once the reader has moved there.
+//! stored as KOReader's own ([`progress::put_from_koreader`]). "Further on" is told by the place in
+//! the book when both are known, else by percent. The device that wrote the row may go back, and a
+//! finished book follows KOReader again once the reader has moved there.
 //!
 //! KOReader's `GET` handling (`plugins/kosync.koplugin/main.lua`): it needs `percentage` (without it
-//! it says "No progress found"), shows `percentage` and `device` in its prompt, decides who is newer
+//! it says "No progress found"), ignores an answer that is from itself or equals its own
+//! `percentage` or `progress`, shows `percentage` and `device` in its prompt, decides who is newer
 //! from `timestamp`, and jumps with `progress` only: `GotoPage(tonumber(progress))` for PDF-like
 //! documents and `GotoXPointer(progress)` for reflowable ones. A percentage alone cannot be applied.
-//! So when the web reader's position is newer than KOReader's (or was kept because it is further
-//! on), a PDF is answered with the web page number as `progress` (KOReader jumps there), but an
-//! EPUB, whose web position is a CFI that cannot be turned into a KOReader xpointer, gets KOReader's own stored position back (the web
-//! position then reaches KOReader only after KOReader pushes again). That is a known limit.
+//! So when the position of the web or the app is newer than KOReader's (or was kept because it is
+//! further on), it is answered as `progress`: the page of a PDF, a pointer for an EPUB. When no
+//! pointer can be made, KOReader gets its own stored position back. After a jump KOReader pushes the
+//! pointer it was sent; that push is recognised and leaves the web's row as it is.
 //!
 //! These routes are not part of `openapi.json` (a protocol of its own, not the REST API); the
 //! mapping route `GET /api/v1/koreader/progress` is.
@@ -54,8 +59,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use db::app_passwords::Purpose;
-use db::progress::{self, FINISHED_PERCENT, KoreaderPush, NewProgress};
-use db::{ItemKind, kosync, libraries};
+use db::progress::{self, Compared, FINISHED_PERCENT, KoreaderPush, NewProgress};
+use db::{ItemKind, devices, kosync, libraries};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -64,6 +69,7 @@ use utoipa::ToSchema;
 use crate::appauth::{self, AppUser, Proof, hex};
 use crate::auth::ClientIp;
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
+use crate::places::{self, Survey};
 use crate::serve::open_in_root;
 use crate::session::AuthUser;
 use crate::state::{AppState, unix_now};
@@ -305,12 +311,34 @@ async fn mirror_to_web(
     let Some(target) = document_item(state, access, &p.document).await? else {
         return Ok(());
     };
-    let percent = (p.percentage * 100.0).clamp(0.0, 100.0);
+    let mut percent = (p.percentage * 100.0).clamp(0.0, 100.0);
     let koreader = json!({
         "document": p.document,
         "progress": p.progress,
         "device": p.device,
     });
+    // For an EPUB: the row as it is now, and what the book says about both places.
+    let mut web = None;
+    let mut found = Survey::default();
+    if target.kind == ItemKind::Epub {
+        web = progress::get(&state.db, p.user_id, target.item_id).await?;
+        let locator = web.as_ref().map(|w| parse_locator(&w.locator_json));
+        found = places::survey(
+            state,
+            target.item_id,
+            target.file_id,
+            Some(p.progress.clone()),
+            locator.clone(),
+        )
+        .await?;
+        // KOReader jumped to the place we sent it and says so: nothing has moved, and the web's
+        // own locator is the better one.
+        if locator.is_some_and(|l| l.get("koreader").is_none())
+            && found.stored_pointer.as_deref() == Some(p.progress.as_str())
+        {
+            return Ok(());
+        }
+    }
     let (locator, position_s) = match target.kind {
         ItemKind::Pdf => {
             let mut locations = json!({ "totalProgression": p.percentage });
@@ -325,18 +353,40 @@ async fn mirror_to_web(
                 None,
             )
         }
-        // An EPUB (or MOBI/AZW3/FB2, which the web reads with the same foliate-js engine):
-        // KOReader's xpointer means nothing to foliate-js, so only the fraction of the book is
-        // shared (the web reader restores from `totalProgression`); the xpointer is kept in the
-        // extension field for whoever can use it.
-        ItemKind::Epub | ItemKind::Mobi | ItemKind::Fb2 => (
-            json!({
-                "href": "",
-                "locations": { "totalProgression": p.percentage },
-                "koreader": koreader,
-            }),
-            None,
-        ),
+        ItemKind::Epub | ItemKind::Mobi | ItemKind::Fb2 => match &found.pushed {
+            // The place is found in the book: a locator the web and the app open at.
+            Some(spot) => {
+                let mut locations = json!({ "progression": spot.progression });
+                if let Some(total) = spot.total_progression {
+                    locations["totalProgression"] = json!(total);
+                    // Ours is the start of the page, so the last page would never finish the
+                    // book: there KOReader's percentage counts.
+                    if percent < FINISHED_PERCENT {
+                        percent = (total * 100.0).min(FINISHED_PERCENT - 0.01);
+                    }
+                }
+                (
+                    json!({
+                        "href": spot.href,
+                        "type": "application/xhtml+xml",
+                        "locations": locations,
+                        "text": { "before": spot.before, "after": spot.after },
+                        "koreader": koreader,
+                    }),
+                    None,
+                )
+            }
+            // Not found (or MOBI and FB2, whose pointers are of another kind): only the fraction
+            // of the book is shared, which the web restores from.
+            None => (
+                json!({
+                    "href": "",
+                    "locations": { "totalProgression": p.percentage },
+                    "koreader": koreader,
+                }),
+                None,
+            ),
+        },
         // Comics keep a page locator (`{type: "comic", page, pages}`) that KOReader's position
         // does not map to yet; audio is never synced with KOReader.
         ItemKind::Comic | ItemKind::Audio => return Ok(()),
@@ -350,9 +400,17 @@ async fn mirror_to_web(
     };
     // Last write wins, as for PUT /items/{id}/progress, but never backwards over another device:
     // a newer web row, or one further on, stays (`Stale`).
+    let compared = match (&web, &found.pushed, &found.stored) {
+        (Some(web), Some(pushed), Some(stored)) => Some(Compared {
+            locator_json: &web.locator_json,
+            behind: pushed.is_behind(stored),
+        }),
+        _ => None,
+    };
     let push = KoreaderPush {
         device: &p.device,
         moved,
+        compared,
     };
     progress::put_from_koreader(
         &state.db,
@@ -366,17 +424,21 @@ async fn mirror_to_web(
     Ok(())
 }
 
+fn parse_locator(json: &str) -> Value {
+    serde_json::from_str(json).unwrap_or(Value::Null)
+}
+
 /// The web row is further on than what KOReader pushed, by another device, in a book that is not
-/// finished: the push did not replace it.
+/// finished: the push did not replace it. By percent, for when the places are not known.
 fn kept_ahead(web: &progress::Progress, locator: &Value, pushed: &kosync::Progress) -> bool {
     web.percent > pushed.percentage * 100.0
         && web.percent < FINISHED_PERCENT
         && locator["koreader"]["device"].as_str() != Some(pushed.device.as_str())
 }
 
-/// The web reader's position as a KOReader answer, if the web row is newer than the stored
-/// KOReader push (or was kept because it is further on) and KOReader can use it: a PDF page. See
-/// the module docs.
+/// The position of the web or the app as a KOReader answer, if its row is newer than the stored
+/// KOReader push (or was kept because it is further on) and KOReader can use it: a PDF page, or an
+/// EPUB place that can be written as a pointer. See the module docs.
 async fn web_position_for_koreader(
     state: &AppState,
     access: &db::access::Access,
@@ -387,27 +449,66 @@ async fn web_position_for_koreader(
     let Some(target) = document_item(state, access, document).await? else {
         return Ok(None);
     };
-    if target.kind != ItemKind::Pdf {
+    if !matches!(target.kind, ItemKind::Pdf | ItemKind::Epub) {
         return Ok(None);
     }
     let Some(web) = progress::get(&state.db, user_id, target.item_id).await? else {
         return Ok(None);
     };
-    let locator: Value = serde_json::from_str(&web.locator_json).unwrap_or(Value::Null);
-    if pushed.is_some_and(|p| web.updated_at <= p.updated_at && !kept_ahead(&web, &locator, p)) {
-        return Ok(None);
-    }
-    let Some(page) = locator["locations"]["position"]
-        .as_i64()
-        .filter(|page| *page >= 1)
-    else {
-        return Ok(None);
+    let locator = parse_locator(&web.locator_json);
+    let newer = pushed.is_none_or(|p| web.updated_at > p.updated_at);
+
+    let (progress, device) = if target.kind == ItemKind::Pdf {
+        if !newer && pushed.is_some_and(|p| !kept_ahead(&web, &locator, p)) {
+            return Ok(None);
+        }
+        let Some(page) = locator["locations"]["position"]
+            .as_i64()
+            .filter(|page| *page >= 1)
+        else {
+            return Ok(None);
+        };
+        (page.to_string(), "moreader web".to_owned())
+    } else {
+        // A row KOReader wrote itself is answered with KOReader's own record.
+        if locator.get("koreader").is_some() {
+            return Ok(None);
+        }
+        let found = places::survey(
+            state,
+            target.item_id,
+            target.file_id,
+            pushed.map(|p| p.progress.clone()),
+            Some(locator.clone()),
+        )
+        .await?;
+        let Some(pointer) = found.stored_pointer else {
+            return Ok(None);
+        };
+        if let Some(p) = pushed {
+            let ahead = match (&found.pushed, &found.stored) {
+                (Some(kobo), Some(ours)) => kobo.is_behind(ours) && web.percent < FINISHED_PERCENT,
+                _ => kept_ahead(&web, &locator, p),
+            };
+            if !(newer || ahead) || p.progress == pointer {
+                return Ok(None);
+            }
+        }
+        let device = match web.device_id {
+            Some(id) => devices::list_for_user(&state.db, user_id)
+                .await?
+                .into_iter()
+                .find(|d| d.id == id)
+                .map(|d| d.name),
+            None => None,
+        };
+        (pointer, device.unwrap_or_else(|| "moreader web".to_owned()))
     };
     Ok(Some(json!({
         "document": document,
-        "progress": page.to_string(),
+        "progress": progress,
         "percentage": (web.percent / 100.0).clamp(0.0, 1.0),
-        "device": "moreader web",
+        "device": device,
         "device_id": "moreader-web",
         "timestamp": web.updated_at,
     })))
