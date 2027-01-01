@@ -1,5 +1,23 @@
 # Progress
 
+## In progress: what similar apps do better (ADR 0039, 0040)
+Branch `feature/similar-apps`, on top of #80 (on #78). The list with sources is in `logs/similar-apps-2027-01-01.md` of the main checkout. Pull requests
+of the slices go into this branch; the owner merges it, #78 and #80 into `main`. Two agents build at a time (memory of the machine).
+
+| Slice (ADR 0039) | State |
+|---|---|
+| 1 Audio player and Android Auto: app, then web | building (app) |
+| 2 Manga and series: server, then one line in web and app | building |
+| 3 Time spent reading, time left, streak, "Your year" | |
+| 4 KOReader places | |
+| 5 Audiobook matching, chapters, watching folders | |
+| 6 Import from Goodreads and StoryGraph | |
+| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | |
+| 8 Comic readers: margins, wide pages, colours, tall pages, next volume | |
+| 9 PDF in the app (androidx.pdf) | |
+| 10 Voices from one's own speech server | |
+| 11 Ebook and audiobook in step (ADR 0040) | |
+
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
   times it gave to the devices that sync (migration 0025) and tells one that comes with another; the app asks once and sends back

@@ -1,0 +1,124 @@
+# 0039: What similar apps do better
+
+Status: accepted (2027-01-01; the owner asked for all of it). Built in slices on `feature/similar-apps`; `PROGRESS.md` says which are done.
+
+Amends ADR 0029 (reading direction), 0016 (watching), 0011 (KOReader places), 0023 (statistics), 0012 and 0013 (readers).
+
+## Context
+About 25 similar projects were compared with moreader 0.4.1 (Audiobookshelf, BookOrbit, Kavita, Komga, Mihon, Readest, KOReader,
+Voice, Storyteller, ...). The owner wants everything that came out of it, except what only some homes need (Kobo, OIDC) and what is
+against the scope. Ebook and audiobook in step has its own record, ADR 0040.
+
+**Code.** moreader is MIT. Code may come, with its notice, from MIT and Apache-2.0 projects (Komga, Stump, Lissen, Jelu, Bindery, Mihon,
+Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, Readest, KOReader, BookOrbit) only ideas.
+
+## Rules for every slice
+- **Compact.** A new option goes into the sheet, menu or gear that is there already, with a default that needs no choice. No new tab.
+- **Both languages**, and web and app alike unless the slice says otherwise. What works offline today keeps working offline.
+- **Older servers:** the app asks for a new route only when `info.features` names it, or takes a `404` as "not there".
+- A table or Room version is taken from the list below, so that branches do not collide.
+
+| Slice | Server migration | Room version |
+|---|---|---|
+| 1 Audio player | | 16 |
+| 2 Manga and series | 0026 | |
+| 3 Time spent reading | 0027 | 17 |
+| 4 KOReader places | | |
+| 5 Audiobooks: matching, chapters; watching folders | 0028 | |
+| 6 Import | 0029 | |
+| 7 Ebook reader: type, pictures, words | 0030 | 18 |
+| 8 Comic readers | | |
+| 9 PDF in the app | | |
+| 10 Voices | | |
+| 11 In step (ADR 0040) | 0031 | 19 |
+
+## Decision
+
+### 1. The audio player
+- **Going back a little after a pause:** under 10 s nothing, under 1 min 3 s, under 5 min 10 s, under 30 min 20 s, longer 30 s; never
+  before the start of the chapter, and not after the listener jumped. One switch in the player's settings, on by default.
+- **Speed belongs to the book.** A new book starts with the last speed chosen. So do *skip silence* and *louder* (app only). They are kept on
+  the device, as the speed was.
+- **Sleep timer.** When it ends, the place goes back by the length of the fade. From the fade until 30 s after the end, a shake or "play"
+  starts it again (app). Earlier shakes do nothing: turning over in bed is not a wish. *Skip silence* is off for the last seconds of a
+  chapter the timer waits for, or the last word is cut.
+- **Headset and car:** "next" and "previous" skip by the chosen seconds, so that a wrong press does not lose the place. A switch gives the chapters back.
+  "Play" with the app closed resumes the last book at its place and speed. The buttons show the seconds that were chosen.
+- **Jumps can be undone.** A jump of more than a minute, and any jump to a chapter, a bookmark or along the bar, offers "Back to 1:23:45". The
+  newest jumps and pauses of a book are in the chapter sheet ("Where I was"), 100 per book, on the device only.
+- **Android Auto:** reading now, recently added, series, and downloads; chapters of a book; search; covers. Only what the account may see, and offline
+  what is on the phone. The rules of who may connect (`ControllerPolicy`) stay: the car may choose a book, other apps may not.
+
+### 2. Manga and series, on the server
+- **Reading direction.** In this order: what a person set, what the file says, what the match says (AniList: made in Japan is right to
+  left; made in Korea or China is a webtoon when its pages are tall strips), else left to right. Identifying again replaces only the third. This
+  takes back "reading direction stays as the files say" of ADR 0029.
+- **Names.** `cap`, `capítulo`, `edição` and the usual forms in Spanish, and volume and chapter marks in Japanese, Chinese and Korean. `v01-03` is volumes 1 to 3:
+  the work keeps both ends (`volume_end`, `chapter_end`), sorts by the first and shows "1–3".
+- **What is missing.** `SeriesDetail.completeness`: `{status, total_volumes, total_chapters, missing}` or null. `status` is `ongoing`, `finished`, `hiatus` or `cancelled`; totals
+  from AniList or ComicInfo `Count`; `missing` lists the numbers between the first and the last one owned, and up to the total of a finished
+  series. Books have it too, from whole numbers in `series_index`. Only gaps that are certain: none for a series with works that have no
+  number, or when chapters and volumes are mixed. Worked out from the works the viewer may see. The series page says it in one line.
+
+### 3. Time spent reading
+- The readers time what is read: a page that was open less than 3 s does not count, one that was open longer than 2 min counts as 2 min, and the clock
+  stops when the screen goes away. Read aloud counts as reading. Chunks go through the outbox as listening does: `POST /api/v1/items/{id}/reading`
+  `{started_at, seconds, words, client_id}`, `words` null for comics and PDFs without text. Visiting a clipping and "Just look" are not timed.
+- **Time left** in the chapter and the book, where the reader shows the place: from the reader's own pace (the median of the last 50 pages, on the device),
+  from 5 pages on. Nothing is shown before that. Comics count pages. One switch in the reading settings.
+- `JournalSummary` and `ScopeInfo` gain `hours_read`. `GET /api/v1/me/activity?year=&tz_offset_minutes=` answers
+  `{days: [{date, read_s, listened_s}], current_streak, longest_streak}`. The Journal's statistics show the hours, the days as a calendar
+  and the streak, and, from December on and for past years, a card "Your year".
+
+### 4. KOReader places in EPUBs
+- KOReader sends the exact place (`/body/DocFragment[12]/body/p[4]/text()[1].37`). The server turns it into `href`, `progression` and the words
+  around it, and the other way round a place of the web or the app into KOReader's form, so that KOReader opens there.
+- It happens on the server alone, in code without IO over the text of one chapter. When the book cannot be read as it expects, or the place is
+  not found, everything stays as in ADR 0011: the percentage one way, KOReader's own place the other.
+- The rules against moving a place backwards (ADR 0011, 2026-12-31) stay; with a known place the comparison is by place, not by percent.
+
+### 5. Audiobooks, and new books
+- **Matching** counts the duration: a candidate within 1 minute (or 1%) gains, one that is more than 10 minutes (and 5%) away is not applied by itself.
+- **Chapters by ASIN** from Audnexus, for an audiobook whose files have none (or one per file without names), when the durations agree within 2%.
+  Kept apart from those of the files (`source`), replaced when the match changes; nothing is written to a file. "Identify" shows nothing new.
+- **Watching.** The server watches the library folders and scans a library when its files have been quiet for 30 s (at the latest after 10 min). The
+  regular scan stays: a watch does not see what other machines write to a network share. When the system has no watches left, or the
+  folder is not local, the log says so once. `MOREADER_WATCH=0` turns it off. ADR 0016 left this out; the regular scan is now the safety net, not the only way.
+
+### 6. Import from Goodreads and StoryGraph
+- In the Journal's menu: choose the CSV file they export, see what was understood (how many books, found in the library, not in it, lines that
+  cannot be read), then import. Dates, stars, reviews, status, and shelves (each can be left out).
+- Books are matched by ISBN, then by title and author with the rules of ADR 0006. A book that is not in the library becomes a **gone book**
+  (ADR 0014, 0023) that was never here: in the Journal of who imported it, in no catalogue, and joined with the file when one arrives.
+- Nothing that is there is overwritten: an existing rating or review wins, a read with the same finish date is the same read. The same file twice adds
+  nothing. An import can be taken back as a whole for 30 days, except what was changed since.
+- The file is read in memory (at most 10 MB, 20,000 lines) and not kept. No provider is asked.
+
+### 7. The ebook reader
+- **Type:** the web reader gets the four fonts of the app. "Justified" is one switch and hyphenates by the language of the book. A switch "Only for this book" keeps the settings with
+  the book. Own fonts (TTF, OTF, WOFF2; at most 10 per account, 5 MB each) are uploaded in the reading settings and serve web and app.
+- **Volume keys** turn pages, off by default, as in comics; while the book is read aloud they are the volume.
+- **A picture** opens large with a tap, with zoom.
+- **"Just look"** in the menu of the Read button opens a book without moving the place, timing it or marking it as being read.
+- **Words.** "Look up" keeps the word, its sentence and the book, unless that is turned off in the language settings. The Journal's menu has the list: search,
+  known or not, delete, export as CSV or for Anki. Private, like reviews. Offline through the outbox.
+
+### 8. The comic readers
+- **Cut margins:** white or black borders are found on the device, on the decoded page, and not shown. Clippings and bookmarks keep the
+  coordinates of the whole page. **Split wide pages** in two, in reading order, when one page is shown at a time. **Colours:** brightness, warmth, grey. All in the settings sheet,
+  kept per series.
+- **Tall pages** are cut in strips, as Mihon does, and keep their sharpness; the memory limit counts for the whole page.
+- **The next volume** is got ready near the end of this one.
+
+### 9. PDF in the app
+Google's `androidx.pdf` (beta) where the phone supports it: select, highlight, search, look up, clip, read aloud. The present viewer stays for older phones and as the
+switch "Simple PDF view". Until it was tried on a phone, the new one is the option, not the default.
+
+### 10. Voices
+`MOREADER_TTS_URL` names a speech server of one's own with OpenAI's interface (`/v1/audio/speech`), for example Kokoro. Web and app then offer its voices beside those of the
+device. The text goes to that server and nowhere else, sentence by sentence, prepared one ahead; it is not stored or logged.
+
+## Rejected
+- A crop box from the server: it would be there only for pages that were scaled already, and not for books that are only on the phone.
+- Timing on the server from the positions: it cannot tell reading from a book left open.
+- Sending progress or reviews to other services; reading profiles by device and library; upscaling with a model.
