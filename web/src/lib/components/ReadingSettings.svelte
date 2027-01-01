@@ -4,15 +4,31 @@
 	import { account, chooseDictionaries, chooseTranslationTarget } from '../account.svelte';
 	import { loadTargetLanguage, safeStorage } from '../dictionary/language';
 	import { t } from '../i18n/index.svelte';
+	import { browserStorage, setShowTimeLeft, showTimeLeft } from '../reading/pace';
 	import DictionaryChoices from './DictionaryChoices.svelte';
 	import TranslateChoice from './TranslateChoice.svelte';
 
 	const browser = typeof navigator === 'undefined' ? [] : navigator.languages;
 	let target = $state(loadTargetLanguage(safeStorage(), browser));
+	let timeLeft = $state(showTimeLeft(browserStorage()));
 </script>
 
 <section class="card">
 	<h2>{t('common.readingSettingsHeading')}</h2>
+	<label class="check">
+		<input
+			type="checkbox"
+			checked={timeLeft}
+			onchange={(e) => {
+				timeLeft = e.currentTarget.checked;
+				setShowTimeLeft(browserStorage(), timeLeft);
+			}}
+		/>
+		<span>
+			{t('common.showTimeLeft')}
+			<span class="muted hint">{t('common.showTimeLeftHint')}</span>
+		</span>
+	</label>
 	<TranslateChoice
 		value={target}
 		onchange={(language) => {
@@ -36,5 +52,16 @@
 
 	h2 {
 		margin: 0;
+	}
+
+	.check {
+		display: flex;
+		gap: 0.5rem;
+		align-items: start;
+	}
+
+	.hint {
+		display: block;
+		font-size: var(--text-sm);
 	}
 </style>

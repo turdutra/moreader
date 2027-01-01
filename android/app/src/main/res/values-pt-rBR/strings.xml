@@ -1027,4 +1027,36 @@
     <string name="car_resume">Continuar</string>
     <string name="car_signed_out">Entre no moreader pelo celular</string>
     <string name="car_empty">Nada aqui ainda</string>
+    <string name="stats_hours_read">Horas lidas</string>
+    <string name="stats_calendar_title">Dias de %1$s</string>
+    <string name="stats_calendar_hint">Tempo lido e ouvido. Escolha um dia para ver.</string>
+    <string name="stats_day_nothing">%1$s: nada</string>
+    <string name="stats_day_summary">%1$s: %2$s lendo, %3$s ouvindo</string>
+    <plurals name="stats_current_streak">
+        <item quantity="one">Sequência: %1$d dia</item>
+        <item quantity="many">Sequência: %1$d dias</item>
+        <item quantity="other">Sequência: %1$d dias</item>
+    </plurals>
+    <string name="stats_longest_streak">Maior sequência</string>
+    <plurals name="stats_days">
+        <item quantity="one">%1$d dia</item>
+        <item quantity="many">%1$d dias</item>
+        <item quantity="other">%1$d dias</item>
+    </plurals>
+    <string name="stats_your_year">Seu ano: %1$s</string>
+    <string name="stats_year_books">Livros</string>
+    <string name="stats_year_hours">Horas</string>
+    <string name="stats_year_pages">Páginas</string>
+    <string name="stats_year_best_rated">Mais bem avaliado</string>
+    <string name="stats_year_author">Autor mais lido</string>
+    <string name="stats_year_genre">Gênero mais lido</string>
+    <string name="stats_year_month">Mês com mais livros</string>
+    <string name="time_minutes">%1$s min</string>
+    <string name="time_hours">%1$s h</string>
+    <string name="time_hours_minutes">%1$s h %2$s min</string>
+    <string name="time_left_chapter_book">Restam %1$s no capítulo · %2$s no livro</string>
+    <string name="time_left_chapter">Tempo restante no capítulo: %1$s</string>
+    <string name="time_left_book">Tempo restante no livro: %1$s</string>
+    <string name="settings_show_time_left">Mostrar o tempo restante</string>
+    <string name="settings_show_time_left_hint">Calculado pela velocidade com que você lê neste aparelho.</string>
 </resources>
