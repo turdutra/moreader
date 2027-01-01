@@ -6,10 +6,10 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 
 | Slice (ADR 0039) | State |
 |---|---|
-| 1 Audio player and Android Auto: app, then web | building (app) |
+| 1 Audio player and Android Auto: app, then web | app merged (#81; not tried on a phone or in a car); web building |
 | 2 Manga and series: server, then one line in web and app | building |
 | 3 Time spent reading, time left, streak, "Your year" | |
-| 4 KOReader places | |
+| 4 KOReader places | building |
 | 5 Audiobook matching, chapters, watching folders | |
 | 6 Import from Goodreads and StoryGraph | |
 | 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | |
