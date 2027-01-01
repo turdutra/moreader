@@ -627,7 +627,8 @@ device's later place is taken when nothing of this phone waits to be sent; "Back
 **Who may control the session.** `PlaybackService` is exported (the system must reach it), so `LibraryGate.onConnect`
 accepts only the app itself, controllers the platform vouches for (`ControllerInfo.isTrusted`: system UI, the media
 notification, apps with media control or notification access) and the packages in `ControllerPolicy.SYSTEM_PACKAGES`
-(system UI, Bluetooth, Android Auto); any other installed app is rejected. Only the app and Android Auto
+(system UI, Bluetooth, Android Auto); any other installed app is rejected. A package name counts only when Android
+vouches for it (`isPackageNameVerified`): Media3 also lets in an app it cannot see, under any name. Only the app and Android Auto
 (`ControllerPolicy.mayChangeMedia`) may browse the library and choose a book; the others get the player's commands
 without `SET_MEDIA_ITEM` and `CHANGE_MEDIA_ITEMS`. What is chosen is only a name: `PlaybackManager` opens the book, and
 nothing from outside is ever put into the player (it would be fetched with the app's HTTP client). Not testable without

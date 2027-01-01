@@ -290,7 +290,8 @@ internal class LibraryGate(
     /** Run before a chosen book goes to the player. */
     private val beforeChoosing: () -> Unit = {},
 ) : MediaLibraryService.MediaLibrarySession.Callback {
-    private fun mayChoose(controller: MediaSession.ControllerInfo) = ControllerPolicy.mayChangeMedia(controller.packageName, ownPackage)
+    private fun mayChoose(controller: MediaSession.ControllerInfo) =
+        ControllerPolicy.mayChangeMedia(controller.packageName, ownPackage, controller.isPackageNameVerified)
 
     private fun <T : Any> future(block: suspend () -> T): ListenableFuture<T> {
         val result = SettableFuture.create<T>()
@@ -314,7 +315,7 @@ internal class LibraryGate(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
     ): MediaSession.ConnectionResult {
-        if (!ControllerPolicy.mayConnect(controller.packageName, ownPackage, controller.isTrusted)) {
+        if (!ControllerPolicy.mayConnect(controller.packageName, ownPackage, controller.isTrusted, controller.isPackageNameVerified)) {
             return MediaSession.ConnectionResult.reject()
         }
         val player =

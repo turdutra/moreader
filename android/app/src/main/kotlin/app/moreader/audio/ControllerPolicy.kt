@@ -24,16 +24,20 @@ object ControllerPolicy {
     /**
      * @param trusted `MediaSession.ControllerInfo.isTrusted`: same app, the system, or an app the user gave
      *   notification access or media control (what the system UI's media controls rely on)
+     * @param verified `ControllerInfo.isPackageNameVerified`: Android says that the caller is this package. Media3 also lets
+     *   in an app that it cannot see ("package visibility"), with the name that app gives itself: such a name is worth nothing.
      */
     fun mayConnect(
         packageName: String,
         ownPackage: String,
         trusted: Boolean,
-    ): Boolean = trusted || packageName == ownPackage || packageName in SYSTEM_PACKAGES
+        verified: Boolean,
+    ): Boolean = trusted || (verified && (packageName == ownPackage || packageName in SYSTEM_PACKAGES))
 
-    /** Only the app itself and the car may choose what plays. */
+    /** Only the app itself and the car may choose what plays, and only when they are who they say ([mayConnect]). */
     fun mayChangeMedia(
         packageName: String,
         ownPackage: String,
-    ): Boolean = packageName == ownPackage || packageName == ANDROID_AUTO
+        verified: Boolean,
+    ): Boolean = verified && (packageName == ownPackage || packageName == ANDROID_AUTO)
 }
