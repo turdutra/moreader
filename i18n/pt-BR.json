@@ -440,7 +440,18 @@
 		"changesForEveryone": "Isto muda o livro para todos.",
 		"asFound": "Como encontrado",
 		"shelfNotDeleted": "Nada foi excluído. {error}",
-		"savedFilterShelfGone": "Uma estante de “{name}” não existe mais; o filtro não foi aplicado."
+		"savedFilterShelfGone": "Uma estante de “{name}” não existe mais; o filtro não foi aplicado.",
+		"completeness": {
+			"volumes": "{count, plural, one {# volume} other {# volumes}}",
+			"chapters": "{count, plural, one {# capítulo} other {# capítulos}}",
+			"have": "{have} de {total}",
+			"missing": "faltando {list}",
+			"listLast": "{first} e {last}",
+			"finished": "concluída",
+			"ongoing": "em andamento",
+			"hiatus": "em hiato",
+			"cancelled": "cancelada"
+		}
 	},
 	"web": {
 		"language": {
@@ -2295,7 +2306,16 @@
 			"car_phone": "Neste celular",
 			"car_resume": "Continuar",
 			"car_signed_out": "Entre no moreader pelo celular",
-			"car_empty": "Nada aqui ainda"
+			"car_empty": "Nada aqui ainda",
+			"completeness_volumes": "@common.completeness.volumes",
+			"completeness_chapters": "@common.completeness.chapters",
+			"completeness_have": "@common.completeness.have",
+			"completeness_missing": "@common.completeness.missing",
+			"completeness_list_last": "@common.completeness.listLast",
+			"completeness_finished": "@common.completeness.finished",
+			"completeness_ongoing": "@common.completeness.ongoing",
+			"completeness_hiatus": "@common.completeness.hiatus",
+			"completeness_cancelled": "@common.completeness.cancelled"
 		},
 		"reader": {
 			"reader_back": "@common.back",

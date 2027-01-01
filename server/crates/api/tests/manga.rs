@@ -1091,3 +1091,226 @@ async fn an_old_answer_is_asked_for_again_when_somebody_looks() {
     assert_eq!(t.ani.asked(), ["Pluto", "id 1"]);
     assert_eq!(t.get(&uri).await["status"], "ready");
 }
+
+fn from(country: &str, mut entry: Value) -> Value {
+    entry["countryOfOrigin"] = json!(country);
+    entry
+}
+
+impl Rig {
+    /// The cover a scan takes from the first page, by its size.
+    async fn cover(&self, work: i64, width: i64, height: i64) {
+        sqlx::query(
+            "INSERT OR REPLACE INTO covers (work_id, path, source, width, height)
+             VALUES (?, 'covers/x.jpg', 'embedded', ?, ?)",
+        )
+        .bind(work)
+        .bind(width)
+        .bind(height)
+        .execute(self.db().pool())
+        .await
+        .unwrap();
+    }
+
+    async fn direction(&self, work: i64) -> Value {
+        self.work(work).await["reading_direction"].clone()
+    }
+
+    async fn updated_at(&self, work: i64) -> i64 {
+        sqlx::query_scalar("SELECT updated_at FROM works WHERE id = ?")
+            .bind(work)
+            .fetch_one(self.db().pool())
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_match_says_how_a_comic_is_read_and_takes_it_back() {
+    let r = rig().await;
+    r.ani
+        .knows("Vinland", vec![from("JP", entry(1, "Vinland", "Yukimura"))]);
+    r.ani
+        .knows("Tower", vec![from("KR", entry(2, "Tower", "SIU"))]);
+    r.ani
+        .knows("Strips", vec![from("JP", entry(3, "Strips", "Someone"))]);
+    r.ani.knows(
+        "Elsewhere",
+        vec![from("KR", entry(4, "Elsewhere", "Nobody"))],
+    );
+    let manga = r.volume("Vinland", 1).await;
+    let manhwa = r.volume("Tower", 1).await;
+    let strip = r.volume("Strips", 1).await;
+    r.cover(manga, 800, 1200).await;
+    r.cover(manhwa, 800, 1200).await;
+    r.cover(strip, 800, 12_000).await;
+    sqlx::query("UPDATE works SET updated_at = 1")
+        .execute(r.db().pool())
+        .await
+        .unwrap();
+    r.run().await;
+    assert_eq!(r.direction(manga).await, "rtl");
+    assert_eq!(r.direction(manhwa).await, Value::Null, "left to right");
+    assert_eq!(
+        r.direction(strip).await,
+        "webtoon",
+        "Japanese strips are no rtl"
+    );
+    assert!(r.updated_at(manga).await > 1, "the apps hear of it");
+
+    // A new volume gets it too.
+    let second = r.volume("Vinland", 2).await;
+    r.run().await;
+    assert_eq!(r.direction(second).await, "rtl");
+
+    // Another match takes back exactly that; so does "no match".
+    r.matcher
+        .search_comic(
+            manga,
+            comics_target(&r, manga).await,
+            Some("Elsewhere"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.apply(&r.lib.admin, manga, 4).await.status, StatusCode::OK);
+    assert_eq!(r.direction(manga).await, Value::Null);
+    r.matcher
+        .search_comic(manga, comics_target(&r, manga).await, Some("Vinland"), None)
+        .await
+        .unwrap();
+    assert_eq!(r.apply(&r.lib.admin, manga, 1).await.status, StatusCode::OK);
+    assert_eq!(r.direction(second).await, "rtl");
+    let no = r
+        .send_as(
+            &r.lib.admin,
+            Req::post(&format!("/api/v1/works/{manga}/no-match")),
+        )
+        .await;
+    assert_eq!(no.status, StatusCode::NO_CONTENT, "{:?}", no.json);
+    assert_eq!(r.direction(second).await, Value::Null);
+
+    // A person's choice is locked and stays.
+    let chosen = r
+        .send_as(
+            &r.lib.admin,
+            Req::patch(&format!("/api/v1/works/{manga}")).json(json!({"reading_direction": "ltr"})),
+        )
+        .await;
+    assert_eq!(chosen.status, StatusCode::OK, "{:?}", chosen.json);
+    assert!(
+        chosen.json["locked_fields"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("reading_direction"))
+    );
+    assert_eq!(r.apply(&r.lib.admin, manga, 1).await.status, StatusCode::OK);
+    assert_eq!(r.direction(manga).await, "ltr");
+    assert_eq!(r.direction(second).await, "rtl");
+
+    // Handed back, the match says it again.
+    let back = r
+        .send_as(
+            &r.lib.admin,
+            Req::patch(&format!("/api/v1/works/{manga}"))
+                .json(json!({"unlock": ["reading_direction"]})),
+        )
+        .await;
+    assert_eq!(back.status, StatusCode::OK, "{:?}", back.json);
+    r.run().await;
+    assert_eq!(r.direction(manga).await, "rtl");
+}
+
+async fn comics_target(r: &Rig, work: i64) -> db::comics::Target {
+    db::comics::target_of(r.db(), work).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn stored_matches_are_filled_again_without_asking() {
+    let r = rig().await;
+    r.ani
+        .knows("Vinland", vec![from("JP", entry(1, "Vinland", "Yukimura"))]);
+    let manga = r.volume("Vinland", 1).await;
+    r.run().await;
+    // As the database is after the update from a version that did not fill directions.
+    for sql in [
+        "UPDATE works SET reading_direction = NULL",
+        "UPDATE comic_fill SET reading_direction = NULL, revision = -1",
+    ] {
+        sqlx::query(sql).execute(r.db().pool()).await.unwrap();
+    }
+    let asked = r.ani.asked().len();
+    r.matcher.fill_comics(2_000_000_000).await.unwrap();
+    assert_eq!(r.direction(manga).await, "rtl");
+    assert_eq!(r.ani.asked().len(), asked);
+}
+
+#[tokio::test]
+async fn a_series_says_what_is_missing_of_what_the_viewer_may_see() {
+    let r = rig().await;
+    let mut entry = entry(1, "Vinland", "Yukimura");
+    entry["status"] = json!("FINISHED");
+    entry["volumes"] = json!(5);
+    r.ani.knows("Vinland", vec![entry]);
+    let first = r.volume("Vinland", 1).await;
+    // The second volume is in a library the reader does not get.
+    let secret = db::libraries::create(r.db(), "Secret", "/secret", None)
+        .await
+        .unwrap()
+        .id;
+    let hidden = r.volume_in(secret, "Vinland", 2).await;
+    r.volume("Vinland", 4).await;
+    r.run().await;
+
+    let all = r.series(first).await["completeness"].clone();
+    assert_eq!(
+        all,
+        json!({"status": "finished", "total_volumes": 5, "total_chapters": null,
+               "missing": ["3", "5"], "unit": "volume", "have": 3})
+    );
+
+    r.restrict(json!({"library_access": "some", "library_ids": [r.lib.library_id]}))
+        .await;
+    let series = r.work(first).await["series"]["id"].as_i64().unwrap();
+    let seen = r
+        .send_as(&r.lib.user, Req::get(&format!("/api/v1/series/{series}")))
+        .await;
+    assert_eq!(seen.status, StatusCode::OK, "{:?}", seen.json);
+    // Only "missing": nothing says that the volume is there for somebody else.
+    assert_eq!(seen.json["completeness"]["missing"], json!(["2–3", "5"]));
+    assert_eq!(seen.json["completeness"]["have"], 2);
+    assert!(
+        seen.json["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|w| w["id"] != hidden)
+    );
+}
+
+#[tokio::test]
+async fn an_age_limit_says_nothing_of_an_adult_series() {
+    let r = rig().await;
+    let mut adult = entry(1, "Gantz", "Oku");
+    adult["isAdult"] = json!(true);
+    adult["status"] = json!("FINISHED");
+    adult["volumes"] = json!(37);
+    r.ani.knows("Gantz", vec![adult]);
+    let first = r.volume("Gantz", 1).await;
+    r.run().await;
+    assert_eq!(r.series(first).await["completeness"]["total_volumes"], 37);
+    // The files' own rating lets the reader see the volume.
+    r.exec(
+        "UPDATE works SET age_rating = ? WHERE id = ?",
+        "Teen",
+        first,
+    )
+    .await;
+    r.restrict(json!({"max_age_rating": "Teen"})).await;
+    let series = r.work(first).await["series"]["id"].as_i64().unwrap();
+    let seen = r
+        .send_as(&r.lib.user, Req::get(&format!("/api/v1/series/{series}")))
+        .await;
+    assert_eq!(seen.status, StatusCode::OK, "{:?}", seen.json);
+    assert_eq!(seen.json["completeness"], Value::Null);
+}

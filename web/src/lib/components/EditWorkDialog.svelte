@@ -42,7 +42,8 @@
 		narrators: 'common.narrators',
 		genres: 'web.series.genres',
 		tags: 'web.series.tags',
-		cover: 'common.cover'
+		cover: 'common.cover',
+		reading_direction: 'common.readingDirection'
 	};
 
 	/** ISBN and ASIN are the same in every language. */
