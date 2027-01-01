@@ -156,6 +156,45 @@ fn places_in_a_table_of_books() {
 }
 
 #[test]
+fn both_ways_koreader_writes_indexes_name_the_same_place() {
+    let c = chapter("<div>\n<h2>I</h2>\n<p>One two.</p>\n<p>Three four.</p></div>");
+    let older = "/body/DocFragment[7]/body/div/p[2]/text().6";
+    // A book opened first in KOReader since August 2026: an index on every step, the root's too.
+    let newer = "/body[1]/DocFragment[7]/body[1]/div[1]/p[2]/text()[1].6";
+    for pointer in [older, newer] {
+        assert_eq!(
+            XPointer::parse(pointer).unwrap().fragment,
+            Some(7),
+            "{pointer}"
+        );
+        assert_eq!(at(&c, pointer, 5).as_deref(), Some("four."), "{pointer}");
+    }
+    assert!(same_pointer(older, newer));
+    assert!(!same_pointer(older, &newer.replace("p[2]", "p[1]")));
+    assert!(!same_pointer(older, &newer.replace(".6", ".7")));
+    assert!(XPointer::parse("/body[2]/DocFragment[7]/body/div/p[2]/text().6").is_none());
+}
+
+#[test]
+fn code_keeps_its_white_space_as_pre_does() {
+    let c = chapter("<p><code>let  x   = 1;</code> is  set</p><pre>a   b</pre>");
+    for (pointer, text) in [
+        ("/body/DocFragment[1]/body/p/code/text().5", "x"),
+        ("/body/DocFragment[1]/body/p/code/text().9", "= 1;"),
+        ("/body/DocFragment[1]/body/p/text().4", "set"),
+        ("/body/DocFragment[1]/body/pre/text().4", "b"),
+    ] {
+        assert_eq!(
+            at(&c, pointer, text.len()).as_deref(),
+            Some(text),
+            "{pointer}"
+        );
+        let place = c.locate(&XPointer::parse(pointer).unwrap()).unwrap();
+        assert!(same_pointer(&c.xpointer(1, place), pointer), "{pointer}");
+    }
+}
+
+#[test]
 fn what_is_not_there_or_not_certain_is_not_guessed() {
     let c = chapter("<p>abc</p><p>one<!-- x -->two</p><p>a<![CDATA[b]]>c</p>");
     for pointer in [

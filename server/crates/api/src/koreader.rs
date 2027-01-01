@@ -61,6 +61,7 @@ use axum::http::{HeaderMap, StatusCode};
 use db::app_passwords::Purpose;
 use db::progress::{self, Compared, FINISHED_PERCENT, KoreaderPush, NewProgress};
 use db::{ItemKind, devices, kosync, libraries};
+use domain::xpointer::same_pointer;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -334,7 +335,10 @@ async fn mirror_to_web(
         // KOReader jumped to the place we sent it and says so: nothing has moved, and the web's
         // own locator is the better one.
         if locator.is_some_and(|l| l.get("koreader").is_none())
-            && found.stored_pointer.as_deref() == Some(p.progress.as_str())
+            && found
+                .stored_pointer
+                .as_deref()
+                .is_some_and(|sent| same_pointer(sent, &p.progress))
         {
             return Ok(());
         }
@@ -490,7 +494,7 @@ async fn web_position_for_koreader(
                 (Some(kobo), Some(ours)) => kobo.is_behind(ours) && web.percent < FINISHED_PERCENT,
                 _ => kept_ahead(&web, &locator, p),
             };
-            if !(newer || ahead) || p.progress == pointer {
+            if !(newer || ahead) || same_pointer(&p.progress, &pointer) {
                 return Ok(None);
             }
         }

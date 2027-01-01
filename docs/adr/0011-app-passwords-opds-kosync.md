@@ -85,8 +85,10 @@ first amendment and the "percent" comparison of the second.
 
 **The format** (`domain::xpointer`, no IO; facts from reading crengine, KOReader, Readest and BookOrbit,
 no code taken): `/body/DocFragment[N]/body/p[4]/text()[K].M`. `N` counts the spine from 1, `linear="no"`
-too; indexes count same-name siblings and may be left out; `text()[K]` is the K-th text node directly
-in the element; `M` counts code points after white space was collapsed, `pre` excepted.
+too; indexes count same-name siblings; `text()[K]` is the K-th text node directly in the element; `M`
+counts code points after white space was collapsed, `pre` and `code` excepted. A book opened first in a
+KOReader before August 2026 has no index where there is one such sibling; a later one has `[1]` on every
+step, `/body[1]/DocFragment[3]/body[1]/...`. Both are read; we write an index on every step below `body`.
 
 **KOReader to moreader.** A push whose pointer is found writes a locator with `href` (the chapter's
 path in the zip), `locations.progression` (code points of the chapter), `locations.totalProgression`,
@@ -127,8 +129,8 @@ FB2, whose pointers have other roots. A file is read off the async threads, two 
 package document and the chapter; the spines of the last 32 books are kept. On Frankenstein (the
 largest EPUB fixture) a debug build took about 10 ms for a push or a pull.
 
-**Never tried on a real KOReader.** What rests on reading its sources, not on running it: which blank
-text nodes crengine keeps (here: none before the first child of a block or beside a block, all inside
-an inline element and between two), that a leading space of a paragraph's first text counts, how it
-numbers a spine with entries that are no pages, and that `GotoXPointer` accepts indexes written on
-every step.
+**Checked against crengine, not on a device.** Readest (AGPL) has recorded what the real engine answers for
+words of two books, in both ways of writing indexes. Our conversion gave the same place for all 1,507 of
+them, both ways (2027-01-01, by hand: the data is not ours to keep here). They cover headings, nested inline
+tags, blank text nodes and Japanese ruby, not tables, lists or a spine with entries that are no pages. Not
+tried: a real KOReader, and so the jump itself and what it pushes afterwards.

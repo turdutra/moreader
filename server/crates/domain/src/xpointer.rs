@@ -2,7 +2,8 @@
 //!
 //! KOReader's engine (crengine) names a place like
 //! `/body/DocFragment[12]/body/p[4]/text()[1].37`: the 12th entry of the spine (from 1), then tags
-//! with an index from 1 among siblings of the same name, then the K-th text node directly in the
+//! with an index from 1 among siblings of the same name (older versions leave out an index where there is
+//! one such sibling, newer ones write `[1]` on every step, `/body[1]` included), then the K-th text node directly in the
 //! element and an offset in Unicode code points, after runs of white space were collapsed to one.
 //! The facts are taken from reading the KOReader, Readest and BookOrbit sources (all AGPL: no code
 //! of theirs is used here).
@@ -34,8 +35,9 @@ const MAX_POINTER_BYTES: usize = 4096;
 const BEFORE_CHARS: usize = 40;
 const AFTER_CHARS: usize = 80;
 
-/// Elements whose white space is kept.
-const PRESERVE: [&str; 2] = ["pre", "textarea"];
+/// Elements whose white space is kept (crengine's built-in `white-space: pre`): `code` also outside
+/// of `pre`.
+const PRESERVE: [&str; 6] = ["pre", "code", "listing", "plaintext", "xmp", "textarea"];
 /// Elements that flow within a line: a blank text between two of them is a node of its own.
 const INLINE: [&str; 34] = [
     "a", "abbr", "acronym", "b", "bdi", "bdo", "big", "br", "cite", "code", "data", "del", "dfn",
@@ -107,7 +109,13 @@ impl XPointer {
         if s.len() > MAX_POINTER_BYTES {
             return None;
         }
-        let mut parts = s.trim().strip_prefix("/body/")?.split('/').peekable();
+        let s = s.trim();
+        // Books opened first in a KOReader of August 2026 or later have `[1]` on the root too.
+        let mut parts = s
+            .strip_prefix("/body/")
+            .or_else(|| s.strip_prefix("/body[1]/"))?
+            .split('/')
+            .peekable();
         let mut first = parts.next()?;
         if parts.peek().is_none() {
             first = with_offset(first).0;
@@ -149,6 +157,12 @@ impl XPointer {
             text,
         })
     }
+}
+
+/// The same place, whether or not the version of crengine that wrote it puts `[1]` on a step that
+/// has no sibling.
+pub fn same_pointer(a: &str, b: &str) -> bool {
+    a == b || a.trim().replace("[1]", "") == b.trim().replace("[1]", "")
 }
 
 #[derive(Debug)]

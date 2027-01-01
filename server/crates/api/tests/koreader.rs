@@ -893,6 +893,19 @@ async fn saves(l: &Linked, token: &str, locator: serde_json::Value, percent: f64
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
 }
 
+/// `[1]` on every step that has no index, as KOReader writes it in books opened first since August 2026.
+fn on_every_step(pointer: &str) -> String {
+    let (path, offset) = pointer.rsplit_once('.').unwrap();
+    let steps = path.split('/').map(|step| {
+        if step.is_empty() || step.ends_with(']') {
+            step.to_owned()
+        } else {
+            format!("{step}[1]")
+        }
+    });
+    format!("{}.{offset}", steps.collect::<Vec<_>>().join("/"))
+}
+
 #[tokio::test]
 async fn a_koreader_place_becomes_a_place_the_web_and_the_app_open() {
     let l = reading().await;
@@ -927,6 +940,17 @@ async fn a_koreader_place_becomes_a_place_the_web_and_the_app_open() {
             .ends_with("little ")
     );
     assert_eq!(locator["koreader"]["progress"], EDDIES);
+
+    // A book opened first in a newer KOReader has an index on every step: the same place.
+    let newer = on_every_step(EDDIES);
+    l.f.put(&l.epub_doc, &newer, 0.5).await;
+    let web = l.web_progress(l.epub_item).await;
+    assert_eq!(web["locator"]["href"], "OEBPS/c 2.xhtml", "{web}");
+    assert_eq!(
+        web["locator"]["locations"]["progression"].as_f64(),
+        Some(progression)
+    );
+    assert_eq!(web["locator"]["koreader"]["progress"], newer);
 
     // The last page is a finished book, although it starts before the end.
     l.f.put(&l.epub_doc, "/body/DocFragment[3]/body/p[3]/text().0", 1.0)
@@ -1053,10 +1077,13 @@ async fn the_push_after_a_jump_leaves_the_webs_own_place() {
     let r = l.f.get(&l.epub_doc).await;
     let sent = r.json["progress"].as_str().unwrap().to_owned();
     assert_eq!(sent, EDDIES);
-    l.f.put(&l.epub_doc, &sent, 0.75).await;
-    let web = l.web_progress(l.epub_item).await;
-    assert_eq!(web["locator"], locator, "{web}");
-    assert_eq!(web["percent"], 99.5);
+    // As it was sent, and as a newer KOReader may write it.
+    for pushed in [sent.clone(), on_every_step(&sent)] {
+        l.f.put(&l.epub_doc, &pushed, 0.75).await;
+        let web = l.web_progress(l.epub_item).await;
+        assert_eq!(web["locator"], locator, "{pushed}: {web}");
+        assert_eq!(web["percent"], 99.5);
+    }
 }
 
 #[tokio::test]
