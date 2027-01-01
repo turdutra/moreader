@@ -299,7 +299,7 @@
     <string name="player_sleep_off">Off</string>
     <string name="player_sleep_chapter">End of chapter</string>
     <string name="player_sleep_chapter_short">End of chapter</string>
-    <string name="player_skip_settings">Skip buttons</string>
+    <string name="player_skip_settings">Controls</string>
     <string name="player_skip_back_label">Skip back</string>
     <string name="player_skip_forward_label">Skip forward</string>
     <string name="player_save">Save</string>
@@ -985,4 +985,19 @@
     <string name="server_error_trash_files_gone">The files are not in the trash folder any more.</string>
     <string name="server_error_scan_running">A scan is running. Try again when it has finished.</string>
     <string name="server_error_partly_in_library">A part of this book is still in the library. Restore it, then delete it again.</string>
+    <string name="player_skip_silence">Skip silences</string>
+    <string name="player_louder">Louder</string>
+    <string name="player_rewind">Go back a little after a pause</string>
+    <string name="player_chapter_buttons">Headset and car: next and previous change chapter</string>
+    <string name="player_undo">Back to %1$s</string>
+    <string name="player_history">Where I was</string>
+    <string name="player_history_jump">Jumped</string>
+    <string name="player_history_pause">Paused</string>
+    <string name="car_reading">Reading now</string>
+    <string name="car_recent">Recently added</string>
+    <string name="car_series">Series</string>
+    <string name="car_phone">On this phone</string>
+    <string name="car_resume">Continue</string>
+    <string name="car_signed_out">Sign in to moreader on your phone</string>
+    <string name="car_empty">Nothing here yet</string>
 </resources>

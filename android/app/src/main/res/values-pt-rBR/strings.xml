@@ -311,7 +311,7 @@
     <string name="player_sleep_off">Desligado</string>
     <string name="player_sleep_chapter">Fim do capítulo</string>
     <string name="player_sleep_chapter_short">Fim do capítulo</string>
-    <string name="player_skip_settings">Botões de salto</string>
+    <string name="player_skip_settings">Controles</string>
     <string name="player_skip_back_label">Voltar</string>
     <string name="player_skip_forward_label">Avançar</string>
     <string name="player_save">Salvar</string>
@@ -1012,4 +1012,19 @@
     <string name="server_error_trash_files_gone">Os arquivos não estão mais na pasta da lixeira.</string>
     <string name="server_error_scan_running">Há uma varredura em andamento. Tente de novo quando ela terminar.</string>
     <string name="server_error_partly_in_library">Uma parte deste livro ainda está na biblioteca. Restaure-o e depois exclua-o de novo.</string>
+    <string name="player_skip_silence">Pular silêncios</string>
+    <string name="player_louder">Mais alto</string>
+    <string name="player_rewind">Voltar um pouco depois de uma pausa</string>
+    <string name="player_chapter_buttons">Fone e carro: próximo e anterior trocam de capítulo</string>
+    <string name="player_undo">Voltar para %1$s</string>
+    <string name="player_history">Onde eu estava</string>
+    <string name="player_history_jump">Pulo</string>
+    <string name="player_history_pause">Pausa</string>
+    <string name="car_reading">Lendo agora</string>
+    <string name="car_recent">Adicionados há pouco</string>
+    <string name="car_series">Séries</string>
+    <string name="car_phone">Neste celular</string>
+    <string name="car_resume">Continuar</string>
+    <string name="car_signed_out">Entre no moreader pelo celular</string>
+    <string name="car_empty">Nada aqui ainda</string>
 </resources>

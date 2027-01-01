@@ -13,12 +13,15 @@ import app.moreader.ahead.AheadConditions
 import app.moreader.ahead.AheadLine
 import app.moreader.ahead.ContinueAhead
 import app.moreader.ahead.PreparedPages
+import app.moreader.audio.AccelerometerShake
+import app.moreader.audio.CarCovers
 import app.moreader.audio.ListeningOutbox
 import app.moreader.audio.PlaybackManager
 import app.moreader.audio.PlaybackService
 import app.moreader.audio.PlaybackSession
 import app.moreader.audio.PlayerPrefsStore
 import app.moreader.audio.ReadAloudController
+import app.moreader.audio.ResumeStore
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
@@ -641,6 +644,11 @@ class AppContainer(
     @Volatile
     private var playbackCreated = false
 
+    /** The audiobook "play" resumes when the app is not running. */
+    val resumeStore by lazy { ResumeStore(context) }
+
+    val playerPrefs by lazy { PlayerPrefsStore(settingsFile("player")) }
+
     val playback: PlaybackManager by lazy {
         playbackCreated = true
         PlaybackManager(
@@ -648,10 +656,13 @@ class AppContainer(
             appScope = appScope,
             sessionProvider = ::currentPlaybackSession,
             httpClient = httpClient,
-            prefsStore = PlayerPrefsStore(settingsFile("player")),
+            prefsStore = playerPrefs,
             listeningOutbox = listeningOutbox,
             onUnauthorized = sessions::onUnauthorized,
             keepService = { sessionRouter.speaking },
+            playerDao = database.player(),
+            shake = AccelerometerShake(context),
+            resumeStore = resumeStore,
         ).also { player ->
             // The loaded book counts as open: its download stays until the player closes it.
             appScope.launch {
@@ -932,6 +943,8 @@ class AppContainer(
             clear { synchronized(accountLock) { cachedAccount }?.ahead?.close() }
             clearPictures { clear(it) }
             clear { BookCache.clear(context.cacheDir) }
+            clear { CarCovers.clear(context) }
+            resumeStore.clear()
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
             clear { downloadScheduler.cancelAll() }
             // Cancelling a job does not wait for it: a transfer still running would write files again after the clear.

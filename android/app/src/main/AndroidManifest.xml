@@ -28,6 +28,8 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Android Auto is granted the covers it lists (CarCovers): it has to be visible for that. -->
+        <package android:name="com.google.android.projection.gearhead" />
     </queries>
 
     <application
@@ -159,8 +161,32 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+                <!-- "Play ... on moreader" by voice in the car. -->
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
             </intent-filter>
         </service>
+
+        <!-- "Play" on a headset or in the car while the app is not running resumes the last audiobook. -->
+        <receiver
+            android:name=".audio.ResumeButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Covers for Android Auto, which is granted each address it is handed; nothing else reads them. -->
+        <provider
+            android:name=".audio.CarCovers"
+            android:authorities="${applicationId}.covers"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
     </application>
 </manifest>

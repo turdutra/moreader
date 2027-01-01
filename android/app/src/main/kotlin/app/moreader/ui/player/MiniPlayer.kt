@@ -49,6 +49,12 @@ object PlayerTags {
     const val RETURN = "player-return"
     const val MOMENT = "player-moment"
     const val MOMENT_LENGTH = "player-moment-length"
+    const val UNDO = "player-undo"
+    const val HISTORY = "player-history"
+    const val SKIP_SILENCE = "player-skip-silence"
+    const val LOUDER = "player-louder"
+    const val REWIND = "player-rewind"
+    const val CHAPTER_BUTTONS = "player-chapter-buttons"
 }
 
 /** The player's bar above the navigation: cover, title, where you are, play/pause, close. Tap to open the player. */

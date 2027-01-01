@@ -54,8 +54,10 @@ private val MIGRATION_3_4_TABLES: List<String> =
         ClippingEntity::class,
         JournalWorkEntity::class,
         JournalCacheEntity::class,
+        PlayerBookEntity::class,
+        PlayMarkEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -76,6 +78,8 @@ abstract class MoreaderDatabase : RoomDatabase() {
     abstract fun phone(): PhoneDao
 
     abstract fun journal(): JournalDao
+
+    abstract fun player(): PlayerDao
 
     companion object {
         /** Comics (ADR 0012): volume and chapter numbers on works, reading direction, age rating, genres and tags on details. */
@@ -282,6 +286,24 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** What the player keeps per book, and "Where I was" (ADR 0039, slice 1). */
+        val MIGRATION_15_16 =
+            object : Migration(15, 16) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `player_books` (`serverId` INTEGER NOT NULL, `itemId` INTEGER NOT NULL, " +
+                            "`speed` REAL NOT NULL, `skipSilence` INTEGER NOT NULL, `louder` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`serverId`, `itemId`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `play_marks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`serverId` INTEGER NOT NULL, `itemId` INTEGER NOT NULL, `kind` TEXT NOT NULL, " +
+                            "`positionS` REAL NOT NULL, `backS` REAL NOT NULL, `at` INTEGER NOT NULL)",
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_marks_serverId_itemId` ON `play_marks` (`serverId`, `itemId`)")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -300,6 +322,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
+                    MIGRATION_15_16,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =
