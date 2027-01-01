@@ -31,6 +31,8 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
 | 9 PDF in the app | | |
 | 10 Voices | | |
 | 11 In step (ADR 0040) | 0031 | 19 |
+| 12 Finding duplicates | 0032 | |
+| 13 Repeated pages in comics | 0033 | 20 |
 
 ## Decision
 
@@ -117,6 +119,24 @@ switch "Simple PDF view". Until it was tried on a phone, the new one is the opti
 ### 10. Voices
 `MOREADER_TTS_URL` names a speech server of one's own with OpenAI's interface (`/v1/audio/speech`), for example Kokoro. Web and app then offer its voices beside those of the
 device. The text goes to that server and nowhere else, sentence by sentence, prepared one ahead; it is not stored or logged.
+
+### 12. Finding duplicates
+Added on 2027-01-01 (the owner), with 13. Today books are joined by themselves when the title and an author are the same and the formats differ (ADR 0006); nobody is told of
+the copies that are left.
+- **Admin, Libraries, "Find duplicates"** (beside "Merge duplicate books") lists groups of books that may be one, the surest first, each with its reason: **the
+  same file twice** (fingerprint), **the same ISBN or ASIN**, **nearly the same title and the same author**. What each copy is: format, size, language, folder.
+- When in doubt they are different: never one group for two volumes of a series, two languages, an abridged and a full reading, or a book and its audiobook alone.
+- For each group: merge into one book, delete a copy (to the trash, where the library allows it, ADR 0030), or "These are different", which is remembered. Nothing happens by itself.
+- It is worked out when the page is opened, from the database, without reading files.
+
+### 13. Repeated pages in comics
+Credits and advertisements of scan groups are the same picture in many volumes.
+- **Found without opening pictures:** the directory of a CBZ, CBR or CB7 has the checksum and size of each page (ADR 0037 keeps them). The same pair in three or more comics of a
+  series, among the first or last five pages, is a **suggestion**. CBT and folders have no checksums and are left out.
+- **A person decides.** In the comic reader's menu "Hide this page", which says in how many comics it is; suggestions are on the series page's gear ("Repeated pages", with a
+  picture of each). It changes the comic for everyone, so it is for those who may identify books (ADR 0022). Nothing is hidden by itself, and never a cover.
+- **Hidden is not gone.** The file stays as it is and the page keeps its number, so places, bookmarks and clippings stay right: `PageInfo.hidden` tells the readers to skip it. "Show hidden
+  pages" in the reader's settings brings them back, and a bookmark on such a page still opens it. Downloads know it too.
 
 ## Rejected
 - A crop box from the server: it would be there only for pages that were scaled already, and not for books that are only on the phone.

@@ -17,6 +17,8 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 | 9 PDF in the app (androidx.pdf) | |
 | 10 Voices from one's own speech server | |
 | 11 Ebook and audiobook in step (ADR 0040) | |
+| 12 Finding duplicates (the owner, later the same day) | |
+| 13 Repeated pages in comics (the same) | |
 
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
