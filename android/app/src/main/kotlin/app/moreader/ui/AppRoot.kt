@@ -2253,6 +2253,11 @@ private fun playerActions(
     onDismissServerPosition = playback::dismissServerPosition,
     onReturn = playback::returnToPlace,
     onContinueFromHere = playback::continueFromHere,
+    onSkipSilence = playback::setSkipSilence,
+    onLouder = playback::setLouder,
+    onRewindAfterPause = playback::setRewindAfterPause,
+    onChapterButtons = playback::setChapterButtons,
+    onUndoJump = playback::undoJump,
     onRetry = {
         playback.state.value.itemId
             ?.let { playback.open(it, play = true) }

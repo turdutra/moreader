@@ -1,9 +1,12 @@
 package app.moreader.ui.player
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,7 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -36,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -86,6 +94,11 @@ data class PlayerActions(
     val onRetry: () -> Unit,
     val onReturn: () -> Unit = {},
     val onContinueFromHere: () -> Unit = {},
+    val onSkipSilence: (Boolean) -> Unit = {},
+    val onLouder: (Boolean) -> Unit = {},
+    val onRewindAfterPause: (Boolean) -> Unit = {},
+    val onChapterButtons: (Boolean) -> Unit = {},
+    val onUndoJump: () -> Unit = {},
 )
 
 /** Keeping what was just heard as a clipping (ADR 0023). */
@@ -161,9 +174,9 @@ fun PlayerScreen(
         }
     }
     when (dialog) {
-        PlayerDialog.Speed -> SpeedDialog(state.speed, actions.onSpeed) { dialog = null }
+        PlayerDialog.Speed -> SpeedDialog(state, actions) { dialog = null }
         PlayerDialog.Sleep -> SleepDialog(state, actions.onSleep) { dialog = null }
-        PlayerDialog.Skip -> SkipDialog(state, actions.onSkipSeconds) { dialog = null }
+        PlayerDialog.Skip -> SkipDialog(state, actions) { dialog = null }
         null -> Unit
     }
     newBookmarkAt?.let { at ->
@@ -200,6 +213,8 @@ private fun PlayerBody(
     onNewBookmark: () -> Unit,
     onEditBookmark: (AudioBookmark) -> Unit,
 ) {
+    var showMarks by remember { mutableStateOf(false) }
+    val marksShown = showMarks && state.marks.isNotEmpty()
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout
@@ -261,6 +276,13 @@ private fun PlayerBody(
                     )
                     TextButton(onClick = actions.onAcceptServerPosition) { Text(stringResource(R.string.player_jump)) }
                     TextButton(onClick = actions.onDismissServerPosition) { Text(stringResource(R.string.player_stay)) }
+                }
+            }
+        }
+        state.undoS?.let { was ->
+            item {
+                TextButton(onClick = actions.onUndoJump, modifier = Modifier.testTag(PlayerTags.UNDO)) {
+                    Text(stringResource(R.string.player_undo, formatClock(was)))
                 }
             }
         }
@@ -331,43 +353,68 @@ private fun PlayerBody(
                 }
             }
         }
-        if (state.chapters.isNotEmpty()) {
+        if (state.chapters.isNotEmpty() || state.marks.isNotEmpty()) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(PlayerIcons.Chapters, contentDescription = null, modifier = Modifier.size(20.dp))
                     Text(
-                        stringResource(R.string.player_chapters),
+                        stringResource(if (marksShown) R.string.player_history else R.string.player_chapters),
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(start = 8.dp),
+                        modifier = Modifier.padding(start = 8.dp).weight(1f),
                     )
-                }
-            }
-            itemsIndexed(state.chapters) { index, chapter ->
-                val current = index == state.chapterIndex
-                Column(Modifier.fillMaxWidth().clickable { actions.onGoToChapter(index) }.testTag("${PlayerTags.CHAPTERS}-$index")) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            chapter.title,
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            formatClock(chapter.startS),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (state.marks.isNotEmpty()) {
+                        TextButton(onClick = { showMarks = !showMarks }, modifier = Modifier.testTag(PlayerTags.HISTORY)) {
+                            Text(stringResource(if (marksShown) R.string.player_chapters else R.string.player_history))
+                        }
                     }
-                    HorizontalDivider()
                 }
             }
         }
+        if (marksShown) {
+            itemsIndexed(state.marks) { index, mark ->
+                val kind = stringResource(if (mark.jump) R.string.player_history_jump else R.string.player_history_pause)
+                val whenItWas =
+                    DateUtils.getRelativeTimeSpanString(mark.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+                PlaceRow("$kind · $whenItWas", formatClock(mark.positionS), false, "${PlayerTags.HISTORY}-$index") {
+                    actions.onSeek(mark.positionS)
+                }
+            }
+        } else {
+            itemsIndexed(state.chapters) { index, chapter ->
+                PlaceRow(chapter.title, formatClock(chapter.startS), index == state.chapterIndex, "${PlayerTags.CHAPTERS}-$index") {
+                    actions.onGoToChapter(index)
+                }
+            }
+        }
+    }
+}
+
+/** A place of the book to go to: a chapter, or an entry of "Where I was". */
+@Composable
+private fun PlaceRow(
+    title: String,
+    time: String,
+    current: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag(tag)) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        HorizontalDivider()
     }
 }
 
@@ -472,27 +519,56 @@ private fun sleepLabel(state: PlayerUiState): String =
         }
     }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpeedDialog(
-    current: Float,
-    onSelect: (Float) -> Unit,
+    state: PlayerUiState,
+    actions: PlayerActions,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.player_speed)) },
         text = {
-            Column {
-                for (speed in PlayerChoices.SPEEDS) {
-                    ChoiceRow(stringResource(R.string.player_speed_value, speedText(speed)), selected = speed == current) {
-                        onSelect(speed)
-                        onDismiss()
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (speed in PlayerChoices.SPEEDS) {
+                        FilterChip(
+                            selected = speed == state.speed,
+                            onClick = {
+                                actions.onSpeed(speed)
+                                onDismiss()
+                            },
+                            label = { Text(stringResource(R.string.player_speed_value, speedText(speed))) },
+                        )
                     }
                 }
+                SwitchRow(stringResource(R.string.player_skip_silence), state.skipSilence, PlayerTags.SKIP_SILENCE, actions.onSkipSilence)
+                SwitchRow(stringResource(R.string.player_louder), state.louder, PlayerTags.LOUDER, actions.onLouder)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.player_close_dialog)) } },
     )
+}
+
+@Composable
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    tag: String,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .testTag(tag)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp))
+        Switch(checked = checked, onCheckedChange = null)
+    }
 }
 
 @Composable
@@ -529,7 +605,7 @@ private fun SleepDialog(
 @Composable
 private fun SkipDialog(
     state: PlayerUiState,
-    onSelect: (back: Int, forward: Int) -> Unit,
+    actions: PlayerActions,
     onDismiss: () -> Unit,
 ) {
     var back by remember { mutableIntStateOf(state.skipBackS) }
@@ -538,7 +614,7 @@ private fun SkipDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.player_skip_settings)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.player_skip_back_label))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (s in PlayerChoices.SKIP_BACK) FilterChip(selected = back == s, onClick = { back = s }, label = { Text("$s s") })
@@ -553,11 +629,19 @@ private fun SkipDialog(
                         )
                     }
                 }
+                // These two take effect at once.
+                SwitchRow(stringResource(R.string.player_rewind), state.rewindAfterPause, PlayerTags.REWIND, actions.onRewindAfterPause)
+                SwitchRow(
+                    stringResource(R.string.player_chapter_buttons),
+                    state.chapterButtons,
+                    PlayerTags.CHAPTER_BUTTONS,
+                    actions.onChapterButtons,
+                )
             }
         },
         confirmButton = {
             Button(onClick = {
-                onSelect(back, forward)
+                actions.onSkipSeconds(back, forward)
                 onDismiss()
             }) { Text(stringResource(R.string.player_save)) }
         },

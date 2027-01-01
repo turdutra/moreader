@@ -383,6 +383,8 @@ class SessionManager(
             // What was not sent is not sent with another account's token later.
             db.outbox().deleteAll()
             db.sessions().deleteAll()
+            // "Where I was" is the account's; how a phone book sounds stays with the phone.
+            db.player().wipeServer(serverId)
         }
 
     /** What is stored of the server's, for whoever was signed in: the library, the mirrors, the Journal's answers. */

@@ -22,8 +22,9 @@ class ControllerPolicyTest {
         assertFalse(ControllerPolicy.mayConnect("com.android.systemui.evil", own, trusted = false))
     }
 
-    @Test fun `only the app itself may put items into the player`() {
+    @Test fun `only the app itself and the car may choose what plays`() {
         assertTrue(ControllerPolicy.mayChangeMedia(own, own))
+        assertTrue(ControllerPolicy.mayChangeMedia("com.google.android.projection.gearhead", own))
         assertFalse(ControllerPolicy.mayChangeMedia("com.android.systemui", own))
         assertFalse(ControllerPolicy.mayChangeMedia("com.android.bluetooth", own))
         assertFalse(ControllerPolicy.mayChangeMedia("com.evil.player", own))

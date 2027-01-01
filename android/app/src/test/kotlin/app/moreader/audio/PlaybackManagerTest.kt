@@ -3,8 +3,11 @@ package app.moreader.audio
 import android.content.Context
 import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.media3.common.MediaItem
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.db.PlayMarkEntity
+import app.moreader.data.db.PlayerBookEntity
 import app.moreader.data.db.ProgressEntity
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.sync.PositionRule
@@ -47,6 +50,22 @@ class PlaybackManagerTest {
     private lateinit var http: TestHttp
     private var unauthorizedGenerations = mutableListOf<Long>()
 
+    private var clockAheadMs = 0L
+    private val shake = FakeShake()
+    private lateinit var prefsStore: PlayerPrefsStore
+
+    private class FakeShake : ShakeSensor {
+        var onShake: (() -> Unit)? = null
+
+        override fun start(onShake: () -> Unit) {
+            this.onShake = onShake
+        }
+
+        override fun stop() {
+            onShake = null
+        }
+    }
+
     /** Positions through Room, for the tests of the question; the others send straight to the server. */
     private var store: ProgressStore? = null
 
@@ -84,6 +103,10 @@ class PlaybackManagerTest {
         http = TestHttp(listOf(fake.baseUrl))
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = MoreaderDatabase.inMemory(context)
+        prefsStore =
+            PlayerPrefsStore(
+                PreferenceDataStoreFactory.create(scope = storeScope) { folder.newFile("p.preferences_pb").also { it.delete() } },
+            )
         manager =
             PlaybackManager(
                 context = context,
@@ -92,11 +115,12 @@ class PlaybackManagerTest {
                     PlaybackSession(http.api(fake.baseUrl), serverId = 1, userId = 7, generation = 42, progress = store)
                 },
                 httpClient = http.client,
-                prefsStore = PlayerPrefsStore(
-                    PreferenceDataStoreFactory.create(scope = storeScope) { folder.newFile("p.preferences_pb").also { it.delete() } },
-                ),
+                prefsStore = prefsStore,
                 listeningOutbox = ListeningOutbox(Outbox(db.outbox())),
                 onUnauthorized = { unauthorizedGenerations += it },
+                clock = { System.currentTimeMillis() + clockAheadMs },
+                playerDao = db.player(),
+                shake = shake,
             )
     }
 
@@ -484,6 +508,198 @@ class PlaybackManagerTest {
         await { manager.state.value.status == PlayerStatus.Ready }
         assertEquals(150.0, manager.state.value.positionS, 0.5)
         assertEquals(null, manager.state.value.visitReturnS)
+    }
+
+    private fun ready(itemId: Long = 9) {
+        await { manager.state.value.itemId == itemId && manager.state.value.status == PlayerStatus.Ready }
+    }
+
+    private fun secondBook() {
+        fake.json(
+            "GET",
+            "/api/v1/items/10",
+            """{"id":10,"work_id":4,"work_title":"Emma","authors":[],"library_id":1,"kind":"audio","files_count":1,"missing":false}""",
+        )
+        fake.json(
+            "GET",
+            "/api/v1/items/10/files",
+            """[{"id":3,"path":"01.mp3","size":100,"missing":false,"content_type":"audio/mpeg","content_url":"/x","duration_s":900.0}]""",
+        )
+        fake.json("GET", "/api/v1/items/10/chapters", "[]")
+        fake.json("GET", "/api/v1/items/10/progress", "null")
+    }
+
+    private fun marks() = runBlocking { db.player().marks(1, 9) }
+
+    /** The book was paused [agoMs] ago at [atS]. */
+    private fun pausedBefore(
+        atS: Double,
+        agoMs: Long,
+    ) = runBlocking { db.player().addMark(PlayMarkEntity(0, 1, 9, "pause", atS, 0.0, System.currentTimeMillis() - agoMs), 100, 5.0) }
+
+    @Test fun `speed and sound belong to the book, and a new book starts with the last speed`() {
+        secondBook()
+        // What the app kept before: one speed for every book.
+        runBlocking { prefsStore.saveSpeed(1.75f) }
+        manager.open(9, play = false)
+        ready()
+        assertEquals(1.75f, manager.state.value.speed, 0f)
+        manager.setSpeed(1.5f)
+        manager.setSkipSilence(true)
+        await { runBlocking { prefsStore.load() }.speed == 1.5f }
+        await { runBlocking { db.player().book(1, 9) }?.skipSilence == true }
+
+        manager.open(10, play = false)
+        ready(10)
+        assertEquals(1.5f, manager.state.value.speed, 0f)
+        assertFalse(manager.state.value.skipSilence)
+        manager.setSpeed(2f)
+        await { runBlocking { db.player().book(1, 10) }?.speed == 2f }
+
+        manager.open(9, play = false)
+        ready()
+        assertEquals(1.5f, manager.state.value.speed, 0f)
+        assertTrue(manager.state.value.skipSilence)
+        assertTrue(manager.player().skipSilenceEnabled)
+    }
+
+    @Test fun `play after a long pause goes back a little, and that is never saved as a move backwards`() {
+        pausedBefore(150.0, agoMs = 10 * 60_000L)
+        manager.open(9, play = false)
+        ready()
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+        manager.play()
+        assertEquals(130.0, manager.state.value.positionS, 0.5)
+        manager.pause()
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(0, settledPuts())
+    }
+
+    @Test fun `going back stops at the start of the chapter, and does not follow a jump or a changed place`() {
+        pausedBefore(150.0, agoMs = 40 * 60_000L)
+        manager.open(9, play = false)
+        ready()
+        manager.play()
+        assertEquals("chapter Two starts at 120", 120.0, manager.state.value.positionS, 0.5)
+        manager.close()
+
+        pausedBefore(150.0, agoMs = 40 * 60_000L)
+        manager.open(9, play = false)
+        ready()
+        manager.skipForward()
+        manager.play()
+        assertEquals(180.0, manager.state.value.positionS, 0.5)
+        manager.close()
+
+        runBlocking { db.player().wipeServer(1) }
+        pausedBefore(60.0, agoMs = 40 * 60_000L) // another device has moved on since
+        manager.open(9, play = false)
+        ready()
+        manager.play()
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+    }
+
+    @Test fun `the switch turns going back off`() {
+        pausedBefore(150.0, agoMs = 10 * 60_000L)
+        runBlocking { prefsStore.saveRewind(false) }
+        manager.open(9, play = false)
+        ready()
+        manager.play()
+        assertEquals(150.0, manager.state.value.positionS, 0.5)
+    }
+
+    @Test fun `a jump can be undone and is kept in where I was`() {
+        manager.open(9, play = false)
+        ready()
+        manager.skipForward() // 30 s with a button is not a jump
+        assertEquals(null, manager.state.value.undoS)
+        manager.seekTo(10.0) // along the bar
+        assertEquals(180.0, manager.state.value.undoS!!, 0.5)
+        await { marks().any { it.kind == "jump" && kotlin.math.abs(it.positionS - 180.0) < 0.5 } }
+        assertEquals(
+            180.0,
+            manager.state.value.marks
+                .first()
+                .positionS,
+            0.5,
+        )
+        manager.undoJump()
+        assertEquals(180.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.undoS)
+    }
+
+    @Test fun `when the sleep timer ends the place goes back by the fade, and a shake starts it again`() {
+        manager.open(9, play = false)
+        ready()
+        manager.startSleep(SleepSpec.Minutes(15))
+        assertEquals("the sensor waits for the fade", null, shake.onShake)
+        manager.sleepFired()
+        assertEquals(135.0, manager.state.value.positionS, 0.5)
+        assertEquals(null, manager.state.value.sleep)
+        await { savedLast(135.0) }
+        await { marks().any { it.kind == "pause" && it.backS > 14 } }
+        assertNotNull(shake.onShake)
+        shake.onShake!!.invoke()
+        await { manager.state.value.sleep is SleepTimer.At }
+        assertTrue(manager.player().playWhenReady)
+        assertEquals("and stops listening to the sensor", null, shake.onShake)
+        assertEquals(135.0, manager.state.value.positionS, 0.5)
+    }
+
+    @Test fun `play just after the timer ended starts it again, a cancelled timer does not`() {
+        manager.open(9, play = false)
+        ready()
+        manager.startSleep(SleepSpec.Minutes(30))
+        manager.sleepFired()
+        BookPlayer(manager.player(), manager).play()
+        assertTrue(manager.state.value.sleep is SleepTimer.At)
+        manager.sleepFired()
+        manager.cancelSleep()
+        manager.play()
+        assertEquals(null, manager.state.value.sleep)
+    }
+
+    @Test fun `next and previous of the headset skip seconds, or change chapter when asked to`() {
+        manager.open(9, play = false)
+        ready()
+        val headset = BookPlayer(manager.player(), manager)
+        headset.seekToNext()
+        assertEquals(180.0, manager.state.value.positionS, 0.5)
+        headset.seekToPrevious()
+        assertEquals(165.0, manager.state.value.positionS, 0.5)
+        manager.setChapterButtons(true)
+        headset.seekToPreviousMediaItem()
+        assertEquals(120.0, manager.state.value.positionS, 0.5)
+    }
+
+    @Test fun `a book the car chooses is opened by the manager, at the chapter, at its speed, and plays`() {
+        runBlocking { db.player().putBook(PlayerBookEntity(1, 9, 1.5f, false, false)) }
+        val car = BookPlayer(manager.player(), manager)
+        car.setMediaItems(listOf(MediaItem.Builder().setMediaId("play/i9/1").build()), 0, 5_000)
+        car.prepare()
+        car.play()
+        ready()
+        assertEquals(120.0, manager.state.value.positionS, 0.5)
+        assertEquals(1.5f, manager.state.value.speed, 0f)
+        assertEquals(1.5f, manager.player().playbackParameters.speed, 0f)
+        assertTrue(manager.player().playWhenReady)
+    }
+
+    @Test fun `opened from outside, another device's later place is taken without a question`() {
+        useStore()
+        var asked = 0
+        fake.on("GET", "/api/v1/items/9/progress") {
+            val (at, time) = if (asked++ == 0) 150.0 to 10 else 300.0 to 20
+            app.moreader.support.FakeServer.jsonResponse(
+                """{"item_id":9,"locator":{"file_id":2,"position_s":$at},"percent":50.0,"updated_at":$time,""" +
+                    """"changed_at":$time,"position_s":$at,"device_id":3}""",
+            )
+        }
+        fake.json("GET", "/api/v1/devices", "[]")
+        manager.openFromOutside(9)
+        await { manager.state.value.positionS > 299 }
+        assertEquals(null, manager.state.value.serverPositionS)
+        assertEquals("the place before is kept to go back to", 150.0, manager.state.value.undoS!!, 0.5)
     }
 
     @Test fun `the playback service builds its session around the manager's player`() {

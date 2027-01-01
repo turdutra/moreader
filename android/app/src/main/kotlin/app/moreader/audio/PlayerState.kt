@@ -5,6 +5,14 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class PlayerStatus { Idle, Loading, Ready, Error }
 
+/** One entry of "Where I was". */
+data class PlayMark(
+    val positionS: Double,
+    val jump: Boolean,
+    /** Unix milliseconds. */
+    val at: Long,
+)
+
 /** What the mini player and the player screen show. The position is on the whole-book timeline. */
 data class PlayerUiState(
     val itemId: Long? = null,
@@ -24,6 +32,14 @@ data class PlayerUiState(
     val sleepRemainingMs: Long? = null,
     val skipBackS: Int = 15,
     val skipForwardS: Int = 30,
+    val skipSilence: Boolean = false,
+    val louder: Boolean = false,
+    val rewindAfterPause: Boolean = true,
+    val chapterButtons: Boolean = false,
+    /** After a jump: where the listener was, offered as "Back to ...". */
+    val undoS: Double? = null,
+    /** "Where I was": the newest jumps and pauses of the book, newest first. */
+    val marks: List<PlayMark> = emptyList(),
     /** The server holds a newer position (another device listened further): where it is, in seconds. */
     val serverPositionS: Double? = null,
     /**
@@ -70,6 +86,17 @@ interface PlaybackPort {
     fun goToChapter(index: Int)
 
     fun setSpeed(speed: Float)
+
+    fun setSkipSilence(on: Boolean) {}
+
+    fun setLouder(on: Boolean) {}
+
+    fun setRewindAfterPause(on: Boolean) {}
+
+    fun setChapterButtons(on: Boolean) {}
+
+    /** Back to where the listener was before the last jump. */
+    fun undoJump() {}
 
     fun startSleep(spec: SleepSpec)
 
