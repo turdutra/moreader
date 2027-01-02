@@ -39,6 +39,8 @@ data class OwnFont(
 /** The user's own fonts, as the settings sheet offers them. Null actions are not offered. */
 data class OwnFonts(
     val fonts: List<OwnFont> = emptyList(),
+    /** False until it was read which there are: an EPUB gets its fonts when it opens, and would open again for them. */
+    val known: Boolean = true,
     /** A font picked from the phone's files. */
     val onAdd: ((android.net.Uri) -> Unit)? = null,
     val onDelete: ((OwnFont) -> Unit)? = null,

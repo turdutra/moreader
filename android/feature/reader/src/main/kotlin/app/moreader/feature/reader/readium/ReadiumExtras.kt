@@ -14,6 +14,8 @@ import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.SearchHit
 import app.moreader.feature.reader.marks.SearchState
+import app.moreader.marks.mark
+import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -175,9 +177,10 @@ internal class EpubExtras(
             ) {
                 val locator = sentence?.let { voiceLocator(it, book) }
                 val mark = locator?.let { Decoration(VOICE, it, Decoration.Style.Highlight(tint = opaque(FOUND_COLOR))) }
-                navigator.applyDecorations(listOfNotNull(mark), VOICE)
+                timed({ "voice.draw" }) { navigator.applyDecorations(listOfNotNull(mark), VOICE) }
                 if (sentence == null || locator == null || !turn) return
                 keepInSight(sentence, now, look = { look(sentence, locator) }) { at ->
+                    mark { "voice.turn" }
                     // Through Readium, so that the slide and the keeping of the place know of it.
                     voiceLocator(sentence.restFrom(at), book)?.let { navigator.go(it) }
                 }
@@ -190,7 +193,7 @@ internal class EpubExtras(
             ): Seen? {
                 val shown = navigator.currentLocator.value.href
                 if (normalizeHref(shown.path.orEmpty()) != normalizeHref(locator.href.path.orEmpty())) return null
-                return seenOf(navigator.evaluateJavascript(VoiceLook.script(sentence)))
+                return seenOf(timed({ "voice.look" }) { navigator.evaluateJavascript(VoiceLook.script(sentence)) })
             }
         }
 

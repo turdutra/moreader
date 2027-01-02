@@ -8,6 +8,7 @@ internal class FakePages(
     private val texts: List<String>,
 ) : PdfPages {
     val searched = mutableListOf<IntRange>()
+    val read = mutableListOf<Int>()
     var links: Map<Int, List<PageLink>> = emptyMap()
     var fail: Exception? = null
 
@@ -15,6 +16,7 @@ internal class FakePages(
 
     override suspend fun text(page: Int): String {
         fail?.let { throw it }
+        read += page
         return texts[page]
     }
 
@@ -51,6 +53,7 @@ internal class FakePages(
 internal class FakeScreen : PdfScreen {
     val calls = mutableListOf<String>()
     var painted: List<Painted> = emptyList()
+    var paints = 0
 
     override fun scrollToPage(page: Int) {
         calls += "page $page"
@@ -65,6 +68,7 @@ internal class FakeScreen : PdfScreen {
 
     override fun paint(areas: List<Painted>) {
         painted = areas
+        paints++
     }
 
     override fun clearSelection() {

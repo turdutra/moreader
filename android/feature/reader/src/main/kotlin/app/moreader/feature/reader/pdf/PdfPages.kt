@@ -44,3 +44,13 @@ internal interface PdfPages {
 
     suspend fun links(page: Int): List<PageLink>
 }
+
+/** [pages], with the words of the page that was asked for last at hand. */
+internal class LastText(
+    private val pages: PdfPages,
+) : PdfPages by pages {
+    private var last: Pair<Int, String>? = null
+
+    override suspend fun text(page: Int): String =
+        last?.takeIf { it.first == page }?.second ?: pages.text(page).also { last = page to it }
+}

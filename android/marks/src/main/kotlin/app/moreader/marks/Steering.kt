@@ -17,3 +17,11 @@ class Steering(
     /** The items this phone knows: id, kind and pages, no titles. */
     val items: suspend () -> List<String>,
 )
+
+/** "Listen" of the ebook on screen, for `tools/perf.py`: the reader fills it in. */
+class VoiceSteering(
+    /** False when there is none for this book, or not yet. */
+    val listen: () -> Boolean,
+    /** Pauses, or goes on. */
+    val toggle: () -> Unit,
+)

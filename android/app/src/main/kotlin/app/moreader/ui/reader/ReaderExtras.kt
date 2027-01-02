@@ -87,12 +87,11 @@ fun rememberOwnFonts(
     var problem by remember(repository) { mutableStateOf<FontProblem?>(null) }
     val context = LocalContext.current.applicationContext
     val said = problem?.let { stringResource(it.message()) }
-    LaunchedEffect(repository) {
-        repository.load()
-        repository.refresh()
-    }
+    // What another device added comes with the sync that follows the opening of every book.
+    LaunchedEffect(repository) { repository.load() }
     return OwnFonts(
         fonts = fonts.orEmpty(),
+        known = fonts != null,
         onAdd =
             if (!available) {
                 null

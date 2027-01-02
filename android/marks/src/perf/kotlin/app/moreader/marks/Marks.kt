@@ -112,6 +112,10 @@ inline fun steer(make: () -> Steering) {
     SteeringReceiver.steering = make()
 }
 
+inline fun steerVoice(make: () -> VoiceSteering) {
+    SteeringReceiver.voice = make()
+}
+
 /** Marks every request of the client, step by step; [beside] hears of them too. */
 fun OkHttpClient.Builder.marked(beside: EventListener.Factory? = null): OkHttpClient.Builder =
     eventListenerFactory { call ->
