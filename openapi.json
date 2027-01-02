@@ -10491,8 +10491,8 @@
               }
             }
           },
-          "404": {
-            "description": "Not an admin",
+          "403": {
+            "description": "Not an admin (`admin_required`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10532,7 +10532,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Being installed"
+            "description": "Being installed (or it is there already)"
           },
           "401": {
             "description": "Not signed in",
@@ -10544,8 +10544,18 @@
               }
             }
           },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not an admin, or no such model",
+            "description": "No such model",
             "content": {
               "application/json": {
                 "schema": {
@@ -10605,8 +10615,18 @@
               }
             }
           },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not an admin, or no such model",
+            "description": "No such model",
             "content": {
               "application/json": {
                 "schema": {
@@ -11324,8 +11344,18 @@
               }
             }
           },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not an admin, or no such work",
+            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {
@@ -11364,7 +11394,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Queued"
+            "description": "Queued (or it is queued or running already)"
           },
           "401": {
             "description": "Not signed in",
@@ -11376,8 +11406,18 @@
               }
             }
           },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not an admin, or no such work",
+            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {
@@ -11438,8 +11478,18 @@
               }
             }
           },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not an admin, or no such work",
+            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {
@@ -11492,8 +11542,18 @@
               }
             }
           },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not an admin, or no such work",
+            "description": "No such work",
             "content": {
               "application/json": {
                 "schema": {

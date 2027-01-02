@@ -13411,8 +13411,8 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin */
-			404: {
+			/** @description Not an admin (`admin_required`) */
+			403: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -13434,7 +13434,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description Being installed */
+			/** @description Being installed (or it is there already) */
 			202: {
 				headers: {
 					[name: string]: unknown;
@@ -13450,7 +13450,16 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin, or no such model */
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such model */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -13498,7 +13507,16 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin, or no such model */
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such model */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -13963,7 +13981,16 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin, or no such work */
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -13986,7 +14013,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description Queued */
+			/** @description Queued (or it is queued or running already) */
 			202: {
 				headers: {
 					[name: string]: unknown;
@@ -14002,7 +14029,16 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin, or no such work */
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -14050,7 +14086,16 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin, or no such work */
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -14089,7 +14134,16 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description Not an admin, or no such work */
+			/** @description Not an admin (`admin_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work */
 			404: {
 				headers: {
 					[name: string]: unknown;
