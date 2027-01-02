@@ -1278,6 +1278,58 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/imports': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your imports, newest first. */
+		get: operations['list_imports'];
+		put?: never;
+		/** Import a file. Nothing that is there is overwritten, and the same file again adds nothing. */
+		post: operations['create_import'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/imports/preview': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** What importing a file would do. The body is the CSV file; nothing is stored. */
+		post: operations['preview_import'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/imports/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Take an import back, for 30 days. What was changed since stays. */
+		delete: operations['undo_import'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/journal': {
 		parameters: {
 			query?: never;
@@ -3477,6 +3529,11 @@ export interface components {
 			 *     optional here because older servers do not have it.
 			 */
 			words?: boolean;
+			/**
+			 * @description `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
+			 *     Always sent; optional here because older servers do not have it.
+			 */
+			import?: boolean;
 		};
 		/** @description One file of an item. */
 		FileInfo: {
@@ -3613,6 +3670,122 @@ export interface components {
 			 * @description How many match in all.
 			 */
 			total: number;
+		};
+		ImportCounts: {
+			/** Format: int64 */
+			age_limit: number;
+			/** Format: int64 */
+			already_there: number;
+			/**
+			 * Format: int64
+			 * @description Books that get something.
+			 */
+			books: number;
+			/**
+			 * Format: int64
+			 * @description Lines matched with a book of the library that gets something.
+			 */
+			library: number;
+			/** Format: int64 */
+			lines: number;
+			/**
+			 * Format: int64
+			 * @description Lines for books that are not in the library.
+			 */
+			new: number;
+			/** Format: int64 */
+			nothing: number;
+			/** Format: int64 */
+			reads: number;
+			/** Format: int64 */
+			reviews: number;
+			/**
+			 * Format: int64
+			 * @description Books put on shelves (once per shelf).
+			 */
+			shelved: number;
+			/**
+			 * Format: int64
+			 * @description Books with shelves that are not in the library, so are put on none.
+			 */
+			shelves_left_out: number;
+			/** Format: int64 */
+			unreadable: number;
+		};
+		ImportInfo: {
+			/** Format: int64 */
+			books: number;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** Format: int64 */
+			id: number;
+			/** Format: int64 */
+			reads: number;
+			/** Format: int64 */
+			reviews: number;
+			/** Format: int64 */
+			shelved: number;
+			source: components['schemas']['ImportSource'];
+			/**
+			 * Format: int64
+			 * @description Can be taken back until then; null once it cannot be.
+			 */
+			undo_until?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds; null while it stands.
+			 */
+			undone_at?: number | null;
+		};
+		ImportLine: {
+			author?: string | null;
+			/**
+			 * Format: int64
+			 * @description The line of the file it starts on.
+			 */
+			line: number;
+			problem?: components['schemas']['ImportProblem'] | null;
+			state: components['schemas']['ImportState'];
+			title: string;
+			/**
+			 * Format: int64
+			 * @description The book of the library it was matched with.
+			 */
+			work_id?: number | null;
+			work_title?: string | null;
+		};
+		ImportPreview: {
+			counts: components['schemas']['ImportCounts'];
+			lines: components['schemas']['ImportLine'][];
+			/** @description The folders that books would be put in. */
+			shelves: string[];
+			source: components['schemas']['ImportSource'];
+		};
+		/** @enum {string} */
+		ImportProblem: 'no_title' | 'not_text' | 'broken';
+		ImportResult: {
+			counts: components['schemas']['ImportCounts'];
+			/**
+			 * Format: int64
+			 * @description To take it back with; null when there was nothing to add.
+			 */
+			id?: number | null;
+			source: components['schemas']['ImportSource'];
+		};
+		/** @enum {string} */
+		ImportSource: 'goodreads' | 'storygraph';
+		/** @enum {string} */
+		ImportState: 'library' | 'new' | 'already_there' | 'nothing' | 'age_limit' | 'unreadable';
+		ImportUndone: {
+			/** Format: int64 */
+			reads: number;
+			/** Format: int64 */
+			reviews: number;
+			/** Format: int64 */
+			shelved: number;
 		};
 		/** @description The code can be used. */
 		InviteCheckResponse: {
@@ -10248,6 +10421,261 @@ export interface operations {
 			};
 			/** @description You had not hidden it */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_imports: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_import: {
+		parameters: {
+			query?: {
+				/** @description Stars and review texts. */
+				reviews?: boolean;
+				/** @description Shelves (tags), as folders of the books that are in the library. */
+				shelves?: boolean;
+				/** @description The want-to-read list. */
+				to_read?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines */
+		requestBody: {
+			content: {
+				'text/csv': string;
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportResult'];
+				};
+			};
+			/** @description Not such an export (`unknown_format`) or too many lines (`too_many_lines`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Another import of yours is running (`import_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Bigger than 10 MB (`import_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too often (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	preview_import: {
+		parameters: {
+			query?: {
+				/** @description Stars and review texts. */
+				reviews?: boolean;
+				/** @description Shelves (tags), as folders of the books that are in the library. */
+				shelves?: boolean;
+				/** @description The want-to-read list. */
+				to_read?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines */
+		requestBody: {
+			content: {
+				'text/csv': string;
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportPreview'];
+				};
+			};
+			/** @description Not such an export (`unknown_format`) or too many lines (`too_many_lines`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Another import of yours is running (`import_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Bigger than 10 MB (`import_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too often (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	undo_import: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportUndone'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such import of yours, or taken back already */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Older than 30 days (`too_late`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

@@ -106,7 +106,7 @@ const LINKABLE: &str = "EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id)
 
 /// [`LINKABLE`] for a gone work, which has no items: what they were is remembered. Without that
 /// (it could have been a comic) it is not joined by title.
-const GONE_LINKABLE: &str = "w.gone_at IS NOT NULL
+const GONE_LINKABLE: &str = "w.gone_at IS NOT NULL AND w.imported_by IS NULL
      AND EXISTS (SELECT 1 FROM gone_work_kinds g WHERE g.work_id = w.id)
      AND NOT EXISTS (SELECT 1 FROM gone_work_kinds g WHERE g.work_id = w.id AND g.kind = 'comic')";
 
@@ -195,6 +195,7 @@ pub async fn find_by_identifiers(
     let id = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM works
          WHERE ((?1 IS NOT NULL AND isbn = ?1) OR (?2 IS NOT NULL AND asin = ?2))
+           AND imported_by IS NULL
            AND id NOT IN (SELECT work_id FROM unlinked_files
                           WHERE fingerprint IN (SELECT value FROM json_each(?3)))
          ORDER BY {}, id LIMIT 1",

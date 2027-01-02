@@ -29,6 +29,7 @@ mod files;
 mod fonts;
 mod genres;
 mod hidden;
+mod imports;
 mod invites;
 mod item;
 mod journal;
@@ -215,6 +216,10 @@ pub struct Features {
     /// older servers do not have it.
     #[schema(required = false)]
     pub fonts: bool,
+    /// `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
+    /// Always sent; optional here because older servers do not have it.
+    #[schema(required = false)]
+    pub import: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -240,6 +245,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             shelves: true,
             words: true,
             fonts: true,
+            import: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -360,6 +366,10 @@ impl Modify for SecurityAddon {
         journal::get_goal,
         journal::put_goal,
         journal::export,
+        imports::preview,
+        imports::create,
+        imports::list,
+        imports::undo,
         dictionaries::list,
         dictionaries::file,
         dictionaries::lookup,
@@ -476,6 +486,9 @@ impl Modify for SecurityAddon {
         PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest,
         GenreCount, GenreList, FormatCount, LanguageCount, Facets, LibraryFilter, FilterStatus,
         WordInfo, WordPage, CreateWordRequest, UpdateWordRequest, FontInfo, fonts::FontUpload,
+        imports::ImportSource, imports::ImportState, imports::ImportProblem, imports::ImportLine,
+        imports::ImportCounts, imports::ImportPreview, imports::ImportResult, imports::ImportInfo,
+        imports::ImportUndone,
         me::GenreBooks, journal::ClippingPreview, journal::ClippedBook, clippings::ClippingOrder
     )),
     modifiers(&SecurityAddon),
@@ -630,6 +643,12 @@ pub fn routes() -> Router<AppState> {
             get(similar::cover),
         )
         .route("/api/v1/me/recommendations", get(similar::recommendations))
+        .route("/api/v1/me/imports/preview", post(imports::preview))
+        .route(
+            "/api/v1/me/imports",
+            get(imports::list).post(imports::create),
+        )
+        .route("/api/v1/me/imports/{id}", delete(imports::undo))
         .route("/api/v1/me/journal", get(journal::timeline))
         .route("/api/v1/me/journal/summary", get(journal::summary))
         .route("/api/v1/me/journal/export.md", get(journal::export))

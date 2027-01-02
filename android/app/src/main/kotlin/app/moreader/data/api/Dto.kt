@@ -35,6 +35,8 @@ data class FeaturesDto(
     val words: Boolean = false,
     /** Fonts of one's own (ADR 0039). */
     val fonts: Boolean = false,
+    /** A reading history from Goodreads or StoryGraph can be imported (ADR 0039). */
+    @SerialName("import") val imports: Boolean = false,
 )
 
 @Serializable

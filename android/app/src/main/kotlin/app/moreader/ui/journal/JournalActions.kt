@@ -36,6 +36,7 @@ data class JournalActions(
     val onExport: () -> Unit = {},
     /** "Words" in the menu; null: the server has no such list. */
     val onWords: (() -> Unit)? = null,
+    val onImport: () -> Unit = {},
 )
 
 /** Where a link into the journal leads: an entry, with its editor or not. */
@@ -52,6 +53,7 @@ object JournalTags {
     const val MENU = "journal-menu"
     const val WORDS = "journal-words"
     const val EXPORT = "journal-export"
+    const val IMPORT = "journal-import"
     const val STATS = "journal-stats"
     const val CHART = "journal-chart"
     const val GOAL = "journal-goal"

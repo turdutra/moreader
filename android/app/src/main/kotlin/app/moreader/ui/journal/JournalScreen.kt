@@ -251,6 +251,14 @@ private fun OverflowMenu(actions: JournalActions) {
                 },
                 modifier = Modifier.testTag(JournalTags.EXPORT),
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_menu)) },
+                onClick = {
+                    open = false
+                    actions.onImport()
+                },
+                modifier = Modifier.testTag(JournalTags.IMPORT),
+            )
         }
     }
 }

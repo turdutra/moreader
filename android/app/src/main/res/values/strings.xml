@@ -1043,6 +1043,75 @@
     <string name="time_left_chapter_book">%1$s left in chapter · %2$s in book</string>
     <string name="time_left_chapter">%1$s left in chapter</string>
     <string name="time_left_book">%1$s left in book</string>
+    <string name="import_menu">Import…</string>
+    <string name="import_title">Import reading history</string>
+    <string name="import_intro">Choose the CSV file that Goodreads or StoryGraph gives you when you export your library.</string>
+    <string name="import_private">Books that are not in your library go into your Journal, and only you see them.</string>
+    <string name="import_choose">Choose file</string>
+    <string name="import_reading">Reading the file…</string>
+    <string name="import_running">Importing…</string>
+    <plurals name="import_lines_in_file">
+        <item quantity="one">%1$d book in the file</item>
+        <item quantity="other">%1$d books in the file</item>
+    </plurals>
+    <string name="import_in_library">In your library: %1$s</string>
+    <string name="import_not_in_library">Not in your library: %1$s</string>
+    <string name="import_already_there">Nothing new: %1$s</string>
+    <string name="import_left_out">Without a status, date or rating, left out: %1$s</string>
+    <string name="import_age_limit">Hidden by your age limit, left out: %1$s</string>
+    <string name="import_unreadable">Lines that cannot be read: %1$s</string>
+    <plurals name="import_reads">
+        <item quantity="one">%1$d read</item>
+        <item quantity="other">%1$d reads</item>
+    </plurals>
+    <plurals name="import_reviews">
+        <item quantity="one">%1$d rating or review</item>
+        <item quantity="other">%1$d ratings and reviews</item>
+    </plurals>
+    <plurals name="import_shelved">
+        <item quantity="one">%1$d book put on a shelf</item>
+        <item quantity="other">%1$d books put on shelves</item>
+    </plurals>
+    <plurals name="import_shelves_left_out">
+        <item quantity="one">%1$d book with shelves is not in your library, so it goes on no shelf.</item>
+        <item quantity="other">%1$d books with shelves are not in your library, so they go on no shelf.</item>
+    </plurals>
+    <string name="import_option_reviews">Ratings and reviews</string>
+    <string name="import_option_shelves">Shelves</string>
+    <string name="import_option_to_read">Want-to-read list</string>
+    <string name="import_show_books">Show the books</string>
+    <string name="import_showing_first">The first %1$s are shown.</string>
+    <string name="import_state_library">In your library</string>
+    <string name="import_state_new">Not in your library</string>
+    <string name="import_state_already">Nothing new</string>
+    <string name="import_state_nothing">Nothing to keep</string>
+    <string name="import_state_age">Hidden by your age limit</string>
+    <string name="import_state_unreadable">Cannot be read</string>
+    <string name="import_line">Line %1$s</string>
+    <string name="import_problem_no_title">no title</string>
+    <string name="import_problem_not_text">not UTF-8 text</string>
+    <string name="import_problem_broken">broken line</string>
+    <string name="import_start">Import</string>
+    <string name="import_nothing_new">There is nothing new to import.</string>
+    <plurals name="import_done">
+        <item quantity="one">Imported into %1$d book.</item>
+        <item quantity="other">Imported into %1$d books.</item>
+    </plurals>
+    <string name="import_undo">Undo</string>
+    <string name="import_undone">Taken back. What you had changed since stays.</string>
+    <string name="import_earlier">Earlier imports</string>
+    <string name="import_entry">%1$s, %2$s</string>
+    <string name="import_entry_undone">Taken back</string>
+    <string name="import_too_big">The file is bigger than 10 MB.</string>
+    <string name="import_offline">Importing needs a connection to the server.</string>
+    <string name="import_cannot_read_file">The file cannot be opened.</string>
+    <string name="import_not_supported">This server cannot import yet. Update it.</string>
+    <string name="server_error_unknown_format">This is not the CSV export of Goodreads or StoryGraph.</string>
+    <string name="server_error_too_many_lines">The file has more than 20,000 lines.</string>
+    <string name="server_error_import_too_large">The file is bigger than 10 MB.</string>
+    <string name="server_error_import_running">An import of yours is still running.</string>
+    <string name="server_error_too_late">An import can be taken back for 30 days only.</string>
+    <string name="import_close">Close</string>
     <string name="font_not_a_font">That is not a TTF, OTF or WOFF2 font.</string>
     <string name="font_too_large">A font can be at most 5 MB.</string>
     <string name="font_too_many">You have 10 fonts. Delete one first.</string>
