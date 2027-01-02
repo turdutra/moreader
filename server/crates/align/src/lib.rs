@@ -335,9 +335,12 @@ fn labels(
             put(book.letters[i].into(), Some(i));
         }
     }
-    let end = put(STAR, None);
     if segment.open_end {
-        gap = Some(end);
+        gap = Some(put(STAR, None));
+    } else if segment.frames.0 > 0 && segment.letters.len() == 1 {
+        // The end of a piece whose beginning is open (the head, or after a stretch left out) is
+        // where its last letter is: a star there would let the letters drift away from it.
+        put(STAR, None);
     }
     (labels, which, gap)
 }
