@@ -43,7 +43,7 @@ fn book(case: &Value) -> (Text, Audio) {
 /// Every title is weighed against every other one, word by word.
 #[test]
 fn titles_made_to_be_slow_are_not() {
-    const CHAPTERS: usize = 200;
+    const CHAPTERS: usize = 400;
     let title = |side: char, i: usize| {
         let words: Vec<String> = (0..72).map(|w| format!("{side}{}", (w + i) % 99)).collect();
         format!("Chapter {} {}", i + 1, words.join(" "))
@@ -61,12 +61,12 @@ fn titles_made_to_be_slow_are_not() {
             .collect(),
         end: None,
     };
-    let audio = Audio {
-        chapters: (0..CHAPTERS)
-            .map(|i| (title('y', i), i as f64 * 70.0 + (i % 7) as f64))
-            .collect(),
-        duration_s: CHAPTERS as f64 * 70.0,
-    };
+    // Of several lengths: audio cut into equal pieces is left alone before a title is looked at.
+    let mut audio = Audio::default();
+    for i in 0..CHAPTERS {
+        audio.chapters.push((title('y', i), audio.duration_s));
+        audio.duration_s += 64.0 + (i % 5) as f64 * 3.0;
+    }
     let started = std::time::Instant::now();
     assert!(pair(&text, &audio).is_some());
     let taken = started.elapsed();
