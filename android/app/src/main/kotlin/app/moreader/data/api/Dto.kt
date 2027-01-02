@@ -425,3 +425,22 @@ data class DeviceInfoDto(
     @SerialName("last_seen") val lastSeen: Long,
     val current: Boolean,
 )
+
+/** An ebook and its audiobook in step (ADR 0040). */
+@Serializable
+data class InStepDto(
+    val level: Int,
+    @SerialName("ebook_item_id") val ebookItemId: Long,
+    @SerialName("audio_item_id") val audioItemId: Long,
+    /** `[seconds, index into chapters, progression]`. */
+    val anchors: List<List<Double>>,
+    val chapters: List<String>,
+    val titles: List<InStepTitleDto>,
+    @SerialName("made_at") val madeAt: Long,
+)
+
+@Serializable
+data class InStepTitleDto(
+    val seconds: Double,
+    val title: String,
+)

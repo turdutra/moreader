@@ -134,5 +134,4 @@
     <string name="reader_show_time_left">Mostrar o tempo restante</string>
     <string name="reader_in_step_listened">Você continuou ouvindo até mais ou menos aqui: %1$s.</string>
     <string name="reader_in_step_listened_plain">Você continuou ouvindo até mais ou menos aqui.</string>
-    <string name="reader_in_step_read_from_listening">Ler de onde você parou de ouvir</string>
 </resources>

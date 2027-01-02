@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.instep.InStepPlace
+import app.moreader.data.instep.InStepPort
 import app.moreader.data.model.ItemKind
 import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.reading.TrackedPage
@@ -18,6 +20,7 @@ import app.moreader.data.repo.SaveOutcome
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.repo.toLoadError
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.InStepQuestion
 import app.moreader.feature.reader.NewerPosition
 import app.moreader.feature.reader.ProgressSaver
 import app.moreader.feature.reader.ReaderPage
@@ -96,7 +99,15 @@ class ReaderViewModel(
     private val reading: ReadingTimer? = null,
     /** Read aloud counts as reading while it speaks. */
     aloud: Flow<ReadAloudState>? = null,
+    /** The audiobook's place (ADR 0040); null where there is none to ask. */
+    private val inStep: InStepPort? = null,
 ) : ViewModel() {
+    private val _inStepQuestion = MutableStateFlow<InStepQuestion?>(null)
+
+    /** The audiobook was used later and is somewhere else: the reader asks whether to go there. */
+    val inStepQuestion: StateFlow<InStepQuestion?> = _inStepQuestion.asStateFlow()
+
+    private var inStepSeconds = 0.0
     private val page = MutableStateFlow<ReaderPage?>(null)
     private var speaking = false
 
@@ -226,6 +237,7 @@ class ReaderViewModel(
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
                 book.arriving?.let(::watchArrival)
                 watchServer(book, row, saved)
+                if (spot == null && book.format == BookFormat.Epub) offerInStep(saved)
                 if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }
             } catch (e: CancellationException) {
                 throw e
@@ -301,6 +313,40 @@ class ReaderViewModel(
             if (why is ApiException) repository.refused(itemId, why)
             _load.value = ReaderLoad.Failed(why.toLoadError())
         }
+    }
+
+    /** "You listened on, to about here", asked of the audiobook's place. */
+    private fun offerInStep(saved: BookPosition?) {
+        val port = inStep ?: return
+        viewModelScope.launch {
+            val here = saved?.let { place -> place.progression?.let { InStepPlace(place.href, it) } }
+            val offer = port.forReading(itemId, here) ?: return@launch
+            val place = offer.place ?: return@launch
+            // A page turned while this was on its way: the reader is reading.
+            if (moved || visiting) return@launch
+            inStepSeconds = offer.seconds
+            _inStepQuestion.value =
+                InStepQuestion(
+                    BookPosition(place.href, type = BookPosition.EPUB_TYPE, progression = place.progression),
+                    offer.title,
+                    asked = offer.asked,
+                )
+        }
+    }
+
+    /** Going there is reading on; "no" is remembered until the audiobook moves. */
+    fun answerInStep(accept: Boolean) {
+        if (_inStepQuestion.value == null) return
+        _inStepQuestion.value = null
+        if (accept) {
+            moved = true
+        } else {
+            saves.launch { inStep?.decline(itemId, inStepSeconds) }
+        }
+    }
+
+    fun dismissInStep() {
+        _inStepQuestion.value = null
     }
 
     /** When another device turns out to be further, the reader is asked. */

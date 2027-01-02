@@ -268,6 +268,8 @@ class DownloadManager(
     private val deletedCopies: DeletedCopies? = null,
     /** Where the books that were only opened are cached ([BookCache]); those of deleted books go. */
     private val copiesDir: File? = null,
+    /** An item has arrived: what goes with a download besides its files (the map of ADR 0040). */
+    private val onComplete: suspend (itemId: Long) -> Unit = {},
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
@@ -736,6 +738,7 @@ class DownloadManager(
             val now = clock()
             val bytes = DownloadLayout.sizeOf(dir)
             if (dao.complete(serverId, userId, itemId, bytes, completedAt = now) == 0) return RunResult.Gone
+            onComplete(itemId)
             RunResult.Complete
         } catch (e: CancellationException) {
             requeueStopped(itemId)

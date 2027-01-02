@@ -35,6 +35,7 @@ object Endpoints {
     val getItem = Endpoint("get_item", "GET", "/api/v1/items/{id}")
     val getItemByFingerprint = Endpoint("get_item_by_fingerprint", "GET", "/api/v1/items/by-fingerprint/{fingerprint}")
     val listItemChapters = Endpoint("list_item_chapters", "GET", "/api/v1/items/{id}/chapters")
+    val inStep = Endpoint("in_step", "GET", "/api/v1/works/{id}/in-step", setOf("item"))
     val listItemFiles = Endpoint("list_item_files", "GET", "/api/v1/items/{id}/files")
     val getFileContent = Endpoint("get_file_content", "GET", "/api/v1/files/{id}/content")
     val addListening = Endpoint("add_listening", "POST", "/api/v1/items/{id}/listening")
@@ -142,6 +143,7 @@ object Endpoints {
             getItem,
             getItemByFingerprint,
             listItemChapters,
+            inStep,
             listItemFiles,
             getFileContent,
             addListening,
@@ -222,6 +224,8 @@ object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
+            "InStep" to InStepDto.serializer().descriptor,
+            "InStepTitle" to InStepTitleDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
             "LanguageCount" to LanguageCountDto.serializer().descriptor,

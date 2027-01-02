@@ -2517,8 +2517,7 @@
 			"reader_go_to_note": "@reader.goToNote",
 			"reader_show_time_left": "@common.showTimeLeft",
 			"reader_in_step_listened": "@common.inStep.listened",
-			"reader_in_step_listened_plain": "@common.inStep.listenedPlain",
-			"reader_in_step_read_from_listening": "@common.inStep.readFromListening"
+			"reader_in_step_listened_plain": "@common.inStep.listenedPlain"
 		},
 		"comic": {
 			"comic_page_of": "Página {page:d} de {total:d}",

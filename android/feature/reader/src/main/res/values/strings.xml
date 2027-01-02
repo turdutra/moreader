@@ -133,5 +133,4 @@
     <string name="reader_show_time_left">Show time left</string>
     <string name="reader_in_step_listened">You listened on, to about here: %1$s.</string>
     <string name="reader_in_step_listened_plain">You listened on, to about here.</string>
-    <string name="reader_in_step_read_from_listening">Read from where you stopped listening</string>
 </resources>

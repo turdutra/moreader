@@ -46,6 +46,7 @@ object PlayerTags {
     const val SLEEP = "player-sleep"
     const val CHAPTERS = "player-chapters"
     const val STALE = "player-stale"
+    const val IN_STEP = "player-in-step"
     const val RETURN = "player-return"
     const val MOMENT = "player-moment"
     const val MOMENT_LENGTH = "player-moment-length"

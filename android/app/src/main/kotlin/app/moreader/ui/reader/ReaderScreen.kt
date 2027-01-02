@@ -53,6 +53,7 @@ fun ReaderScreen(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val newer by viewModel.newer.collectAsStateWithLifecycle()
     val returnTo by viewModel.returnTo.collectAsStateWithLifecycle()
+    val inStep by viewModel.inStepQuestion.collectAsStateWithLifecycle()
     when (val state = load) {
         is ReaderLoad.Loading -> {
             Column(
@@ -108,6 +109,9 @@ fun ReaderScreen(
                 spot = spot,
                 onPage = viewModel::onPage,
                 timeLeft = timeLeftText(left),
+                inStep = inStep,
+                onInStepAnswer = viewModel::answerInStep,
+                onInStepDismiss = viewModel::dismissInStep,
             )
         }
     }
