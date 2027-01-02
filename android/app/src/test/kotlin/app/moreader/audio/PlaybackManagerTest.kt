@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.PlayMarkEntity
 import app.moreader.data.db.PlayerBookEntity
+import app.moreader.data.db.PlayerDao
 import app.moreader.data.db.ProgressEntity
 import app.moreader.data.outbox.Outbox
 import app.moreader.data.sync.PositionRule
@@ -15,11 +16,14 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.SyncWriter
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The wiring of [PlaybackManager] and [PlaybackService] under Robolectric: a real ExoPlayer object
@@ -107,30 +112,35 @@ class PlaybackManagerTest {
             PlayerPrefsStore(
                 PreferenceDataStoreFactory.create(scope = storeScope) { folder.newFile("p.preferences_pb").also { it.delete() } },
             )
-        manager =
-            PlaybackManager(
-                context = context,
-                appScope = scope,
-                sessionProvider = {
-                    PlaybackSession(http.api(fake.baseUrl), serverId = 1, userId = 7, generation = 42, progress = store)
-                },
-                httpClient = http.client,
-                prefsStore = prefsStore,
-                listeningOutbox = ListeningOutbox(Outbox(db.outbox())),
-                onUnauthorized = { unauthorizedGenerations += it },
-                clock = { System.currentTimeMillis() + clockAheadMs },
-                playerDao = db.player(),
-                shake = shake,
-            )
+        manager = managerWith(db.player())
     }
+
+    private fun managerWith(dao: PlayerDao) =
+        PlaybackManager(
+            context = ApplicationProvider.getApplicationContext(),
+            appScope = scope,
+            sessionProvider = {
+                PlaybackSession(http.api(fake.baseUrl), serverId = 1, userId = 7, generation = 42, progress = store)
+            },
+            httpClient = http.client,
+            prefsStore = prefsStore,
+            listeningOutbox = ListeningOutbox(Outbox(db.outbox())),
+            onUnauthorized = { unauthorizedGenerations += it },
+            clock = { System.currentTimeMillis() + clockAheadMs },
+            playerDao = dao,
+            shake = shake,
+        )
 
     /** The settings stores live in a scope of their own, which needs no main thread to finish. */
     private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @After fun tearDown() {
         manager.close()
-        // A settings write still on its way must end before the folder goes, or it fails in some later test.
-        runBlocking { storeScope.coroutineContext.job.cancelAndJoin() }
+        // A write still on its way must end before the folder and the database go, or it fails in some later test.
+        runBlocking {
+            storeScope.coroutineContext.job.cancelAndJoin()
+            manager.awaitKept()
+        }
         db.close()
         fake.stop()
     }
@@ -215,6 +225,65 @@ class PlaybackManagerTest {
         val row = runBlocking { db.outbox().due(1, 7, Long.MAX_VALUE, 0, 10) }.single()
         assertEquals(ListeningOutbox.KIND, row.kind)
         assertTrue(row.payloadJson, """"item_id":9""" in row.payloadJson && """"client_id":"offline-chunk"""" in row.payloadJson)
+    }
+
+    @Test fun `closeAndFlush waits until Where I was is stored, or it would come back after the sign-out`() {
+        val gate = CompletableDeferred<Unit>()
+        val dao = SlowPlayerDao(gate)
+        val slow = managerWith(dao)
+        slow.open(9, play = false)
+        await { slow.state.value.status == PlayerStatus.Ready }
+        slow.seekTo(200.0)
+        slow.setLouder(true)
+        scope.launch {
+            delay(300)
+            gate.complete(Unit)
+        }
+        runBlocking { slow.closeAndFlush() }
+        assertEquals(listOf("jump"), dao.marked.map { it.kind })
+        assertTrue(dao.books.last().louder)
+    }
+
+    /** Stores nothing before [gate] opens, except a new book's first settings. */
+    private class SlowPlayerDao(
+        private val gate: CompletableDeferred<Unit>,
+    ) : PlayerDao() {
+        val marked: MutableList<PlayMarkEntity> = CopyOnWriteArrayList()
+        val books: MutableList<PlayerBookEntity> = CopyOnWriteArrayList()
+
+        override suspend fun book(
+            serverId: Long,
+            itemId: Long,
+        ): PlayerBookEntity? = null
+
+        override suspend fun putBook(book: PlayerBookEntity) {
+            if (books.isNotEmpty()) gate.await()
+            books += book
+        }
+
+        override suspend fun marks(
+            serverId: Long,
+            itemId: Long,
+        ): List<PlayMarkEntity> = emptyList()
+
+        override suspend fun addMark(
+            mark: PlayMarkEntity,
+            keep: Int,
+            sameWithinS: Double,
+        ) {
+            gate.await()
+            marked += mark
+        }
+
+        override suspend fun started(serverId: Long): List<ProgressEntity> = emptyList()
+
+        override suspend fun insertMark(mark: PlayMarkEntity) = Unit
+
+        override suspend fun deleteMark(id: Long) = Unit
+
+        override suspend fun deleteBooks(serverId: Long) = Unit
+
+        override suspend fun deleteMarks(serverId: Long) = Unit
     }
 
     @Test fun `closeAndFlush waits until the last position has been sent`() {

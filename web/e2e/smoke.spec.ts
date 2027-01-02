@@ -454,6 +454,12 @@ test('the mini player plays the MP3 audiobook', async () => {
 	await expect
 		.poll(async () => (await progressOf(page, ids.audioItem))?.position_s ?? 0, { timeout: 20_000 })
 		.toBeGreaterThan(0);
+
+	// A jump to a chapter can be undone.
+	await player.getByRole('button', { name: 'Next chapter' }).click();
+	const back = player.getByRole('button', { name: /^Back to \d/ });
+	await back.click();
+	await expect(back).toHaveCount(0);
 });
 
 /** Open one of the menus of the book page's button row, or its gear in the corner. */

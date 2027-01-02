@@ -1,6 +1,6 @@
 // The player and a clipping's moment: playing it, pausing, closing or ending it must not move the
 // saved position; "Continue from here" and "Back to where I was" decide what happens next.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ProgressApi from '../api/progress';
 import type * as WorksApi from '../api/works';
 
@@ -43,6 +43,9 @@ class FakeAudio {
 	preload = '';
 	preservesPitch = true;
 	playbackRate = 1;
+	defaultPlaybackRate = 1;
+	volume = 1;
+	ended = false;
 	src = '';
 	constructor() {
 		FakeAudio.last = this;
@@ -59,7 +62,10 @@ class FakeAudio {
 	removeAttribute() {
 		this.src = '';
 	}
-	load() {}
+	/** As a browser does: a new source starts at the default speed. */
+	load() {
+		this.playbackRate = this.defaultPlaybackRate;
+	}
 	async play() {
 		this.paused = false;
 		this.emit('play');
@@ -85,7 +91,21 @@ const target = {
 vi.stubGlobal('Audio', FakeAudio);
 vi.stubGlobal('window', target);
 vi.stubGlobal('document', { ...target, visibilityState: 'visible' });
-vi.stubGlobal('navigator', {});
+/** The media keys, and the browser's storage. */
+const keys = new Map<string, (() => void) | null>();
+vi.stubGlobal('navigator', {
+	mediaSession: {
+		setActionHandler: (name: string, f: (() => void) | null) => keys.set(name, f),
+		setPositionState: () => {}
+	}
+});
+vi.stubGlobal('MediaMetadata', class {});
+const stored = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+	getItem: (k: string) => stored.get(k) ?? null,
+	setItem: (k: string, v: string) => stored.set(k, v),
+	removeItem: (k: string) => stored.delete(k)
+});
 
 const {
 	closePlayer,
@@ -96,7 +116,13 @@ const {
 	play,
 	seek,
 	togglePlay,
-	userPlay
+	userPlay,
+	setChapterKeys,
+	setRate,
+	setRewindAfterPause,
+	setSleep,
+	skipBy,
+	undoJump
 } = await import('./player.svelte');
 const { goBack, visiting } = await import('../reader/visit.svelte');
 
@@ -115,6 +141,9 @@ async function loaded() {
 
 beforeEach(async () => {
 	await closePlayer();
+	stored.clear();
+	setRewindAfterPause(true);
+	setChapterKeys(false);
 	api.put.mockClear();
 	api.keepalive.mockClear();
 });
@@ -244,5 +273,183 @@ describe('a moment opened while listening', () => {
 		await openAudio(1, { autoplay: true, moment: { at: 700, span: 15 } });
 		await settle();
 		expect(sent()).toEqual([]);
+	});
+});
+
+// The player's small rules at work (ADR 0039, slice 1). The clock is moved by hand.
+describe('the audio player', () => {
+	let now = 1_000_000;
+	beforeEach(() => {
+		now = 1_000_000;
+		vi.spyOn(Date, 'now').mockImplementation(() => now);
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	/** Playing at `seconds`, from the saved place 100. */
+	async function playing(seconds = 300) {
+		await openAudio(1, { autoplay: true });
+		await loaded();
+		FakeAudio.last.at(seconds);
+	}
+
+	describe('after a pause', () => {
+		it('goes back by its length, and saves nothing before that place is heard again', async () => {
+			await playing();
+			pause();
+			await settle();
+			api.put.mockClear();
+			now += 10 * 60_000;
+			await play();
+			expect(player.position).toBe(280);
+			expect(FakeAudio.last.currentTime).toBe(280);
+			FakeAudio.last.at(290);
+			pause();
+			await settle();
+			expect(sent()).toEqual([]);
+			await play();
+			FakeAudio.last.at(305);
+			pause();
+			await settle();
+			expect(sent()).toEqual([305]);
+		});
+
+		it('also when the browser resumes by itself', async () => {
+			await playing();
+			pause();
+			now += 10 * 60_000;
+			await FakeAudio.last.play();
+			expect(FakeAudio.last.currentTime).toBe(280);
+		});
+
+		it('does not when switched off, nor after the listener moved', async () => {
+			await playing();
+			pause();
+			now += 10 * 60_000;
+			setRewindAfterPause(false);
+			await play();
+			expect(player.position).toBe(300);
+			setRewindAfterPause(true);
+			pause();
+			now += 10 * 60_000;
+			skipBy(30);
+			await play();
+			expect(player.position).toBe(330);
+		});
+
+		it('also when the book is opened again', async () => {
+			await playing(100);
+			pause();
+			await closePlayer();
+			now += 60_000;
+			await openAudio(1, { autoplay: true });
+			await loaded();
+			expect(FakeAudio.last.currentTime).toBe(90);
+		});
+	});
+
+	describe('undo of a jump', () => {
+		it('offers the place of the first of several jumps, and goes there', async () => {
+			await playing();
+			skipBy(30);
+			expect(player.undo).toBeNull();
+			seek(600);
+			now += 5_000;
+			seek(800);
+			expect(player.undo).toBe(330);
+			expect(player.marks.map((m) => m.position_s)).toEqual([600, 330]);
+			undoJump();
+			expect(player.position).toBe(330);
+			expect(player.undo).toBeNull();
+		});
+
+		it('goes after a minute of listening', async () => {
+			await playing();
+			seek(600);
+			for (let i = 0; i <= 11; i += 1) {
+				FakeAudio.last.at(600 + i * 5);
+				now += 5_000;
+			}
+			expect(player.undo).toBe(300);
+			FakeAudio.last.at(660);
+			expect(player.undo).toBeNull();
+		});
+
+		it('is not offered during a visit of a moment', async () => {
+			await playing();
+			await openAudio(1, { moment: { at: 700, span: 15 } });
+			seek(200);
+			expect(player.undo).toBeNull();
+		});
+	});
+
+	it('skips with "next" and "previous" of the media keys, or changes chapter when asked', async () => {
+		await playing();
+		keys.get('nexttrack')!();
+		expect(player.position).toBe(330);
+		keys.get('previoustrack')!();
+		expect(player.position).toBe(315);
+		setChapterKeys(true);
+		keys.get('previoustrack')!();
+		expect(player.position).toBe(0);
+	});
+
+	it('keeps the speed of the book, also when the file is loaded again', async () => {
+		await playing();
+		setRate(1.5);
+		await closePlayer();
+		await openAudio(1);
+		await loaded();
+		expect(player.rate).toBe(1.5);
+		expect(FakeAudio.last.playbackRate).toBe(1.5);
+		FakeAudio.last.load();
+		expect(FakeAudio.last.playbackRate).toBe(1.5);
+	});
+
+	describe('the sleep timer', () => {
+		/** A one-minute timer, run to its end. */
+		async function slept() {
+			await playing();
+			setSleep({ kind: 'minutes', minutes: 1 });
+			now += 52_500;
+			FakeAudio.last.at(352);
+			expect(FakeAudio.last.volume).toBe(0.5);
+			now += 7_500;
+			FakeAudio.last.at(360);
+		}
+
+		it('fades, then goes back by the fade and stops', async () => {
+			await slept();
+			expect(FakeAudio.last.paused).toBe(true);
+			expect(FakeAudio.last.volume).toBe(1);
+			expect(player.position).toBe(345);
+			expect(player.sleep).toBeNull();
+			await settle();
+			expect(sent().at(-1)).toBe(345);
+		});
+
+		it('starts again with "play" just after, and not later', async () => {
+			await slept();
+			now += 30_000;
+			await play();
+			expect(player.sleep).toEqual({ kind: 'minutes', endsAtMs: now + 60_000 });
+			setSleep(null);
+			await slept();
+			now += 30_001;
+			await play();
+			expect(player.sleep).toBeNull();
+		});
+
+		it('starts again with "play" during the fade', async () => {
+			await playing();
+			setSleep({ kind: 'minutes', minutes: 1 });
+			now += 50_000;
+			FakeAudio.last.at(350);
+			await userPlay();
+			expect(player.sleep).toEqual({ kind: 'minutes', endsAtMs: now + 60_000 });
+			expect(FakeAudio.last.volume).toBe(1);
+			setSleep(null);
+		});
 	});
 });

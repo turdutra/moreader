@@ -739,7 +739,7 @@ async fn koreader_gets_the_web_page_of_a_pdf_when_the_web_is_newer() {
 }
 
 #[tokio::test]
-async fn koreader_gets_its_own_position_for_an_epub_even_when_the_web_is_newer() {
+async fn koreader_gets_its_own_position_for_an_epub_that_cannot_be_read() {
     let l = linked().await;
     l.f.put(&l.epub_doc, "/body/DocFragment[2]", 0.2).await;
     l.web_put(
@@ -749,8 +749,8 @@ async fn koreader_gets_its_own_position_for_an_epub_even_when_the_web_is_newer()
     )
     .await;
     let r = l.f.get(&l.epub_doc).await;
-    // A percentage alone cannot be applied by KOReader (it jumps with `progress`), and a CFI is
-    // not an xpointer: the stored KOReader position comes back.
+    // A percentage alone cannot be applied by KOReader (it jumps with `progress`), and no pointer
+    // can be made from a file that is no EPUB: the stored KOReader position comes back.
     assert_eq!(r.json["progress"], "/body/DocFragment[2]");
     assert_eq!(r.json["percentage"], 0.2);
     assert_eq!(r.json["device"], "Kobo Libra");
@@ -792,4 +792,347 @@ async fn a_file_that_cannot_be_hashed_now_is_hashed_later() {
     std::fs::remove_dir(there).unwrap();
     std::fs::rename(&away, there).unwrap();
     assert_eq!(linked().await, item);
+}
+
+// --- Places in EPUBs (ADR 0011, amendment 2027-01-01) ----------------------------------------
+
+const COVER: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><div><img src="c.png" alt=""/></div></body></html>"#;
+const ONE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title></head>
+<body>
+<h1>One</h1>
+<p>It was a <em>bright</em> cold day in April, and the clocks were striking thirteen.</p>
+<p>Winston slipped quickly through the glass doors.</p>
+</body></html>
+"#;
+const TWO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>2</title></head>
+<body>
+<h1>Two</h1>
+<p>Outside, even through the shut window-pane, the world looked cold.</p>
+<p>Down in the street little eddies of wind were whirling dust.</p>
+<p>There seemed to be no colour in anything 🐱 except the posters.</p>
+</body></html>
+"#;
+const NOTES: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>n</title></head><body><p>A note that is not part of the reading order at all.</p></body></html>"#;
+
+/// "eddies" in the second chapter: the 2nd `p`, after "Down in the street little ".
+const EDDIES: &str = "/body/DocFragment[3]/body/p[2]/text()[1].26";
+/// The text of the chapter before it: "Two", the first paragraph, and those 26.
+fn eddies_offset() -> usize {
+    "Two".len() + "Outside, even through the shut window-pane, the world looked cold.".len() + 26
+}
+fn chars_of_two() -> usize {
+    "Two".len()
+        + "Outside, even through the shut window-pane, the world looked cold.".len()
+        + "Down in the street little eddies of wind were whirling dust.".len()
+        + "There seemed to be no colour in anything 🐱 except the posters."
+            .chars()
+            .count()
+}
+
+fn novel(path: &std::path::Path) {
+    let container: &[u8] = br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+    let opf: &[u8] = br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<manifest>
+<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>
+<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+<item id="c2" href="c%202.xhtml" media-type="application/xhtml+xml"/>
+<item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
+</manifest>
+<spine><itemref idref="cover"/><itemref idref="c1"/><itemref idref="c2"/><itemref idref="notes" linear="no"/></spine>
+</package>"#;
+    scanner::testutil::write_zip(
+        path,
+        &[
+            ("mimetype", b"application/epub+zip".as_slice()),
+            ("META-INF/container.xml", container),
+            ("OEBPS/content.opf", opf),
+            ("OEBPS/cover.xhtml", COVER.as_bytes()),
+            ("OEBPS/c1.xhtml", ONE.as_bytes()),
+            ("OEBPS/c 2.xhtml", TWO.as_bytes()),
+            ("OEBPS/notes.xhtml", NOTES.as_bytes()),
+        ],
+    );
+}
+
+/// A library with the book above, that KOReader can name by hash.
+async fn reading() -> Linked {
+    let f = Fixture::new().await;
+    let path = f.lib.dir.path().join("Novel.epub");
+    novel(&path);
+    let bytes = std::fs::read(&path).unwrap();
+    let work = f.lib.work("Nineteen", "George").await;
+    let size = bytes.len() as i64;
+    let (epub_item, _) = f
+        .lib
+        .item(work, ItemKind::Epub, "Novel.epub", &[("Novel.epub", size)])
+        .await;
+    Linked {
+        epub_doc: reference_partial_md5(&bytes),
+        pdf_doc: String::new(),
+        f,
+        epub_item,
+        pdf_item: 0,
+    }
+}
+
+fn a_minute_ago() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64 - 60
+}
+
+/// The web reader or the app saves `locator`.
+async fn saves(l: &Linked, token: &str, locator: serde_json::Value, percent: f64, at: i64) {
+    let r =
+        l.f.send(
+            Req::put(&format!("/api/v1/items/{}/progress", l.epub_item))
+                .bearer(token)
+                .json(json!({"locator": locator, "percent": percent, "updated_at": at})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+}
+
+/// `[1]` on every step that has no index, as KOReader writes it in books opened first since August 2026.
+fn on_every_step(pointer: &str) -> String {
+    let (path, offset) = pointer.rsplit_once('.').unwrap();
+    let steps = path.split('/').map(|step| {
+        if step.is_empty() || step.ends_with(']') {
+            step.to_owned()
+        } else {
+            format!("{step}[1]")
+        }
+    });
+    format!("{}.{offset}", steps.collect::<Vec<_>>().join("/"))
+}
+
+#[tokio::test]
+async fn a_koreader_place_becomes_a_place_the_web_and_the_app_open() {
+    let l = reading().await;
+    let r = l.f.put(&l.epub_doc, EDDIES, 0.5).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    let web = l.web_progress(l.epub_item).await;
+    let locator = &web["locator"];
+    assert_eq!(locator["href"], "OEBPS/c 2.xhtml", "{web}");
+    assert_eq!(locator["type"], "application/xhtml+xml");
+    let progression = locator["locations"]["progression"].as_f64().unwrap();
+    assert!(
+        (progression - eddies_offset() as f64 / chars_of_two() as f64).abs() < 1e-9,
+        "{progression}"
+    );
+    // As foliate-js counts it: by the bytes of the entries, the notes (linear="no") not at all.
+    let before = (COVER.len() + ONE.len()) as f64;
+    let total = (before + progression * TWO.len() as f64) / (before + TWO.len() as f64);
+    let stored = locator["locations"]["totalProgression"].as_f64().unwrap();
+    assert!((stored - total).abs() < 1e-9, "{stored} {total}");
+    assert!((web["percent"].as_f64().unwrap() - total * 100.0).abs() < 1e-9);
+    assert!(
+        locator["text"]["after"]
+            .as_str()
+            .unwrap()
+            .starts_with("eddies of wind"),
+        "{locator}"
+    );
+    assert!(
+        locator["text"]["before"]
+            .as_str()
+            .unwrap()
+            .ends_with("little ")
+    );
+    assert_eq!(locator["koreader"]["progress"], EDDIES);
+
+    // A book opened first in a newer KOReader has an index on every step: the same place.
+    let newer = on_every_step(EDDIES);
+    l.f.put(&l.epub_doc, &newer, 0.5).await;
+    let web = l.web_progress(l.epub_item).await;
+    assert_eq!(web["locator"]["href"], "OEBPS/c 2.xhtml", "{web}");
+    assert_eq!(
+        web["locator"]["locations"]["progression"].as_f64(),
+        Some(progression)
+    );
+    assert_eq!(web["locator"]["koreader"]["progress"], newer);
+
+    // The last page is a finished book, although it starts before the end.
+    l.f.put(&l.epub_doc, "/body/DocFragment[3]/body/p[3]/text().0", 1.0)
+        .await;
+    let web = l.web_progress(l.epub_item).await;
+    assert_eq!(web["percent"], 100.0);
+    assert_eq!(web["locator"]["href"], "OEBPS/c 2.xhtml");
+}
+
+#[tokio::test]
+async fn a_pointer_that_is_not_found_leaves_the_percentage_as_before() {
+    let l = reading().await;
+    for pointer in [
+        "/body/DocFragment[3]/body/p[9]/text().0",
+        "/body/DocFragment[9]/body/p/text().0",
+        "/body/DocFragment/body/p/text().0",
+        "/FictionBook/body/section/p[1]/text().0",
+    ] {
+        l.f.put(&l.epub_doc, pointer, 0.4).await;
+        let web = l.web_progress(l.epub_item).await;
+        assert_eq!(web["percent"], 40.0, "{pointer}: {web}");
+        assert_eq!(web["locator"]["href"], "");
+        assert_eq!(web["locator"]["locations"]["totalProgression"], 0.4);
+        assert_eq!(web["locator"]["koreader"]["progress"], pointer);
+    }
+    // The file is gone meanwhile: the same.
+    std::fs::remove_file(l.f.lib.dir.path().join("Novel.epub")).unwrap();
+    let r = l.f.put(&l.epub_doc, EDDIES, 0.5).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(l.web_progress(l.epub_item).await["percent"], 50.0);
+}
+
+#[tokio::test]
+async fn koreader_is_sent_to_the_place_of_the_web_and_of_the_app() {
+    let l = reading().await;
+    let later = a_minute_ago();
+    let inside_eddies = (eddies_offset() + 3) as f64 / chars_of_two() as f64;
+    let in_eddies =
+        json!({"href": "OEBPS/c%202.xhtml", "locations": {"progression": inside_eddies}});
+
+    // KOReader never pushed this book: it is sent to the web's place all the same.
+    saves(&l, &l.f.lib.user, in_eddies.clone(), 70.0, later - 1).await;
+    assert_eq!(l.f.get(&l.epub_doc).await.json["progress"], EDDIES);
+
+    l.kosync_at(
+        &l.epub_doc,
+        "/body/DocFragment[2]/body/p[1]/text().0",
+        0.1,
+        1_000,
+    )
+    .await;
+
+    // The web reader: a CFI at "slipped" (chapter 2 of the spine, 2nd `p`, 8 into its text). The
+    // progression is only about right, and loses against it.
+    saves(
+        &l,
+        &l.f.lib.user,
+        json!({"href": "OEBPS/c1.xhtml",
+               "locations": {"cfi": "epubcfi(/6/4!/4/6,/1:8,/1:15)",
+                             "progression": 0.1, "totalProgression": 0.3}}),
+        30.0,
+        later,
+    )
+    .await;
+    let r = l.f.get(&l.epub_doc).await;
+    assert_eq!(
+        r.json["progress"], "/body/DocFragment[2]/body/p[2]/text()[1].8",
+        "{:?}",
+        r.json
+    );
+    assert_eq!(r.json["percentage"], 0.3);
+    assert_eq!(r.json["timestamp"], later);
+    assert_eq!(r.json["device_id"], "moreader-web");
+    assert_eq!(r.json["device"], "test");
+
+    // The app: the chapter and the share of it, from the start of the word there.
+    let phone = l.f.lib.app.token("reader", "Pixel 8").await;
+    saves(&l, &phone, in_eddies, 70.0, later + 1).await;
+    let r = l.f.get(&l.epub_doc).await;
+    assert_eq!(r.json["progress"], EDDIES, "{:?}", r.json);
+    assert_eq!(r.json["device"], "Pixel 8");
+
+    // A highlight-like locator with words and no CFI: the words decide.
+    saves(
+        &l,
+        &phone,
+        json!({"href": "OEBPS/c1.xhtml", "locations": {"progression": 0.9},
+               "text": {"after": "the clocks were striking"}}),
+        20.0,
+        later + 2,
+    )
+    .await;
+    assert_eq!(
+        l.f.get(&l.epub_doc).await.json["progress"],
+        "/body/DocFragment[2]/body/p[1]/text()[2].24"
+    );
+
+    // Nothing to go by: KOReader gets its own place back.
+    for (i, locator) in [
+        json!({"href": "OEBPS/gone.xhtml", "locations": {"progression": 0.5}}),
+        json!({"href": "OEBPS/c1.xhtml", "locations": {"totalProgression": 0.5}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        saves(&l, &phone, locator, 50.0, later + 3 + i as i64).await;
+        let r = l.f.get(&l.epub_doc).await;
+        assert_eq!(
+            r.json["progress"],
+            "/body/DocFragment[2]/body/p[1]/text().0"
+        );
+        assert_eq!(r.json["device"], "Kobo Libra");
+    }
+}
+
+#[tokio::test]
+async fn the_push_after_a_jump_leaves_the_webs_own_place() {
+    let l = reading().await;
+    // Further into the word than the pointer KOReader is sent, which starts at the word.
+    let inside = (eddies_offset() + 3) as f64 / chars_of_two() as f64;
+    let locator = json!({"href": "OEBPS/c%202.xhtml", "locations": {"progression": inside}});
+    // A finished book: any push after a move would otherwise take the row.
+    saves(&l, &l.f.lib.user, locator.clone(), 99.5, a_minute_ago()).await;
+    let r = l.f.get(&l.epub_doc).await;
+    let sent = r.json["progress"].as_str().unwrap().to_owned();
+    assert_eq!(sent, EDDIES);
+    // As it was sent, and as a newer KOReader may write it.
+    for pushed in [sent.clone(), on_every_step(&sent)] {
+        l.f.put(&l.epub_doc, &pushed, 0.75).await;
+        let web = l.web_progress(l.epub_item).await;
+        assert_eq!(web["locator"], locator, "{pushed}: {web}");
+        assert_eq!(web["percent"], 99.5);
+    }
+}
+
+#[tokio::test]
+async fn which_place_is_further_on_is_told_by_the_book_not_by_the_percent() {
+    let l = reading().await;
+    let in_two = json!({"href": "OEBPS/c%202.xhtml", "locations": {"progression": 0.5}});
+    // The web is in the last chapter, whatever its percent says.
+    saves(&l, &l.f.lib.user, in_two.clone(), 10.0, a_minute_ago()).await;
+    l.f.put(&l.epub_doc, "/body/DocFragment[2]/body/p[2]/text().0", 0.9)
+        .await;
+    assert_eq!(l.web_progress(l.epub_item).await["locator"], in_two);
+    // And KOReader is sent there, although its own push is the newer one.
+    let r = l.f.get(&l.epub_doc).await;
+    assert_eq!(r.json["device_id"], "moreader-web", "{:?}", r.json);
+    assert!(
+        r.json["progress"]
+            .as_str()
+            .unwrap()
+            .starts_with("/body/DocFragment[3]/")
+    );
+
+    // The web is in the first chapter with a high percent: KOReader further on takes the row.
+    let in_one = json!({"href": "OEBPS/c1.xhtml", "locations": {"progression": 0.1}});
+    saves(&l, &l.f.lib.user, in_one, 90.0, a_minute_ago() + 30).await;
+    l.f.put(&l.epub_doc, EDDIES, 0.2).await;
+    let web = l.web_progress(l.epub_item).await;
+    assert_eq!(web["locator"]["koreader"]["progress"], EDDIES, "{web}");
+}
+
+#[tokio::test]
+async fn a_book_of_one_chapter_needs_no_number_for_it() {
+    let f = Fixture::new().await;
+    let path = f.lib.dir.path().join("One.epub");
+    // Its chapter holds a table of contents ("One") and a paragraph ("Hello").
+    scanner::testutil::write_epub(&path, "<dc:title>One</dc:title>", false);
+    let bytes = std::fs::read(&path).unwrap();
+    let work = f.lib.work("One", "A").await;
+    let size = bytes.len() as i64;
+    let (item, _) = f
+        .lib
+        .item(work, ItemKind::Epub, "One.epub", &[("One.epub", size)])
+        .await;
+    let document = reference_partial_md5(&bytes);
+    f.put(&document, "/body/DocFragment/body/p/text().2", 0.5)
+        .await;
+    let r = f
+        .send(Req::get(&format!("/api/v1/items/{item}/progress")).bearer(&f.lib.user))
+        .await;
+    assert_eq!(r.json["locator"]["href"], "OEBPS/c1.xhtml", "{:?}", r.json);
+    assert_eq!(r.json["locator"]["locations"]["progression"], 0.625);
+    assert_eq!(r.json["percent"], 62.5);
 }

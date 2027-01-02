@@ -706,6 +706,7 @@ dependencies = [
 name = "domain"
 version = "0.4.1"
 dependencies = [
+ "quick-xml",
  "serde_json",
  "unicode-normalization",
 ]
@@ -2730,6 +2731,8 @@ dependencies = [
  "lopdf",
  "mobi",
  "mp4ameta",
+ "percent-encoding",
+ "quick-xml",
  "rars",
  "rbook",
  "regex",

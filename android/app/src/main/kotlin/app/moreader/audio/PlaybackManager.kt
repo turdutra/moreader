@@ -46,6 +46,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The signed-in session as playback needs it: the API (with the token), whose rows these are
@@ -753,10 +754,23 @@ class PlaybackManager(
             s.copy(marks = (listOf(mark) + rest).take(Jumps.KEPT))
         }
         val dao = playerDao ?: return
-        appScope.launch {
-            dao.addMark(PlayMarkEntity(0, serverId, id, kind, positionS, backS, now), Jumps.KEPT, Jumps.SAME_S)
-        }
+        keep { dao.addMark(PlayMarkEntity(0, serverId, id, kind, positionS, backS, now), Jumps.KEPT, Jumps.SAME_S) }
     }
+
+    /**
+     * Writes of the player to the phone's own tables that are on their way. Whoever empties or closes those tables waits
+     * for them first ([awaitKept]): one that came after a sign-out would bring back what was erased.
+     */
+    private val keeping: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+
+    private fun keep(write: suspend () -> Unit) {
+        val job = appScope.launch { write() }
+        keeping += job
+        job.invokeOnCompletion { keeping -= job }
+    }
+
+    /** Until what the player wrote down for this phone is stored. */
+    suspend fun awaitKept() = keeping.toList().joinAll()
 
     /** Ends the visit where the player is: from now on that is the listener's place. */
     private fun keepThisPlace() {
@@ -820,7 +834,7 @@ class PlaybackManager(
         val signedIn = session ?: return
         val dao = playerDao ?: return
         val serverId = if (PhoneIds.isPhone(id)) PhoneIds.SERVER_ID else signedIn.serverId
-        appScope.launch { dao.putBook(PlayerBookEntity(serverId, id, s.speed, s.skipSilence, s.louder)) }
+        keep { dao.putBook(PlayerBookEntity(serverId, id, s.speed, s.skipSilence, s.louder)) }
     }
 
     private fun applySkipSilence(position: Double) {
@@ -996,10 +1010,11 @@ class PlaybackManager(
 
     /**
      * Like [close], and waits until the last position and the last listening time have been handed to the
-     * server and the outbox. Sign-out calls this while the token still works.
+     * server and the outbox, and "Where I was" is stored. Sign-out calls this while the token still works.
      */
     suspend fun closeAndFlush() {
         withContext(Dispatchers.Main.immediate) { closeNow() }.joinAll()
+        awaitKept()
     }
 
     private fun closeNow(): List<Job> {
