@@ -404,6 +404,19 @@ What keeps the app running and the user's data whole when something goes wrong, 
   it fits together (`ZipIndex`); else all bytes are waited for, never the move of the file: whoever holds it waits for himself.
 - **What nobody asked for must not be heard of.** `ContinueAhead` catches everything: a full phone answers a write with an
   exception of Room's, not with an `IOException`.
+- **A visit keeps no place, anywhere** (audit of 2027-01-02, with the points below). The voice is followed also while its reader is under
+  another screen, so `VoiceFollower` looks whether the player visits a moment (`visitReturnS`) before it saves the place in the text.
+  The clipping a book was opened at is gone to once (`spotMark`): a reader that is drawn again would store it as the place.
+- **What was chosen in a reader outlives the process.** The route still says "just look" or names the clipping when Android makes the
+  screen anew. "Keep this place" and the end of a visit are in the `SavedStateHandle`.
+- **A service started by a headset shows a notification at once** (`PlaybackService.onStartCommand`). Android ends the app without one
+  within seconds, and Media3 has one only when there is something to play. Look at this after an update of Media3.
+- **A concurrent collection is copied with `asItIsNow`**, not `toList`, which throws when the last element leaves between its two
+  questions. In a sign-out that left what came after it undone.
+- **Android gives back at most 2 MB in one row** and throws for more. What the server sends is measured before it goes into `journal_cache`
+  (`SeriesCache`, `InStepStore`).
+- **What another app or a book says of a file is a hint.** A provider can throw anything, a picture in a zip can be a thousand times what it
+  says, an answer can have no end: each is read up to a limit.
 - **What is selected is what is listed.** While a change of a shelf waits, the list is the phone's own; "Select all" and a series
   card then ask the phone too (`SelectionSearch.shelf`). Otherwise "Hide" could reach a book that was not on screen.
 
@@ -818,7 +831,7 @@ well borders are found on real scans, and whether a page visibly moves when its 
 
 **Only a phone, a headset or a car can show (audio player, Android Auto):** that the app appears in Android Auto at all,
 its lists, search, voice search and covers there; "play" from a headset, Bluetooth or the car with the app not running
-(also that Android lets the service start in the foreground in time while the book still loads); next and previous of real
+(with the server there and away: the notification says "Loading…" until the book plays or cannot be had); next and previous of real
 buttons; the icons in the notification and the car; the shake's strength and whether the sensor still reports with the
 screen off; `LoudnessEnhancer` and skip silence as heard; going back after a phone call; the sleep timer's last words.
 
