@@ -61,9 +61,15 @@ class VoiceFollowerTest {
 
     private fun TestScope.follower(): VoiceFollower {
         val follower =
-            VoiceFollower(1, backgroundScope, object : VoiceSource {
-                override suspend fun open(ebookId: Long) = book
-            }, player, saved::add)
+            VoiceFollower(
+                1,
+                backgroundScope,
+                object : VoiceSource {
+                    override suspend fun open(ebookId: Long) = book
+                },
+                player,
+                saved::add,
+            )
         follower.opened { href, progression -> BookPosition(href, progression = progression) }
         follower.allow(true)
         runCurrent()
@@ -90,13 +96,21 @@ class VoiceFollowerTest {
             runCurrent()
             assertEquals(listOf("playFrom 2 15.0"), player.calls)
             playing(15.0)
-            assertEquals("The second sentence of it, 0.", follower.state.value.sentence?.text)
+            assertEquals(
+                "The second sentence of it, 0.",
+                follower.state.value.sentence
+                    ?.text,
+            )
             assertEquals(1.5f, follower.state.value.speed)
             assertEquals(listOf(0.5), saved.map { it.progression })
             // The same sentence is not saved again; the next chapter is another file.
             playing(16.0)
             playing(101.0)
-            assertEquals("c1.xhtml", follower.state.value.sentence?.href)
+            assertEquals(
+                "c1.xhtml",
+                follower.state.value.sentence
+                    ?.href,
+            )
             assertEquals(listOf("c0.xhtml", "c1.xhtml"), saved.map { it.href })
         }
 

@@ -80,7 +80,12 @@ class VoiceStoreTest {
 
     private fun asked() = server.requests.count { it.url.encodedPath.endsWith("/sentences") }
 
-    private suspend fun first() = store().open(1)?.chapter(0)?.firstOrNull()?.sentence?.text
+    private suspend fun first() = store()
+        .open(1)
+        ?.chapter(0)
+        ?.firstOrNull()
+        ?.sentence
+        ?.text
 
     @Test fun `the whole list is kept, asked again only when the map is another, and works without the server`() =
         runBlocking {

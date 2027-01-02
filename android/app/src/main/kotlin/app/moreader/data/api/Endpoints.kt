@@ -42,7 +42,7 @@ object Endpoints {
     val listVoiceModels = Endpoint("list_voice_models", "GET", "/api/v1/voice-models")
     val installVoiceModel = Endpoint("install_voice_model", "POST", "/api/v1/voice-models/{language}")
     val removeVoiceModel = Endpoint("remove_voice_model", "DELETE", "/api/v1/voice-models/{language}")
-    val getAlignment = Endpoint("get_alignment", "GET", "/api/v1/works/{id}/alignment")
+    val getAlignment = Endpoint("alignment", "GET", "/api/v1/works/{id}/alignment")
     val startAlignment = Endpoint("start_alignment", "POST", "/api/v1/works/{id}/alignment")
     val acceptAlignment = Endpoint("accept_alignment", "POST", "/api/v1/works/{id}/alignment/accept")
     val removeAlignment = Endpoint("remove_alignment", "DELETE", "/api/v1/works/{id}/alignment")
@@ -283,11 +283,11 @@ object ApiSchemas {
             "FontInfo" to FontDto.serializer().descriptor,
             "InStep" to InStepDto.serializer().descriptor,
             "InStepTitle" to InStepTitleDto.serializer().descriptor,
-            "Sentences" to SentencesDto.serializer().descriptor,
-            "SentenceChapter" to SentenceChapterDto.serializer().descriptor,
-            "Sentence" to SentenceDto.serializer().descriptor,
+            "InStepSentences" to SentencesDto.serializer().descriptor,
+            "InStepChapter" to SentenceChapterDto.serializer().descriptor,
+            "InStepSentence" to SentenceDto.serializer().descriptor,
             "VoiceModel" to VoiceModelDto.serializer().descriptor,
-            "Alignment" to AlignmentDto.serializer().descriptor,
+            "AlignmentStatus" to AlignmentDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
             "LanguageCount" to LanguageCountDto.serializer().descriptor,

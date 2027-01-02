@@ -207,6 +207,15 @@ class PlaybackManagerTest {
         assertEquals(77L, manager.state.value.itemId)
     }
 
+    @Test fun `playing from a place of the text goes there, whether the book was loaded or not`() {
+        manager.playFrom(9, 10.0)
+        assertEquals(PlayerStatus.Loading, manager.state.value.status)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        assertEquals(10.0, manager.state.value.positionS, 0.5)
+        manager.playFrom(9, 130.0)
+        assertEquals(130.0, manager.state.value.positionS, 0.5)
+    }
+
     @Test fun `closing stops and hides the player`() {
         manager.open(9, play = false)
         await { manager.state.value.status == PlayerStatus.Ready }
