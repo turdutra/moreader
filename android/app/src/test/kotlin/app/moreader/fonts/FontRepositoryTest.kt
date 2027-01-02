@@ -108,4 +108,11 @@ class FontRepositoryTest {
             )
             assertEquals(listOf("fonts.json"), a.fontsDir.list()!!.toList())
         }
+
+    @Test fun `an app that does not give the file away is no reason to end this one`() =
+        runBlocking {
+            assertEquals(FontProblem.NotAFont, a.fonts.add("a.ttf") { throw SecurityException("no") })
+            assertEquals(FontProblem.NotAFont, a.fonts.add("a.ttf") { throw IllegalStateException("broken") })
+            assertTrue("nothing is left", a.fontsDir.list()!!.none { it.endsWith(".part") })
+        }
 }

@@ -6,12 +6,16 @@ import app.moreader.feature.reader.speech.SpeechState
 import app.moreader.support.FakePlayback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -168,5 +172,14 @@ class ReadAloudControllerTest {
             c.setSpeed(2f)
             assertEquals(listOf("next", "previous", "voice v", "speed 2.0"), engine.calls.takeLast(4))
             assertEquals(listOf(2f), saved)
+        }
+
+    @Test fun `a book that takes too long to open is said to be unavailable`() =
+        runTest {
+            val c = controller()
+            c.start("book") { withTimeout(1_000) { awaitCancellation() } }
+            advanceTimeBy(1_500)
+            assertFalse(c.state.value.starting)
+            assertTrue(c.state.value.unavailable)
         }
 }

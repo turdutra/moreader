@@ -206,4 +206,52 @@ class VoiceFollowerTest {
             runCurrent()
             assertEquals(listOf("playFrom 2 15.0"), player.calls)
         }
+
+    @Test fun `a visit to a moment of the audiobook keeps no place in the text`() =
+        runTest {
+            val follower = follower()
+            follower.listen(BookPosition("c0.xhtml", progression = 0.0))
+            runCurrent()
+            playing(101.0)
+            assertEquals(listOf("c1.xhtml"), saved.map { it.href })
+            // From the book's clippings, with the reader under them: the moment plays, and nobody reads there (ADR 0023).
+            player.mutable.value = player.state.value.copy(positionS = 11.0, visitReturnS = 101.0)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(listOf("c1.xhtml"), saved.map { it.href })
+            // "Back to where I was": the voice is followed again.
+            player.mutable.value = player.state.value.copy(positionS = 106.0, visitReturnS = null)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(listOf("c1.xhtml", "c1.xhtml"), saved.map { it.href })
+        }
+
+    @Test fun `a moment that plays while the book is opened is not followed`() =
+        runTest {
+            player.mutable.value =
+                PlayerUiState(itemId = 2, status = PlayerStatus.Ready, playing = true, positionS = 12.0, visitReturnS = 101.0)
+            val follower = follower()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertFalse(follower.state.value.on)
+            assertTrue(saved.isEmpty())
+        }
+
+    @Test fun `an audiobook that already plays does not take the page from who has turned one`() =
+        runTest {
+            player.mutable.value = PlayerUiState(itemId = 2, status = PlayerStatus.Ready, playing = true, positionS = 12.0)
+            val page = CompletableDeferred<Unit>()
+            val follower = follower(firstPage = { page.await() })
+            follower.letGo()
+            page.complete(Unit)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue("the way to the voice is offered", follower.state.value.on)
+            assertFalse(follower.state.value.following)
+            assertTrue(saved.isEmpty())
+            follower.back()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(1, saved.size)
+        }
 }

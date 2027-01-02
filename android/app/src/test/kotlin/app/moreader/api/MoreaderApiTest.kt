@@ -415,4 +415,13 @@ class MoreaderApiTest {
         val api = api()
         assertEquals(fake.baseUrl.toString() + "api/v1/files/8/content", api.fileUrl(8).toString())
     }
+
+    @Test fun `an answer without an end is refused before it fills the memory`() =
+        runTest {
+            val api = MoreaderApi(api().baseUrl, http.client, maxAnswerBytes = 1_000)
+            fake.json("GET", "/api/v1/items/1/chapters", "[" + " ".repeat(900) + "]")
+            assertEquals(emptyList<Any>(), api.chapters(1))
+            fake.json("GET", "/api/v1/items/1/chapters", "[" + " ".repeat(1_000) + "]")
+            assertTrue(runCatching { api.chapters(1) }.exceptionOrNull() is BadResponseException)
+        }
 }

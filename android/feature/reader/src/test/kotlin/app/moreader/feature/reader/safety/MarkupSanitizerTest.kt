@@ -148,4 +148,19 @@ class MarkupSanitizerTest {
         assertEquals(Kind.Xml, MarkupSanitizer.kindOfPath("cover.svg"))
         assertEquals(null, MarkupSanitizer.kindOfPath("images/a.png"))
     }
+
+    @Test fun `the prefix of a link is the book's to choose`() {
+        val svg =
+            """<svg xmlns="http://www.w3.org/2000/svg" xmlns:k="http://www.w3.org/1999/xlink">""" +
+                """<a k:href="java&#10;script:alert(1)"><text>x</text></a><a k:href="ch2.xhtml"><text>y</text></a>""" +
+                """<use href="#ok" k:href="https://x.example/a.svg#i"/><use k:href="#icon"/></svg>"""
+        val clean = MarkupSanitizer.sanitize(svg, MarkupSanitizer.Kind.Xml)
+        assertFalse(clean, "alert" in clean || "x.example" in clean)
+        assertTrue(clean, "ch2.xhtml" in clean && "#icon" in clean)
+    }
+
+    @Test fun `every type a web view takes for a page of XML is one`() {
+        assertEquals(MarkupSanitizer.Kind.Xml, MarkupSanitizer.kindOfMediaType("Application/Vnd.Odd+XML; x=y"))
+        assertEquals(null, MarkupSanitizer.kindOfMediaType("image/png"))
+    }
 }

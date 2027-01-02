@@ -47,8 +47,8 @@ private fun voiceSentence(
     after = after?.text?.let { " $it" }.orEmpty(),
 )
 
-/** Whether [this] sentence can be marked without the risk of marking another like it. */
-fun VoiceSentence.isSure(): Boolean = text.length >= SURE_CHARS || before.isNotEmpty() || after.isNotEmpty()
+/** Whether [this] sentence can be marked without the risk of marking another like it. One without words is nowhere. */
+fun VoiceSentence.isSure(): Boolean = text.isNotBlank() && (text.length >= SURE_CHARS || before.isNotEmpty() || after.isNotEmpty())
 
 /** The sentence spoken at [seconds] of a list in the order of its starts; null before, after, and in what has none. */
 fun List<Spoken>.at(seconds: Double): Spoken? {

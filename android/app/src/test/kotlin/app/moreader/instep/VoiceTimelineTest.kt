@@ -7,6 +7,7 @@ import app.moreader.data.instep.firstFrom
 import app.moreader.data.instep.holding
 import app.moreader.data.instep.isSure
 import app.moreader.data.instep.spoken
+import app.moreader.feature.reader.VoiceSentence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,5 +61,11 @@ class VoiceTimelineTest {
         assertEquals(14.0, sentences.holding("Yes", "struck one. ", ". He went", 0.5)?.start)
         assertEquals(15.0, sentences.holding("went", "He ", " out", 0.0)?.start)
         assertNull(sentences.holding("absent", "", "", 0.0))
+    }
+
+    @Test fun `a sentence without words is not marked, whatever stands beside it`() {
+        assertFalse(VoiceSentence("c.xhtml", 0.0, "", before = "Before it. ").isSure())
+        assertFalse(VoiceSentence("c.xhtml", 0.0, " ".repeat(40)).isSure())
+        assertTrue(VoiceSentence("c.xhtml", 0.0, "Yes.", before = "Before it. ").isSure())
     }
 }

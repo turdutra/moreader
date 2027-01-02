@@ -1,10 +1,17 @@
 package app.moreader.audio
 
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Bundle
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -33,11 +40,13 @@ import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,6 +65,9 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var book: Pair<ExoPlayer, Player>? = null
 
+    /** Runs while the service is in the foreground for a book that is not there yet ([onStartCommand]). */
+    private var holding: Job? = null
+
     private val container get() = (application as MoreaderApplication).container
 
     /** The audiobook as the session sees it (one wrapper per ExoPlayer: closing the player makes a new one). */
@@ -72,25 +84,18 @@ class PlaybackService : MediaLibraryService() {
         val router = container.sessionRouter
         // Reading aloud may be what started the service: then no audiobook player is made.
         val player = router.speech.value ?: bookPlayer(manager)
-        val open =
-            PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
         session =
             MediaLibrarySession
                 .Builder(this, player, LibraryGate(this, packageName, scope, ::carLibrary, manager, ::takeBackFromSpeech))
                 .setId("moreader-audiobook")
-                .setSessionActivity(open)
+                .setSessionActivity(openApp())
                 .setBitmapLoader(manager.bitmapLoader())
                 .setMediaButtonPreferences(buttons(PlayerChoices.DEFAULT_BACK, PlayerChoices.DEFAULT_FORWARD))
                 .build()
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider
                 .Builder(this)
-                .setChannelId("moreader-playback")
+                .setChannelId(CHANNEL)
                 .setChannelName(R.string.notification_channel_playback)
                 .build(),
         )
@@ -140,6 +145,69 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
         }
+    }
+
+    private fun openApp(): PendingIntent =
+        PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    /**
+     * "Play" on a headset while the app is closed starts this service as one of the foreground ([ResumeButtonReceiver]), and
+     * Android ends the app when no notification follows within seconds. Media3 shows one only once there is something to
+     * play: a book that loads slowly did that, and one that cannot be had (the server away, the book gone) always. So there is
+     * one at once, which Media3's replaces.
+     */
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON) holdForeground()
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun holdForeground() {
+        val state = container.playback.state
+        // A book that is there is Media3's to show.
+        if (holding?.isActive == true || state.value.status == PlayerStatus.Ready || container.sessionRouter.speaking) return
+        try {
+            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID, onItsWay(), type)
+        } catch (e: IllegalStateException) {
+            // Not started as one of the foreground, but from the background: nobody waits for a notification.
+            Log.w(TAG, "the service may not go to the foreground", e)
+            return
+        }
+        holding =
+            scope.launch {
+                withTimeoutOrNull(CHOOSE_MS) { state.first { it.status == PlayerStatus.Loading || it.status == PlayerStatus.Ready } }
+                val loaded = withTimeoutOrNull(LOAD_MS) { state.first { it.status != PlayerStatus.Loading } } ?: state.value
+                if (loaded.status == PlayerStatus.Ready) return@launch
+                ServiceCompat.stopForeground(this@PlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+    }
+
+    private fun onItsWay(): Notification {
+        val channel =
+            NotificationChannelCompat
+                .Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName(getString(R.string.notification_channel_playback))
+                .build()
+        NotificationManagerCompat.from(this).createNotificationChannel(channel)
+        return NotificationCompat
+            .Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.player_loading))
+            .setContentIntent(openApp())
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setSilent(true)
+            .build()
     }
 
     /** A book is chosen while the voice has the session: reading aloud ends, and the session shows the audiobook again. */
@@ -219,7 +287,7 @@ class PlaybackService : MediaLibraryService() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("PlaybackService", "the server did not answer the car", e)
+            Log.w(TAG, "the server did not answer the car", e)
             null
         }
 
@@ -239,7 +307,15 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private companion object {
+        const val TAG = "PlaybackService"
+        const val CHANNEL = "moreader-playback"
         const val REPLACE_AFTER_MS = 500L
+
+        /** From the button to the book being looked for: the stored login is read first. */
+        const val CHOOSE_MS = 15_000L
+
+        /** Longer than any of the questions asked for a book may take. */
+        const val LOAD_MS = 60_000L
         const val ASK_MS = 3_000L
         const val REFRESH = 50
     }
@@ -381,7 +457,15 @@ internal class LibraryGate(
     ): ListenableFuture<LibraryResult<Void>> {
         if (!mayChoose(browser)) return denied()
         scope.launch {
-            val found = library()?.search(query).orEmpty().size
+            val found =
+                try {
+                    library()?.search(query).orEmpty().size
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("LibraryGate", "the search failed", e)
+                    0
+                }
             session.notifySearchResultChanged(browser, query, found, params)
         }
         return Futures.immediateFuture(LibraryResult.ofVoid())

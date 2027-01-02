@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import app.moreader.MoreaderApplication
 import app.moreader.data.download.DownloadLayout
+import app.moreader.data.fonts.copyBounded
 import app.moreader.data.model.ItemKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -73,8 +74,7 @@ class CarCovers : ContentProvider() {
                 if (!response.isSuccessful) return null
                 cached.parentFile?.mkdirs()
                 val part = File(cached.path + ".part")
-                part.outputStream().use { response.body.byteStream().copyTo(it) }
-                cached.takeIf { part.renameTo(it) }
+                cached.takeIf { copyBounded(response.body.byteStream(), part, MAX_BYTES) && part.renameTo(it) }
             }
         } catch (e: IOException) {
             Log.w(TAG, "could not fetch a cover", e)
@@ -113,6 +113,9 @@ class CarCovers : ContentProvider() {
     companion object {
         private const val TAG = "CarCovers"
         private const val WAIT_MS = 10_000L
+
+        /** No small picture is larger than this, whatever the server sends. */
+        private const val MAX_BYTES = 8L * 1024 * 1024
 
         private fun directory(context: Context) = File(context.cacheDir, "car_covers")
 

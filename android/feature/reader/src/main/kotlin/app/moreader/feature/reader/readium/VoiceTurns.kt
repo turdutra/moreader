@@ -104,6 +104,8 @@ internal object VoiceLook {
     private val FUNCTION =
         """
         function (text, before, after, progression) {
+          // No words are found everywhere, for ever.
+          if (!text) return "";
           var known = document.body.moreaderText;
           if (!known) {
             var parts = [], length = 0, spaced = true;

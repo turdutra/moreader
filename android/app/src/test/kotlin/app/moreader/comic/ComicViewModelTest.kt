@@ -1,6 +1,7 @@
 package app.moreader.comic
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.SavedStateHandle
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ReadingDirection
@@ -86,6 +87,7 @@ class ComicViewModelTest {
         beforeStart: () -> Unit = {},
         reading: ReadingTimer? = null,
         look: Boolean = false,
+        handle: SavedStateHandle? = null,
     ): ComicViewModel {
         fake.json("GET", "/api/v1/items/200", ITEM)
         fake.json("GET", "/api/v1/works/20", work)
@@ -110,6 +112,7 @@ class ComicViewModelTest {
             visit = visit,
             reading = reading,
             look = look,
+            handle = handle,
         ).also { models += it }
     }
 
@@ -274,6 +277,25 @@ class ComicViewModelTest {
         val deadline = System.currentTimeMillis() + 10_000
         while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
         assertTrue(fake.requests.any { it.method == "PUT" })
+    }
+
+    @Test fun `what was chosen outlives the process - the place is kept, the visit is over`() {
+        settings = store()
+        val handle = SavedStateHandle()
+        val looked = serve(look = true, handle = handle)
+        ready(looked)
+        looked.onPage(50, 180)
+        looked.keepPlace()
+        // Android ended the process: the same route with the same arguments, and what was saved.
+        assertEquals(false, serve(look = true, handle = handle).looking.value)
+        assertEquals(true, serve(look = true, handle = SavedStateHandle()).looking.value)
+
+        val visited = serve(visit = { 5 }, handle = handle)
+        assertEquals(5, ready(visited).comic.startPage)
+        visited.onPage(6, 180)
+        val again = serve(visit = { 5 }, handle = handle)
+        ready(again)
+        assertEquals("no visit any more", null, again.visitedPage)
     }
 
     @Test fun `a place kept after just looking counts the pages that are not hidden`() {

@@ -2,6 +2,8 @@ package app.moreader.feature.reader.safety
 
 import app.moreader.feature.reader.TestFiles
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -50,5 +52,10 @@ class SanitizerParityTest {
             .toSet()
         assertEquals(web, android)
         assertEquals(4, web.size)
+        // ... and every page is cleaned that a web view takes for markup, in capitals and with parameters too.
+        assertTrue("'text/xml'" in js.substringAfter("export function markupType").substringBefore("\n}"))
+        for (type in web + "text/xml" + "Application/XHTML+XML; charset=utf-8") {
+            assertNotNull(type, MarkupSanitizer.kindOfMediaType(type))
+        }
     }
 }

@@ -1622,6 +1622,7 @@ fun SignedInRoot(
                                             inStep = deps.account?.inStep,
                                             voiceSource = deps.account?.voice,
                                             player = deps.playback,
+                                            handle = createSavedStateHandle(),
                                         )
                                     }
                                 },
@@ -1686,6 +1687,7 @@ fun SignedInRoot(
                                                 prefsStore = deps.readerPrefs,
                                                 nextVolume = deps.account?.nextVolume,
                                                 look = look,
+                                                handle = createSavedStateHandle(),
                                             )
                                         }
                                     },
@@ -1706,7 +1708,10 @@ fun SignedInRoot(
                                 imageLoader = deps.pageImageLoader,
                                 onExit = { navController.back() },
                                 onOpenNext = { next ->
-                                    navController.navigate("reader/${next.itemId}") { popUpTo(ROUTE_READER) { inclusive = true } }
+                                    // Who only looks goes on looking, as on the web.
+                                    navController.navigate("reader/${next.itemId}?look=$looking") {
+                                        popUpTo(ROUTE_READER) { inclusive = true }
+                                    }
                                 },
                                 clips = clips,
                             )

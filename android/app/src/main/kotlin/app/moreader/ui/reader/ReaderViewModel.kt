@@ -1,5 +1,6 @@
 package app.moreader.ui.reader
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.audio.PlaybackPort
@@ -56,6 +57,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+
+/** In a reader's [SavedStateHandle]: "Keep this place" was chosen, so it is a normal reading. */
+internal const val PLACE_KEPT = "place-kept"
+
+/** In a reader's [SavedStateHandle]: the visit to a clipping is over, so the book opens where it was read to. */
+internal const val VISIT_OVER = "visit-over"
 
 sealed interface ReaderLoad {
     /** [fraction] of the download, or null while the size is not known yet. */
@@ -115,8 +122,10 @@ class ReaderViewModel(
     /** "Listen" (ADR 0040, level 2): the sentences, and the audiobook's player. Null where there is neither. */
     voiceSource: VoiceSource? = null,
     player: PlaybackPort? = null,
+    /** What outlives the process: how the book was opened ([look], [visit]) is asked again when Android made the screen anew. */
+    private val handle: SavedStateHandle? = null,
 ) : ViewModel() {
-    private val _looking = MutableStateFlow(look)
+    private val _looking = MutableStateFlow(look && handle?.get<Boolean>(PLACE_KEPT) != true)
     val looking: StateFlow<Boolean> = _looking.asStateFlow()
 
     /** "Only for this book" (ADR 0039): which settings are this book's is kept on the phone under this name. */
@@ -134,7 +143,7 @@ class ReaderViewModel(
     private var listening = false
 
     private var visiting = false
-    private var visited = false
+    private var visited = handle?.get<Boolean>(VISIT_OVER) == true
 
     /** While visiting: a position reported before this time is the user's own turn. */
     private var turningUntil = 0L
@@ -519,6 +528,7 @@ class ReaderViewModel(
             opened = _returnTo.value
             moved = false
             visited = true
+            handle?.set(VISIT_OVER, true)
         }
         visiting = false
         _returnTo.value = null
@@ -532,6 +542,7 @@ class ReaderViewModel(
     fun keepPlace() {
         if (!_looking.value) return
         _looking.value = false
+        handle?.set(PLACE_KEPT, true)
         allowVoice()
         val ready = load.value as? ReaderLoad.Ready ?: return
         viewModelScope.launch {

@@ -1,5 +1,6 @@
 package app.moreader.data.fonts
 
+import android.util.Log
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
@@ -108,8 +109,15 @@ class FontRepository(
                 dir.mkdirs()
                 val picked = File(dir, "picked.part")
                 try {
-                    val source = open() ?: return@withContext FontProblem.NotAFont
-                    if (!source.use { copyBounded(it, picked) }) return@withContext FontProblem.TooLarge
+                    val whole =
+                        try {
+                            (open() ?: return@withContext FontProblem.NotAFont).use { copyBounded(it, picked) }
+                        } catch (e: RuntimeException) {
+                            // The app the file is from may say no, or fail, in any way it likes.
+                            Log.w("FontRepository", "the font cannot be read", e)
+                            return@withContext FontProblem.NotAFont
+                        }
+                    if (!whole) return@withContext FontProblem.TooLarge
                     val kind = fontKind(picked) ?: return@withContext FontProblem.NotAFont
                     val stem = name.substringBeforeLast('.').ifBlank { "font" }
                     val made = api.uploadFont(picked, "$stem.$kind")

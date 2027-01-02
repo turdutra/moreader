@@ -262,11 +262,12 @@ internal class ReaderSession(
         userTurn()
     }
 
-    /** "Back to where I was": the place, which is then used up. */
+    /** "Back to where I was": the place, which is then used up. Going there is the user's own move, as the jump was. */
     fun wayBack(): BookPosition? =
-        jumpedFrom.also {
+        jumpedFrom?.also {
             jumpedFrom = null
             justJumped = false
+            userTurn()
         }
 
     /** A tapped link inside the book: its note is shown, or (null) the reader goes there, which the caller does. */

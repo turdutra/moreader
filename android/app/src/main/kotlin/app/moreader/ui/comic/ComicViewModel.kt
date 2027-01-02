@@ -1,6 +1,7 @@
 package app.moreader.ui.comic
 
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moreader.ahead.NextVolumeAhead
@@ -40,6 +41,8 @@ import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.marks.mark
 import app.moreader.marks.timed
 import app.moreader.ui.common.TimeLeft
+import app.moreader.ui.reader.PLACE_KEPT
+import app.moreader.ui.reader.VISIT_OVER
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -155,14 +158,17 @@ class ComicViewModel(
     private val nextVolume: NextVolumeAhead? = null,
     /** "Just look" (ADR 0039): nothing is kept, until [keepPlace]. */
     look: Boolean = false,
+    /** What outlives the process: how the comic was opened ([look], [visit]) is asked again when Android made the screen anew. */
+    private val handle: SavedStateHandle? = null,
 ) : ViewModel() {
-    private val _looking = MutableStateFlow(look)
+    private val _looking = MutableStateFlow(look && handle?.get<Boolean>(PLACE_KEPT) != true)
     val looking: StateFlow<Boolean> = _looking
 
     /** "Keep this place": a normal reading from the page that is shown. */
     fun keepPlace() {
         if (!_looking.value) return
         _looking.value = false
+        handle?.set(PLACE_KEPT, true)
         moved = true
         saveScope.launch { progress?.startReading(itemId) }
         if (shownPage > 0 && shownPages > 0) {
@@ -319,7 +325,7 @@ class ComicViewModel(
 
     /** The page of the clipping while visiting, else null. */
     private var visiting: Int? = null
-    private var visited = false
+    private var visited = handle?.get<Boolean>(VISIT_OVER) == true
 
     /** The page (1-based) of the clipping that is being looked at, else null. */
     val visitedPage: Int? get() = visiting
@@ -334,7 +340,10 @@ class ComicViewModel(
 
     /** "Back to where I was", or the user turned a page: what is shown from now is where they are. */
     fun endVisit() {
-        if (visiting != null) visited = true
+        if (visiting != null) {
+            visited = true
+            handle?.set(VISIT_OVER, true)
+        }
         visiting = null
         _returnPage.value = null
     }

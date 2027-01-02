@@ -65,6 +65,9 @@ class VoiceFollower(
     /** The sentence whose place was saved last. */
     private var saved: Spoken? = null
 
+    /** The user has moved through the book by hand: an audiobook that was already playing does not take the page from them. */
+    private var byHand = false
+
     /** Whether there is a "Listen" at all: not while just looking, nor on a visit to a clipping. */
     fun allow(on: Boolean) {
         if (on == allowed) return
@@ -87,7 +90,7 @@ class VoiceFollower(
                 mark { "voice.offered" }
                 // The audiobook of this book already plays: the page goes with it at once.
                 val now = player.state.value
-                if (now.itemId == found.audioId && now.playing) follow()
+                if (now.itemId == found.audioId && now.playing && now.visitReturnS == null) follow()
             }
     }
 
@@ -149,13 +152,14 @@ class VoiceFollower(
 
     private fun follow() {
         saved = null
-        _state.update { it.copy(on = true, following = true, failed = false) }
+        _state.update { it.copy(on = true, following = !byHand, failed = false) }
         tick()
     }
 
     override fun positionNow() = player.positionNow()
 
     override fun letGo() {
+        byHand = true
         if (_state.value.on) _state.update { it.copy(following = false) }
     }
 
@@ -227,7 +231,9 @@ class VoiceFollower(
                         sentence = spoken?.sentence?.takeIf { sentence -> sentence.isSure() },
                     )
                 }
-                if (spoken != null && spoken != saved && now.playing && _state.value.following) {
+                // A moment of the Journal is visited: nobody reads there, and no place is kept of it (ADR 0023).
+                val visited = now.visitReturnS != null
+                if (spoken != null && spoken != saved && now.playing && _state.value.following && !visited) {
                     val place = placeOf?.invoke(spoken.sentence.href, spoken.sentence.progression) ?: return
                     saved = spoken
                     save(place)
