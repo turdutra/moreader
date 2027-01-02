@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +53,7 @@ import app.moreader.data.instep.InStepEntry
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
+import app.moreader.ui.FormatIcons
 import app.moreader.ui.common.LocalShelved
 import app.moreader.ui.common.formatBytes
 import app.moreader.ui.common.formatClock
@@ -387,7 +391,25 @@ internal fun PrimaryLabel.text(): String =
         is PrimaryLabel.ContinueAt -> stringResource(R.string.action_listen_continue, formatClock(seconds))
     }
 
-/** Read / Listen / Continue for the format used last, and behind ▾ all the formats with how far they are. */
+/** The same beside another button: each says what it does. */
+@Composable
+private fun PrimaryLabel.textOfTwo(audio: Boolean): String =
+    when (this) {
+        is PrimaryLabel.ContinuePercent -> {
+            val percent = stringResource(R.string.continue_item_percent, percent)
+            stringResource(if (audio) R.string.action_listen_at else R.string.read_at, percent)
+        }
+
+        is PrimaryLabel.ContinueAt -> {
+            stringResource(R.string.action_listen_at, formatClock(seconds))
+        }
+
+        else -> {
+            text()
+        }
+    }
+
+/** Read and Listen, each at its own place, and behind the ▾ of the first all the formats with how far they are. */
 @Composable
 private fun ReadButton(
     formats: List<Format>,
@@ -403,7 +425,8 @@ private fun ReadButton(
     }
     // Without a reader only the audiobooks can be opened.
     val usable = if (onRead == null) formats.filter { it.audio } else formats
-    val primary = formatToOpen(formats, canRead = onRead != null)
+    val buttons = mainFormats(formats, canRead = onRead != null)
+    val primary = buttons.firstOrNull()
     if (primary == null) {
         if (work.hasDetail && (work.items.isEmpty() || work.items.all { it.missing })) {
             Button(onClick = {}, enabled = false, modifier = Modifier.testTag(DetailTags.PRIMARY_MISSING)) {
@@ -416,13 +439,20 @@ private fun ReadButton(
     // Books and comics can be looked at without moving the place; an audiobook cannot.
     val lookable = if (onLook == null) emptyList() else usable.filter { !it.audio && !it.item.missing }
     val choose = usable.size > 1 || lookable.isNotEmpty()
+    // The one used last stands out.
+    val last = formatToOpen(formats, canRead = onRead != null)
+
+    @Composable
+    fun colors(format: Format) = if (format == last) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()
     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
         Button(
             onClick = { open(primary) },
             shape = if (choose) RoundedCornerShape(20.dp, 4.dp, 4.dp, 20.dp) else RoundedCornerShape(20.dp),
+            colors = colors(primary),
             modifier = Modifier.testTag(if (primary.audio) DetailTags.listen(primary.item.id) else DetailTags.read(primary.item.id)),
         ) {
-            Text(primaryLabel(primary).text())
+            val label = primaryLabel(primary)
+            Text(if (buttons.size > 1) label.textOfTwo(primary.audio) else label.text())
         }
         if (choose) {
             Box {
@@ -430,6 +460,7 @@ private fun ReadButton(
                 Button(
                     onClick = { menu = true },
                     shape = RoundedCornerShape(4.dp, 20.dp, 20.dp, 4.dp),
+                    colors = colors(primary),
                     contentPadding = PaddingValues(horizontal = 4.dp),
                     modifier = Modifier.width(40.dp).testTag(DetailTags.CHOOSE).semantics { contentDescription = spoken },
                 ) {
@@ -489,6 +520,18 @@ private fun ReadButton(
                     }
                 }
             }
+        }
+    }
+    buttons.getOrNull(1)?.let { audiobook ->
+        Button(
+            onClick = { open(audiobook) },
+            colors = colors(audiobook),
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            modifier = Modifier.testTag(DetailTags.listen(audiobook.item.id)),
+        ) {
+            Icon(FormatIcons.Headphones, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text(primaryLabel(audiobook).textOfTwo(audio = true))
         }
     }
 }

@@ -175,6 +175,9 @@
     <string name="filter_audio">Audiobooks</string>
     <string name="continue_title">Continue</string>
     <string name="continue_item_percent">%1$d%%</string>
+    <string name="continue_next">Next</string>
+    <string name="continue_listen_to">Continue listening to %1$s</string>
+    <string name="continue_read_on">Continue reading %1$s</string>
     <string name="library_offline">Offline: showing the books saved on this device.</string>
     <string name="library_offline_show_on_phone">Show only books on this phone</string>
     <string name="server_certificate_untrusted">The server\'s certificate isn\'t trusted.</string>
@@ -277,6 +280,7 @@
     <string name="detail_age_rating">Age rating: %1$s</string>
     <string name="comic_open_failed">Could not open the comic</string>
     <string name="action_listen">Listen</string>
+    <string name="action_listen_at">Listen · %1$s</string>
     <string name="action_listen_continue">Continue at %1$s</string>
     <string name="player_loading">Loading…</string>
     <string name="loading">Loading…</string>
@@ -308,6 +312,7 @@
     <string name="player_jump">Jump there</string>
     <string name="player_stay">Stay here</string>
     <string name="read_start">Read</string>
+    <string name="read_at">Read · %1$s</string>
     <string name="read_continue">Continue at %1$d%%</string>
     <string name="reader_preparing">Getting the book…</string>
     <string name="reader_open_failed">The book did not open</string>

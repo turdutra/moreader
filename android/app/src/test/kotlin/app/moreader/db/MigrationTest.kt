@@ -103,6 +103,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -148,6 +149,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -200,6 +202,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -254,6 +257,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -300,6 +304,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -355,6 +360,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -391,6 +397,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -428,6 +435,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -459,6 +467,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -518,6 +527,7 @@ class MigrationTest {
                 MoreaderDatabase.MIGRATION_13_14,
                 MoreaderDatabase.MIGRATION_14_15,
                 MoreaderDatabase.MIGRATION_15_16,
+                MoreaderDatabase.MIGRATION_16_17,
             ),
         )
     }
@@ -534,6 +544,7 @@ class MigrationTest {
                 MoreaderDatabase.MIGRATION_13_14,
                 MoreaderDatabase.MIGRATION_14_15,
                 MoreaderDatabase.MIGRATION_15_16,
+                MoreaderDatabase.MIGRATION_16_17,
             ),
         )
     }
@@ -557,6 +568,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -592,6 +604,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -629,6 +642,7 @@ class MigrationTest {
                     MoreaderDatabase.MIGRATION_13_14,
                     MoreaderDatabase.MIGRATION_14_15,
                     MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
                 ).allowMainThreadQueries()
                 .build()
         try {
@@ -655,8 +669,12 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_13_14, MoreaderDatabase.MIGRATION_14_15, MoreaderDatabase.MIGRATION_15_16)
-                .allowMainThreadQueries()
+                .addMigrations(
+                    MoreaderDatabase.MIGRATION_13_14,
+                    MoreaderDatabase.MIGRATION_14_15,
+                    MoreaderDatabase.MIGRATION_15_16,
+                    MoreaderDatabase.MIGRATION_16_17,
+                ).allowMainThreadQueries()
                 .build()
         try {
             val book = runBlocking { db.phone().all() }.single()
@@ -680,7 +698,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_14_15, MoreaderDatabase.MIGRATION_15_16)
+                .addMigrations(MoreaderDatabase.MIGRATION_14_15, MoreaderDatabase.MIGRATION_15_16, MoreaderDatabase.MIGRATION_16_17)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -706,7 +724,7 @@ class MigrationTest {
         val db =
             Room
                 .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
-                .addMigrations(MoreaderDatabase.MIGRATION_15_16)
+                .addMigrations(MoreaderDatabase.MIGRATION_15_16, MoreaderDatabase.MIGRATION_16_17)
                 .allowMainThreadQueries()
                 .build()
         try {
@@ -718,6 +736,32 @@ class MigrationTest {
             assertEquals(1.5f, runBlocking { player.book(1, 5) }!!.speed, 0f)
             runBlocking { player.addMark(PlayMarkEntity(0, 1, 5, "jump", 30.0, 0.0, 1), 100, 5.0) }
             assertEquals(30.0, runBlocking { player.marks(1, 5) }.single().positionS, 0.0)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun `version 16 gains the next volume and the other format in the continue row, keeping the row`() {
+        val file = folder.newFile("moreader16.db").also { it.delete() }
+        createVersion(file, 16)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+            raw.execSQL(
+                "INSERT INTO continue_entries (serverId, itemId, workId, kind, title, contributorsJson, percent, updatedAt, ord) " +
+                    "VALUES (1, 5, 6, 'epub', 'Dune', '[]', 40.0, 10, 0)",
+            )
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db =
+            Room
+                .databaseBuilder(context, MoreaderDatabase::class.java, file.path)
+                .addMigrations(MoreaderDatabase.MIGRATION_16_17)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val row = runBlocking { db.library().observeContinue(1).first() }.single()
+            assertEquals("Dune", row.title)
+            assertEquals(false, row.isNext)
+            assertNull(row.otherItemId)
         } finally {
             db.close()
         }

@@ -57,7 +57,7 @@ private val MIGRATION_3_4_TABLES: List<String> =
         PlayerBookEntity::class,
         PlayMarkEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class MoreaderDatabase : RoomDatabase() {
@@ -304,6 +304,16 @@ abstract class MoreaderDatabase : RoomDatabase() {
                 }
             }
 
+        /** The Continue row: the next volume of a series, and the other format of a book. */
+        val MIGRATION_16_17 =
+            object : Migration(16, 17) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `continue_entries` ADD COLUMN `isNext` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `continue_entries` ADD COLUMN `otherItemId` INTEGER")
+                    db.execSQL("ALTER TABLE `continue_entries` ADD COLUMN `otherKind` TEXT")
+                }
+            }
+
         fun create(context: Context): MoreaderDatabase =
             Room
                 .databaseBuilder(context.applicationContext, MoreaderDatabase::class.java, "moreader.db")
@@ -323,6 +333,7 @@ abstract class MoreaderDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
+                    MIGRATION_16_17,
                 ).build()
 
         fun inMemory(context: Context): MoreaderDatabase =

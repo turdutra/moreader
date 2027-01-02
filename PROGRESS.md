@@ -37,6 +37,9 @@ to half a second late (now 0.05 s). Good: page turns and chapter change with the
 gone (server there and away), "Keep this place" after Android ended the app, a saved moment, a picture far into a chapter. Times: start 0.15 s, comic 0.19 s, next volume 0.13 s, ebook
 0.77 s, PDF 0.29 s. Not tried there: a clipping and a turned phone, MOBI/AZW3, Android Auto, shaking. **Next:** Arthur merges #111.
 
+- 2027-01-02 (branch `feature/continue-cards`, after #111): Continue has one card for a series (the volume read last, then "Next") and one for a book (a round button
+  for its other format when that was used lately too); the book page has a button to read and one to listen (ADR 0023, amendment). Room v17, no migration on the server.
+
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
   times it gave to the devices that sync (migration 0025) and tells one that comes with another; the app asks once and sends back

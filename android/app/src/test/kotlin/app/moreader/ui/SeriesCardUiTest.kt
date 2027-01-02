@@ -85,6 +85,7 @@ class SeriesCardUiTest {
                         onRefresh = {},
                         onOpenWork = { opened += it },
                         onContinue = {},
+                        onContinueOther = { _, _ -> },
                         selection = selection,
                         entries = true,
                         onOpenSeries = { openedSeries += it },

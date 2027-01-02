@@ -158,6 +158,8 @@ class ComicViewModel(
     private val nextVolume: NextVolumeAhead? = null,
     /** "Just look" (ADR 0039): nothing is kept, until [keepPlace]. */
     look: Boolean = false,
+    /** A place up to this second is of an earlier reading (the "Next" of Continue): the comic opens at its first page. */
+    private val since: Long = 0,
     /** What outlives the process: how the comic was opened ([look], [visit]) is asked again when Android made the screen anew. */
     private val handle: SavedStateHandle? = null,
 ) : ViewModel() {
@@ -484,7 +486,7 @@ class ComicViewModel(
         val key = ComicSettingsStore.key(work.series?.id, work.id)
         settingsKey = key
         val own = settingsStore.load(key)
-        val page = (spot ?: startPage(row)).coerceAtMost(prepared.pages.size)
+        val page = (spot ?: startPage(row, since)).coerceAtMost(prepared.pages.size)
         pageCount = prepared.pages.size
         opened = StoredPlace(row)
         seriesToAsk = work.series?.let { it.id to work.id }
@@ -512,7 +514,7 @@ class ComicViewModel(
     ): ComicReady? {
         val pages = comic.pages ?: return null
         val local = progress?.local(itemId) ?: return null
-        val page = spot ?: startPage(local)
+        val page = spot ?: startPage(local, since)
         if (page > pages) return null
         pageCount = pages
         val row = timed({ "comic.begin" }) { begin() }
@@ -703,7 +705,7 @@ class ComicViewModel(
                     seriesToAsk = work.series?.let { it.id to work.id }
                     stored
                 }
-            val page = spot ?: startPage(row)
+            val page = spot ?: startPage(row, since)
             // With the number of pages the list can wait; without, the reader asks for it and says so when it fails.
             val item = work.items.firstOrNull { it.id == itemId }
             pageCount = item?.pages?.toInt() ?: 0
@@ -750,7 +752,7 @@ class ComicViewModel(
             title = work?.title ?: manifest.item?.workTitle.orEmpty(),
             source = LocalPageSource(dir, manifest.pages),
             settings = settings,
-            startPage = spot ?: startPage(progress),
+            startPage = spot ?: startPage(progress, since),
             next = seriesDetail?.let { nextOf(it, workId) },
         )
     }
@@ -761,7 +763,7 @@ class ComicViewModel(
         watching =
             viewModelScope.launch {
                 val store = progress ?: return@launch
-                val theirs = store.movedElsewhere(itemId, start) ?: return@launch
+                val theirs = store.movedElsewhere(itemId, start)?.takeIf { it.updatedAt > since } ?: return@launch
                 val page = startPage(theirs)
                 if (page == shownPage) return@launch
                 // Visiting a clipping: the page to go back to is theirs, unless reading here still waits to be sent.
@@ -877,9 +879,15 @@ class ComicViewModel(
         /** How long what can wait does wait for the first page. */
         private const val PAGE_FIRST_MS = 3_000L
 
-        /** The page to open at: the saved one, or the first when there is none or the comic was finished. */
-        fun startPage(saved: ProgressInfoDto?): Int {
-            if (saved == null || saved.percent >= 100.0) return 1
+        /**
+         * The page to open at: the saved one, or the first when there is none, the comic was finished, or the place is from
+         * before [since].
+         */
+        fun startPage(
+            saved: ProgressInfoDto?,
+            since: Long = 0,
+        ): Int {
+            if (saved == null || saved.percent >= 100.0 || (since > 0 && saved.updatedAt <= since)) return 1
             val page = runCatching { saved.locator["page"]?.jsonPrimitive?.int }.getOrNull() ?: return 1
             return page.coerceAtLeast(1)
         }

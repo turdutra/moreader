@@ -194,6 +194,19 @@ data class ContinueEntryDto(
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("duration_s") val durationS: Double? = null,
     @SerialName("position_s") val positionS: Double? = null,
+    /** To be opened at its beginning: the volume before it was finished (at [updatedAt]). Older servers do not say it. */
+    val next: Boolean = false,
+    val other: ContinueOtherDto? = null,
+)
+
+/** The other format of a book of the Continue row, when it was used lately too. */
+@Serializable
+data class ContinueOtherDto(
+    @SerialName("item_id") val itemId: Long,
+    val kind: ItemKind,
+    val percent: Double,
+    @SerialName("updated_at") val updatedAt: Long,
+    @SerialName("position_s") val positionS: Double? = null,
 )
 
 @Serializable

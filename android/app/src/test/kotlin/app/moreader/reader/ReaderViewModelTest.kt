@@ -92,6 +92,7 @@ class ReaderViewModelTest {
         clock: () -> Long = System::currentTimeMillis,
         look: Boolean = false,
         handle: SavedStateHandle? = null,
+        since: Long = 0,
     ): ReaderViewModel {
         fake.start()
         val http = TestHttp(listOf(fake.baseUrl))
@@ -139,6 +140,7 @@ class ReaderViewModelTest {
                 visit = visit,
                 clock = clock,
                 look = look,
+                since = since,
                 handle = handle,
             )
         // In a store the view model is cleared like a screen's: its own scope is cancelled with it.
@@ -214,6 +216,16 @@ class ReaderViewModelTest {
             withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
             assertTrue("ch2.xhtml" in puts().first().body!!.utf8())
             assertEquals(false, vm.looking.value)
+        }
+
+    @Test fun `the next book of a series opens at its beginning, unless it was read after the one before it was finished`() =
+        runBlocking {
+            val notes =
+                """{"item_id":5,"locator":{"href":"ch9.xhtml","locations":{"totalProgression":0.97}},""" +
+                    """"percent":97.0,"updated_at":1000,"changed_at":1000}"""
+            assertEquals("ch9.xhtml", viewModel(notes).ready().start?.href)
+            assertEquals(null, viewModel(notes, since = 1000).ready().start)
+            assertEquals("ch9.xhtml", viewModel(notes, since = 999).ready().start?.href)
         }
 
     @Test fun `a place that was kept stays kept when Android ends the process`() =

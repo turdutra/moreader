@@ -14,6 +14,7 @@ import app.moreader.ui.detail.formatProgress
 import app.moreader.ui.detail.formatsOf
 import app.moreader.ui.detail.gearSections
 import app.moreader.ui.detail.isLongReview
+import app.moreader.ui.detail.mainFormats
 import app.moreader.ui.detail.primaryFormat
 import app.moreader.ui.detail.primaryLabel
 import app.moreader.ui.detail.readProblem
@@ -54,6 +55,21 @@ class BookPageTest {
         val gone = listOf(item(1, ItemKind.Epub), item(3, ItemKind.Audio, missing = true))
         assertEquals(1L, primaryFormat(formatsOf(gone, used))!!.item.id)
         assertNull(primaryFormat(formatsOf(listOf(item(3, ItemKind.Audio, missing = true)), used)))
+    }
+
+    @Test fun `there is one button to read and one to listen, each when the book has that`() {
+        fun buttons(
+            formats: List<WorkItem>,
+            used: Map<Long, ItemProgress> = emptyMap(),
+            canRead: Boolean = true,
+        ) = mainFormats(formatsOf(formats, used), canRead).map { it.item.id }
+        assertEquals(listOf(1L, 3L), buttons(items))
+        // The one to read is the format read last; that the audiobook was used after it changes nothing.
+        assertEquals(listOf(2L, 3L), buttons(items, mapOf(2L to at(10.0, 100), 3L to at(20.0, 200))))
+        assertEquals(listOf(1L), buttons(listOf(item(1, ItemKind.Epub), item(3, ItemKind.Audio, missing = true))))
+        assertEquals(listOf(3L), buttons(listOf(item(3, ItemKind.Audio))))
+        assertEquals("without a reader only the audiobook", listOf(3L), buttons(items, canRead = false))
+        assertEquals(emptyList<Long>(), buttons(emptyList()))
     }
 
     @Test fun `the label says where you left off, finished books start again`() {

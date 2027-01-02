@@ -211,7 +211,7 @@ class ContinueAhead(
     ): List<String> {
         val comic = known.find(book.itemId) ?: learn(book, known) ?: return emptyList()
         val count = comic.pages ?: return emptyList()
-        val page = ComicViewModel.startPage(progress.local(book.itemId) ?: return emptyList())
+        val page = ComicViewModel.startPage(progress.local(book.itemId) ?: return emptyList(), book.since)
         if (page > count) return emptyList()
         val look = settings.load(ComicSettingsStore.key(comic.seriesId, comic.workId)) ?: settings.start(comic.readingDirection)
         val pages = firstImages(ApiPageSource(api, book.itemId), look, count, page, window, PAGES_EACH).map(Any::toString)

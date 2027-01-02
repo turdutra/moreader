@@ -88,6 +88,7 @@ class ComicViewModelTest {
         reading: ReadingTimer? = null,
         look: Boolean = false,
         handle: SavedStateHandle? = null,
+        since: Long = 0,
     ): ComicViewModel {
         fake.json("GET", "/api/v1/items/200", ITEM)
         fake.json("GET", "/api/v1/works/20", work)
@@ -112,6 +113,7 @@ class ComicViewModelTest {
             visit = visit,
             reading = reading,
             look = look,
+            since = since,
             handle = handle,
         ).also { models += it }
     }
@@ -251,6 +253,16 @@ class ComicViewModelTest {
         assertEquals(1, ComicViewModel.startPage(info(page(100), 100.0)))
         assertEquals(1, ComicViewModel.startPage(info(page(0), 0.0)))
         assertEquals(1, ComicViewModel.startPage(info(JsonObject(emptyMap()), 10.0)))
+    }
+
+    @Test fun `the next volume opens at its first page, unless it was read after the one before it was finished`() {
+        settings = store()
+        val credits =
+            """{"item_id":200,"locator":{"type":"comic","page":178,"pages":180},"percent":98.9,"updated_at":1000,"changed_at":1000}"""
+        assertEquals(178, ready(serve(progress = credits)).comic.startPage)
+        assertEquals("of an earlier reading", 1, ready(serve(progress = credits, since = 1000)).comic.startPage)
+        // The same screen made anew by Android later on: what was read in it since then counts.
+        assertEquals(178, ready(serve(progress = credits, since = 999)).comic.startPage)
     }
 
     @Test fun `the last volume has no next card`() {

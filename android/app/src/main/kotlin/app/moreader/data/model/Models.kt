@@ -109,6 +109,18 @@ data class ContinueItem(
     val positionSeconds: Double?,
     val durationSeconds: Double?,
     val updatedAt: Long,
+    /** The volume after the one that was finished at [updatedAt]: it is opened at its beginning. */
+    val next: Boolean = false,
+    /** The book's other format, when it was used lately too. */
+    val other: ContinueOther? = null,
+) {
+    /** Places in the item up to this second are of an earlier reading. */
+    val since: Long get() = if (next) updatedAt else 0
+}
+
+data class ContinueOther(
+    val itemId: Long,
+    val kind: ItemKind,
 )
 
 data class UserInfo(
