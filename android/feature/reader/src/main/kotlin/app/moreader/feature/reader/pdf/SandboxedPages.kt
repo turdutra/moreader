@@ -1,6 +1,7 @@
 package app.moreader.feature.reader.pdf
 
 import android.graphics.RectF
+import androidx.core.util.size
 import androidx.pdf.PdfDocument
 
 /** [PdfPages] of a document of `androidx.pdf`: every call goes to the isolated process that parses the file. */
@@ -21,7 +22,7 @@ internal class SandboxedPages(
         query: String,
     ): Map<Int, List<PageMatch>> {
         val found = document.searchDocument(query, pages)
-        return (0 until found.size()).associate { i ->
+        return (0 until found.size).associate { i ->
             found.keyAt(i) to found.valueAt(i).map { match -> PageMatch(match.textStartIndex, match.bounds.map(::box)) }
         }
     }
