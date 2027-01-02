@@ -28,6 +28,7 @@ pub mod annotations;
 pub mod app_passwords;
 pub mod authors;
 pub mod catalog;
+pub mod chapters;
 pub mod clippings;
 pub mod collections;
 pub mod comics;
