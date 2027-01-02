@@ -1,0 +1,174 @@
+//! `moreader align` (hidden, the trial of ADR 0040): the times of the sentences of an EPUB in its
+//! audiobook, as JSON.
+//!
+//! ```text
+//! moreader align --model DIR --epub FILE --audio FILE... --out FILE
+//!                [--language en|pt] [--threads 4] [--memory-mb 1500]
+//! ```
+//! DIR is a voice model (see `align::model`). Nothing is downloaded, and no book file is written.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use align::{Chapter, Language, Options, Progress, QuartzNet};
+use anyhow::{Context, bail};
+use scanner::epubchapter::EpubZip;
+
+const USAGE: &str = "usage: moreader align --model <dir> --epub <file> --audio <file>... --out <json> [--language en|pt] [--threads n] [--memory-mb n]";
+
+#[derive(Debug, PartialEq)]
+struct Command {
+    model: PathBuf,
+    epub: PathBuf,
+    audio: Vec<PathBuf>,
+    out: PathBuf,
+    language: Option<String>,
+    threads: usize,
+    memory_mb: usize,
+}
+
+fn parse(args: &[String]) -> anyhow::Result<Command> {
+    let (mut model, mut epub, mut out, mut language) = (None, None, None, None);
+    let mut audio = Vec::new();
+    let mut options = Options::default();
+    let mut args = args.iter().peekable();
+    while let Some(name) = args.next() {
+        let value = args
+            .next()
+            .with_context(|| format!("{name} needs a value\n{USAGE}"))?;
+        let number = || {
+            value
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0)
+                .with_context(|| format!("{name} needs a number\n{USAGE}"))
+        };
+        match name.as_str() {
+            "--model" => model = Some(PathBuf::from(value)),
+            "--epub" => epub = Some(PathBuf::from(value)),
+            "--out" => out = Some(PathBuf::from(value)),
+            "--language" => language = Some(value.clone()),
+            "--threads" => options.threads = number()?,
+            "--memory-mb" => options.memory_mb = number()?,
+            "--audio" => {
+                audio.push(PathBuf::from(value));
+                while let Some(file) = args.next_if(|a| !a.starts_with("--")) {
+                    audio.push(PathBuf::from(file));
+                }
+            }
+            other => bail!("unknown option {other}\n{USAGE}"),
+        }
+    }
+    if audio.is_empty() {
+        bail!("--audio is missing\n{USAGE}");
+    }
+    Ok(Command {
+        model: model.with_context(|| format!("--model is missing\n{USAGE}"))?,
+        epub: epub.with_context(|| format!("--epub is missing\n{USAGE}"))?,
+        audio,
+        out: out.with_context(|| format!("--out is missing\n{USAGE}"))?,
+        language,
+        threads: options.threads,
+        memory_mb: options.memory_mb,
+    })
+}
+
+/// The files of the spine that are read in order.
+fn chapters(epub: &Path) -> anyhow::Result<Vec<Chapter>> {
+    let file = File::open(epub).with_context(|| format!("cannot open {}", epub.display()))?;
+    let mut book = EpubZip::open(file).context("not an EPUB")?;
+    let spine = book.spine().context("an EPUB without a spine")?;
+    Ok(spine
+        .items
+        .iter()
+        .filter(|item| item.linear && item.markup)
+        .filter_map(|item| {
+            Some(Chapter {
+                href: item.path.clone(),
+                xhtml: book.chapter(item)?,
+            })
+        })
+        .collect())
+}
+
+/// `--language`, else what the model's `voice.json` says.
+fn language(command: &Command) -> anyhow::Result<Language> {
+    let code = match &command.language {
+        Some(code) => code.clone(),
+        None => {
+            let path = command.model.join("voice.json");
+            let json = std::fs::read(&path)
+                .with_context(|| format!("no --language and no {}", path.display()))?;
+            serde_json::from_slice::<serde_json::Value>(&json)?["language"]
+                .as_str()
+                .context("voice.json names no language")?
+                .to_owned()
+        }
+    };
+    Language::from_code(&code).with_context(|| format!("no rules for the language {code:?}"))
+}
+
+pub fn run(args: &[String]) -> anyhow::Result<()> {
+    let command = parse(args)?;
+    let language = language(&command)?;
+    let chapters = chapters(&command.epub)?;
+    let started = Instant::now();
+    let model = QuartzNet::load(&command.model)?;
+    eprintln!("model loaded in {:.1} s", started.elapsed().as_secs_f64());
+    let options = Options {
+        threads: command.threads,
+        memory_mb: command.memory_mb,
+    };
+    let mut shown = 0.0;
+    let result = align::align(
+        &model,
+        &chapters,
+        language,
+        &command.audio,
+        options,
+        &mut |progress| {
+            let now = started.elapsed().as_secs_f64();
+            match progress {
+                Progress::Heard(seconds) if seconds >= shown + 300.0 => {
+                    shown = seconds;
+                    eprintln!("{now:.0} s: heard {:.0} minutes", seconds / 60.0);
+                }
+                Progress::Anchored(anchors) => eprintln!("{now:.0} s: {anchors} anchors"),
+                _ => {}
+            }
+        },
+    )?;
+    let matched = result.sentences.iter().filter(|s| s.matched).count();
+    eprintln!(
+        "{:.1} s: {:.0} s of audio, {matched} of {} sentences matched",
+        started.elapsed().as_secs_f64(),
+        result.seconds,
+        result.sentences.len()
+    );
+    std::fs::write(&command.out, serde_json::to_vec(&result)?)
+        .with_context(|| format!("cannot write {}", command.out.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_command_line() {
+        let command = parse(&args(
+            "--model m --audio a.mp3 b.mp3 --epub e --out o --threads 2",
+        ))
+        .unwrap();
+        assert_eq!(command.audio, [PathBuf::from("a.mp3"), "b.mp3".into()]);
+        assert_eq!((command.threads, command.memory_mb), (2, 1500));
+        assert!(parse(&args("--model m --epub e --out o")).is_err());
+        assert!(parse(&args("--threads 0")).is_err());
+        assert!(parse(&args("--what 1")).is_err());
+    }
+}
