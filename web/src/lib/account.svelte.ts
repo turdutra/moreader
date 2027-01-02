@@ -148,6 +148,11 @@ export function chooseDictionaries(languages: string[]): Promise<unknown> {
 	return remember({ dictionaries: languages });
 }
 
+/** "Keep the words I look up" (ADR 0039). */
+export function chooseKeepWords(keep: boolean): Promise<unknown> {
+	return remember({ keep_words: keep });
+}
+
 /** The default Library filter; null for none. */
 export function chooseLibraryFilter(filter: StoredFilter | null): Promise<unknown> {
 	const id = userId;

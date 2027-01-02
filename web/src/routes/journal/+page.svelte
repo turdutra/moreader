@@ -36,6 +36,8 @@
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
+	import Menu from '../../lib/components/Menu.svelte';
+	import { session } from '../../lib/session.svelte';
 	import { errorMessage } from '../../lib/format';
 	import { releasePdfPages } from '../../lib/journal/pdfPage';
 	import { dateOfTimestamp, formatDate } from '../../lib/dates';
@@ -54,6 +56,24 @@
 
 	// The pictures of the previews are only for this view.
 	onDestroy(releasePdfPages);
+
+	/** The Journal's menu: the words (ADR 0039) and the export. */
+	const moreSections = $derived([
+		{
+			id: 'more',
+			items: [
+				...(session.info?.features?.words
+					? [{ id: 'words', label: t('common.words'), href: resolve('/journal/words') }]
+					: []),
+				{
+					id: 'export',
+					label: t('common.export'),
+					href: journalExportUrl(params.year),
+					download: true
+				}
+			]
+		}
+	]);
 
 	const PAGE_SIZE = 50;
 	const SEARCH_DELAY_MS = 300;
@@ -582,7 +602,11 @@
 		{t('web.journal.withReview')}
 	</label>
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an API download -->
-	<a class="export" href={journalExportUrl(params.year)} download>{t('common.export')}</a>
+	<div class="more">
+		<Menu label={t('common.moreActions')} sections={moreSections} end>
+			{#snippet icon()}<span aria-hidden="true">⋯</span>{/snippet}
+		</Menu>
+	</div>
 </form>
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -820,9 +844,8 @@
 		align-items: center;
 	}
 
-	.export {
+	.more {
 		margin-left: auto;
-		font-size: var(--text-sm);
 	}
 
 	.fresh {
