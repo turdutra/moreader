@@ -464,7 +464,30 @@
 		"warmth": "Cor quente",
 		"greyscale": "Tons de cinza",
 		"useForAllComics": "Usar em todos os quadrinhos",
-		"usedForAllComics": "Agora é o padrão dos quadrinhos"
+		"usedForAllComics": "Agora é o padrão dos quadrinhos",
+		"durationHours": "{hours} h",
+		"durationHoursMinutes": "{hours} h {minutes} min",
+		"timeLeftChapterBook": "Restam {chapter} no capítulo · {book} no livro",
+		"timeLeftChapter": "Tempo restante no capítulo: {time}",
+		"timeLeftBook": "Tempo restante no livro: {time}",
+		"showTimeLeft": "Mostrar o tempo restante",
+		"showTimeLeftHint": "Calculado pela velocidade com que você lê neste aparelho.",
+		"hoursRead": "Horas lidas",
+		"calendarTitle": "Dias de {year}",
+		"calendarHint": "Tempo lido e ouvido. Escolha um dia para ver.",
+		"dayNothing": "{date}: nada",
+		"daySummary": "{date}: {read} lendo, {listened} ouvindo",
+		"currentStreak": "{count, plural, one {Sequência: # dia} other {Sequência: # dias}}",
+		"longestStreak": "Maior sequência",
+		"days": "{count, plural, one {# dia} other {# dias}}",
+		"yourYear": "Seu ano: {year}",
+		"yearBooks": "Livros",
+		"yearHours": "Horas",
+		"yearPages": "Páginas",
+		"yearBestRated": "Mais bem avaliado",
+		"yearAuthor": "Autor mais lido",
+		"yearGenre": "Gênero mais lido",
+		"yearMonth": "Mês com mais livros"
 	},
 	"web": {
 		"language": {
@@ -2329,7 +2352,29 @@
 			"completeness_finished": "@common.completeness.finished",
 			"completeness_ongoing": "@common.completeness.ongoing",
 			"completeness_hiatus": "@common.completeness.hiatus",
-			"completeness_cancelled": "@common.completeness.cancelled"
+			"completeness_cancelled": "@common.completeness.cancelled",
+			"stats_hours_read": "@common.hoursRead",
+			"stats_calendar_title": "@common.calendarTitle",
+			"stats_calendar_hint": "@common.calendarHint",
+			"stats_day_nothing": "@common.dayNothing",
+			"stats_day_summary": "@common.daySummary",
+			"stats_current_streak": "@common.currentStreak",
+			"stats_longest_streak": "@common.longestStreak",
+			"stats_days": "@common.days",
+			"stats_your_year": "@common.yourYear",
+			"stats_year_books": "@common.yearBooks",
+			"stats_year_hours": "@common.yearHours",
+			"stats_year_pages": "@common.yearPages",
+			"stats_year_best_rated": "@common.yearBestRated",
+			"stats_year_author": "@common.yearAuthor",
+			"stats_year_genre": "@common.yearGenre",
+			"stats_year_month": "@common.yearMonth",
+			"time_minutes": "@common.minutesShort",
+			"time_hours": "@common.durationHours",
+			"time_hours_minutes": "@common.durationHoursMinutes",
+			"time_left_chapter_book": "@common.timeLeftChapterBook",
+			"time_left_chapter": "@common.timeLeftChapter",
+			"time_left_book": "@common.timeLeftBook"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -2375,8 +2420,8 @@
 			"reader_fixed_layout_note": "Este livro tem layout fixo: tamanho do texto, fontes e margens não se aplicam.",
 			"reader_pdf_note": "Páginas de PDF mantêm a própria aparência. Só a paginação e o ajuste da tela se aplicam.",
 			"reader_pdf_new_note": "As páginas do PDF mantêm a própria aparência. Elas rolam; um toque no lado esquerdo ou direito muda uma página. Não há modo página por página.",
-			"reader_pdf_simple": "Visualização simples de PDF",
-			"reader_pdf_simple_lacks": "Não permite selecionar texto, destacar, buscar nem ler em voz alta.",
+			"reader_pdf_new": "Nova visualização de PDF",
+			"reader_pdf_new_gives": "Permite selecionar e destacar texto, buscar e ouvir. Rola as páginas em vez de virá-las.",
 			"reader_pdf_failed_note": "A nova visualização de PDF parou na última vez em que este livro estava aberto, por isso ele agora abre na visualização simples.",
 			"reader_pdf_try_again": "Tentar a nova visualização de novo",
 			"reader_external_title": "Abrir este link?",
@@ -2457,7 +2502,8 @@
 			"reader_clippings_count": "@common.clippingsInBook",
 			"reader_return_place": "@common.backToMyPlace",
 			"reader_footnote": "@reader.footnote",
-			"reader_go_to_note": "@reader.goToNote"
+			"reader_go_to_note": "@reader.goToNote",
+			"reader_show_time_left": "@common.showTimeLeft"
 		},
 		"comic": {
 			"comic_page_of": "Página {page:d} de {total:d}",
@@ -2515,7 +2561,8 @@
 			"comic_warmth": "@common.warmth",
 			"comic_grey": "@common.greyscale",
 			"comic_use_for_all": "@common.useForAllComics",
-			"comic_used_for_all": "@common.usedForAllComics"
+			"comic_used_for_all": "@common.usedForAllComics",
+			"comic_show_time_left": "@common.showTimeLeft"
 		}
 	},
 	"genre": {

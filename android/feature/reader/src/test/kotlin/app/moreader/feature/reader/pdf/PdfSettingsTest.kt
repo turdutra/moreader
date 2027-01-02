@@ -27,9 +27,9 @@ class PdfSettingsTest {
 
     private val picked = mutableListOf<Boolean>()
 
-    private fun show(simple: Boolean?) {
+    private fun show(new: Boolean?) {
         compose.setContent {
-            ReaderSettingsContent(ReaderPrefs(), BookFormat.Pdf, false, {}, simplePdf = simple, onSimplePdf = { picked += it })
+            ReaderSettingsContent(ReaderPrefs(), BookFormat.Pdf, false, {}, newPdf = new, onNewPdf = { picked += it })
         }
     }
 
@@ -38,30 +38,30 @@ class PdfSettingsTest {
     @Test
     fun `a phone without the new view sees no switch`() {
         show(null)
-        compose.onNodeWithTag(ReaderSettingsTags.SIMPLE_PDF).assertDoesNotExist()
+        compose.onNodeWithTag(ReaderSettingsTags.NEW_PDF).assertDoesNotExist()
         compose.onNodeWithTag(flow).assertExists()
     }
 
     @Test
-    fun `the new view is the default, which has no pages to flip through`() {
+    fun `the simple view is the default, and turns pages`() {
         show(false)
-        compose.onNodeWithTag(flow).assertDoesNotExist()
+        compose.onNodeWithTag(flow).assertExists()
         compose
-            .onNodeWithTag(ReaderSettingsTags.SIMPLE_PDF)
+            .onNodeWithTag(ReaderSettingsTags.NEW_PDF)
             .performScrollTo()
             .assertIsOff()
             .performClick()
         assertEquals(listOf(true), picked)
-        assertEquals(false, ReaderPrefs().simplePdfView)
-        assertEquals(false, DataStoreReaderPrefsStore.decode("""{"theme":"Sepia"}""").simplePdfView)
+        assertEquals(false, ReaderPrefs().newPdfView)
+        assertEquals(false, DataStoreReaderPrefsStore.decode("""{"theme":"Sepia"}""").newPdfView)
     }
 
     @Test
-    fun `the simple view keeps its settings, and the way back`() {
+    fun `the new view has no pages to flip through, and the way back`() {
         show(true)
-        compose.onNodeWithTag(flow).assertExists()
+        compose.onNodeWithTag(flow).assertDoesNotExist()
         compose
-            .onNodeWithTag(ReaderSettingsTags.SIMPLE_PDF)
+            .onNodeWithTag(ReaderSettingsTags.NEW_PDF)
             .performScrollTo()
             .assertIsOn()
             .performClick()

@@ -79,6 +79,9 @@ internal class PdfReaderController(
     private var height = 0
     private var reported: BookPosition? = null
 
+    /** The last thing that moved the pages was a finger, not a tap, a jump or the voice. */
+    private var byFinger = false
+
     private var chapters: List<ChapterStart> = emptyList()
     private var marks: List<ReaderMark> = emptyList()
     private val placed = HashMap<String, Pair<Int, List<PageBox>>?>()
@@ -125,7 +128,10 @@ internal class PdfReaderController(
     }
 
     /** A finger moves the pages. */
-    fun moved() = tracker.moved()
+    fun moved() {
+        byFinger = true
+        tracker.moved()
+    }
 
     private fun show(page: Int) {
         val position = BookPosition.pdf(page + 1, count)
@@ -136,11 +142,17 @@ internal class PdfReaderController(
         // The first one is where the book opened: nothing was read yet.
         val before = reported
         reported = position
-        if (before != null && before != position) onPosition(position)
+        if (before != null && before != position) {
+            // Scrolled to another page: read on, as by a tap. (A jump and the voice do not come by a finger.)
+            if (byFinger) session.turned()
+            onPosition(position)
+        }
+        session.showedPage(page + 1, count)
     }
 
     private fun go(page: Int) {
         val target = page.coerceIn(0, maxOf(0, count - 1))
+        byFinger = false
         tracker.goTo(target)
         screen.scrollToPage(target)
         // A page that is on screen already (the last ones of a book) may not move the view at all.
@@ -184,6 +196,7 @@ internal class PdfReaderController(
             if (link?.url != null) return
             if (link?.page != null) {
                 session.jump()
+                byFinger = false
                 tracker.moved()
                 return
             }

@@ -89,6 +89,23 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
   `{days: [{date, read_s, listened_s}], current_streak, longest_streak}`. The Journal's statistics show the hours, the days as a calendar
   and the streak, and, from December on and for past years, a card "Your year".
 
+Decided while building it:
+- **A page is a screen.** A spread or a two-column screen is one: 3 s and 2 min are for the screen, and its time is divided by its pages
+  for the pace. In scroll mode a screen lasts until less than half of it is left. Words and page times count when the page is left by
+  turning it, forwards or back; a jump, a change of layout or closing the book counts the time only. The same table of cases holds the web's
+  and the app's tracker (`web/src/lib/reading/tracker.table.json`).
+- **Read aloud** counts the time it speaks, without the 2 min limit; its pages give words and no pace.
+- **Words.** The web ebook reader counts the text on screen (foliate-js gives its range), and so does the app for MOBI and FB2. For EPUB in
+  the app, Readium gives no text, so it is the words of the chapter times the screen's share of it. The web counts a PDF page's text layer; the
+  app has none for PDFs, and comics have none anywhere: `words` is null.
+- **Time left** is in screens: the chapter's from the screen's share of the chapter (the spine file), the book's from that share of the book. A
+  chapter of one screen takes the share of the last full one. The switch is kept on the device: Settings, Reading (web), and the settings
+  sheets of both readers (app), one value.
+- **Streaks:** a day counts from one minute read and listened together, on the reader's clock. `current_streak` is about today, whatever `year`
+  says; `longest_streak` is the longest with a day in `year`, counted whole. A chunk belongs to the day it started on.
+- **Best rated** in "Your year" comes from `ScopeInfo.best_rated` (at most 3). Hours there are read and listened together.
+- A server without the routes answers 404: the app drops the chunk and shows no calendar. No `info.features` entry.
+
 ### 4. KOReader places in EPUBs
 - KOReader sends the exact place (`/body/DocFragment[12]/body/p[4]/text()[1].37`). The server turns it into `href`, `progression` and the words
   around it, and the other way round a place of the web or the app into KOReader's form, so that KOReader opens there.
@@ -130,9 +147,9 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
 - **The next volume** is got ready near the end of this one.
 
 ### 9. PDF in the app
-Google's `androidx.pdf` (beta) where the phone supports it: select, highlight, search, look up, clip, read aloud. The present viewer stays for older phones and as the
-switch "Simple PDF view". **The new one is the default** wherever the phone supports it, also for those who read PDFs in the app before (the owner's decision,
-2027-01-02, instead of "an option until it was tried on a phone").
+Google's `androidx.pdf` (beta) where the phone supports it: select, highlight, search, look up, clip, read aloud. **The present viewer stays the default**: it turns
+pages, and the new one only scrolls (the owner's decision, 2027-01-02, after the new one had been the default for an hour). The switch "New PDF view" in the reading
+settings of a PDF, where the phone supports it, is for those who want to select, highlight or listen.
 
 - **Which phones.** Android 15, or Android 11 to 14 with SDK extension 13 of Android 12. Below that `androidx.pdf` 1.0.0-beta01 only draws pages
   (`areCorePdfApisAvailableInSdk` in `pdf-document-service`), so those phones keep the present reader and see no switch. Its manifests ask for API 28:

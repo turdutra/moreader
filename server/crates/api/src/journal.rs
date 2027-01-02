@@ -366,6 +366,8 @@ pub struct JournalSummary {
     pub distinct_works: i64,
     pub pages_read: i64,
     pub hours_listened: f64,
+    /// Hours the readers timed (ADR 0039).
+    pub hours_read: f64,
     /// Mean rating, in stars, of the books finished that year; null without ratings.
     pub average_rating: Option<f64>,
     pub rating_count: i64,
@@ -414,6 +416,7 @@ pub(crate) async fn summary(
         distinct_works: s.distinct_works,
         pages_read: s.pages_read,
         hours_listened: s.hours_listened,
+        hours_read: s.hours_read,
         average_rating: s.average_rating,
         rating_count: s.rating_count,
         goal: journal::goal(&state.db, user.id, year).await?,

@@ -18,9 +18,11 @@
 		/** The book's language. */
 		language: string | null;
 		onclose: () => void;
+		/** It began or stopped speaking (speaking counts as reading). */
+		onspeaking?: (on: boolean) => void;
 	}
 
-	let { source, language, onclose }: Props = $props();
+	let { source, language, onclose, onspeaking }: Props = $props();
 
 	let speech = $state<SpeechState>('idle');
 	let failure = $state<string | null>(null);
@@ -40,7 +42,10 @@
 			u.rate = prefs.rate;
 			return u;
 		},
-		onState: (state) => (speech = state),
+		onState: (state) => {
+			speech = state;
+			onspeaking?.(state === 'playing' || state === 'starting');
+		},
 		onError: (message) => (failure = message)
 	});
 

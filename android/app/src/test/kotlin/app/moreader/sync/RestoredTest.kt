@@ -14,6 +14,8 @@ import app.moreader.data.download.ManifestFile
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.outbox.GivenUp
 import app.moreader.data.outbox.OutboxGroup
+import app.moreader.data.reading.ReadingChunk
+import app.moreader.data.reading.ReadingOutbox
 import app.moreader.data.sync.LostChanges
 import app.moreader.data.sync.SyncResult
 import app.moreader.support.AccountFixture
@@ -560,6 +562,30 @@ class RestoredTest {
                 sent().map { it.substringBefore(" {") }.toSet(),
             )
             assertNull("nothing is left to wait", a.db.journal().cache(1, LostChanges.KEY))
+        }
+
+    @Test fun `reading time for a book with a later id goes to its new id, to the reading route`() =
+        runBlocking {
+            fake.json("GET", "/api/v1/works", Json.page(1, 0, Json.work(25, "Another", authors = "Ann")))
+            fake.json("POST", "/api/v1/items/60/reading", """{"error":"restored","message":"sync first"}""", 412)
+            restore(Feed()) {
+                a.db.library().upsertWorks(listOf(work(25)))
+                a.db.library().upsertItems(listOf(item(60, 25)))
+                ReadingOutbox(a.outbox).enqueue(1, 7, 60, ReadingChunk(1_700_000_000, 42, 310, "r-1"))
+            }
+            // The attempt before the sync was refused (412): count what goes out after it.
+            fake.requests.clear()
+            a.sync.sync()
+            a.drain()
+            assertEquals("not to the book that has the id now", emptyList<String>(), sent())
+
+            found(31, 72)
+            a.sync.sync()
+            fake.json("POST", "/api/v1/items/72/reading", """{"id":1,"item_id":72,"seconds":42,"started_at":1700000000}""", 201)
+            a.drain()
+            val request = sent().single()
+            assertTrue(request, request.startsWith("POST /items/72/reading "))
+            assertTrue(request, """"words":310""" in request)
         }
 
     @Test fun `two books of the same name are not told apart`() =

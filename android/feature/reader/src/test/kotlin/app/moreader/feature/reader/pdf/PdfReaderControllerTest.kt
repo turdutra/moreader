@@ -2,6 +2,7 @@ package app.moreader.feature.reader.pdf
 
 import android.os.DeadObjectException
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.PageAction
 import app.moreader.feature.reader.ReaderSession
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.HighlightColor
@@ -54,6 +55,27 @@ class PdfReaderControllerTest {
             controller.next()
             controller.show(3)
             assertEquals(listOf(BookPosition.pdf(4, 10)), saved)
+        }
+
+    @Test
+    fun `the time spent on a page is told apart by how the page was reached`() =
+        runTest {
+            val controller = controller()
+            controller.loaded()
+            controller.show(2)
+            assertEquals("3", session.page?.key)
+            assertEquals(7, session.page?.bookLeft)
+            assertEquals("where the book opened", false, session.page?.turned)
+            session.handle(PageAction.Next)
+            controller.show(3)
+            assertEquals("a tap", "4" to true, session.page?.let { it.key to it.turned })
+            controller.moved()
+            controller.show(4)
+            assertEquals("scrolled", "5" to true, session.page?.let { it.key to it.turned })
+            session.jump()
+            controller.goToFraction(1f)
+            controller.show(9)
+            assertEquals("the slider", "10" to false, session.page?.let { it.key to it.turned })
         }
 
     @Test

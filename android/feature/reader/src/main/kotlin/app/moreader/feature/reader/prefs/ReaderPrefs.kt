@@ -58,10 +58,12 @@ data class ReaderPrefs(
     val publisherStyles: Boolean = true,
     val keepScreenOn: Boolean = false,
     /**
-     * The present PDF view instead of the new one (text, highlights, search), where the phone can run the new one
-     * (ADR 0039, 9). One choice for all PDFs.
+     * The new PDF view (text, highlights, search; it scrolls) instead of the simple one, which turns pages, where the
+     * phone can run it (ADR 0039, 9). One choice for all PDFs.
      */
-    val simplePdfView: Boolean = false,
+    val newPdfView: Boolean = false,
+    /** "12 min left", from this phone's reading pace (ADR 0039). One switch for all readers. */
+    val showTimeLeft: Boolean = true,
 ) {
     /** The values clamped to what the readers support, snapped to the steps of the sliders. */
     fun normalized(): ReaderPrefs =

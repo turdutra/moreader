@@ -25,7 +25,9 @@ import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.ReadingClock
 import app.moreader.ui.common.message
+import app.moreader.ui.common.timeLeftText
 import kotlinx.serialization.json.JsonObject
 
 object ReaderScreenTags {
@@ -80,6 +82,8 @@ fun ReaderScreen(
 
         is ReaderLoad.Ready -> {
             val start = remember(state) { viewModel.resumeAt(state.start) }
+            val left by viewModel.timeLeft.collectAsStateWithLifecycle()
+            ReadingClock(onHidden = viewModel::readingHidden, onShown = viewModel::readingShown)
             BookReader(
                 onProblem = onProblem,
                 book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName, state.book.arriving),
@@ -102,6 +106,8 @@ fun ReaderScreen(
                 readAloud = readAloud,
                 clips = clips,
                 spot = spot,
+                onPage = viewModel::onPage,
+                timeLeft = timeLeftText(left),
             )
         }
     }

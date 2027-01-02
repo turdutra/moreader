@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.moreader.R
+import app.moreader.data.api.ActivityInfoDto
 import app.moreader.data.api.GenreBooksDto
 import app.moreader.data.api.JournalSummaryDto
 import app.moreader.data.api.MonthCountDto
@@ -64,6 +65,8 @@ internal fun StatsStrip(
     modifier: Modifier = Modifier,
     /** Distinct books finished in [year]: what the goal counts. */
     finished: Int = 0,
+    /** The days of [year]; null from an older server or before it answered. */
+    activity: ActivityInfoDto? = null,
 ) {
     var goalDialog by rememberSaveable { mutableStateOf(false) }
     val expandLabel = stringResource(if (expanded) R.string.stats_collapse else R.string.stats_expand)
@@ -72,6 +75,7 @@ internal fun StatsStrip(
             Text(year.toString() + if (expanded) "  ▴" else "  ▾", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth()) {
                 Stat(summary?.booksFinished?.toString(), stringResource(R.string.stats_books), Modifier.weight(1f))
+                Stat(summary?.hoursRead?.let(::hours), stringResource(R.string.stats_hours_read), Modifier.weight(1f))
                 Stat(summary?.hoursListened?.let(::hours), stringResource(R.string.stats_hours), Modifier.weight(1f))
                 Stat(summary?.pagesRead?.toString(), stringResource(R.string.stats_pages), Modifier.weight(1f))
                 Stat(
@@ -110,6 +114,10 @@ internal fun StatsStrip(
                 if (stats == null) {
                     Text(stringResource(R.string.stats_offline), style = MaterialTheme.typography.bodySmall)
                 } else {
+                    activity?.let {
+                        YearCalendar(it)
+                        YourYear(stats, it)
+                    }
                     Chart(perMonth(stats.months))
                     Genres(stats.selected.genres)
                     Text(

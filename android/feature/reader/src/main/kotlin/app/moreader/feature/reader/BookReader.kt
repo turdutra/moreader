@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -104,6 +105,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -205,6 +207,10 @@ fun BookReader(
     onReadAloud: () -> Unit = {},
     /** Something failed that the reader got over; the app notes it in the crash reports. */
     onProblem: (Throwable) -> Unit = {},
+    /** Each screen that is shown, for timing what is read. */
+    onPage: (ReaderPage) -> Unit = {},
+    /** "12 min left in chapter", shown with the place. */
+    timeLeft: String? = null,
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
@@ -212,6 +218,8 @@ fun BookReader(
     val latestTurn by rememberUpdatedState(onUserTurn)
     session.userTurn = { latestTurn() }
     session.visitedFrom = returnTo
+    val latestPage by rememberUpdatedState(onPage)
+    LaunchedEffect(session) { snapshotFlow { session.page }.filterNotNull().collect { latestPage(it) } }
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -231,8 +239,8 @@ fun BookReader(
         mutableStateOf(spot?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
     }
 
-    // Which view shows a PDF (ADR 0039, 9): the new one where the phone can, unless the user wants the simple one or
-    // the new one failed with this file.
+    // Which view shows a PDF (ADR 0039, 9): the simple one, unless the user chose the new one, the phone can run it and it
+    // did not fail with this file.
     val pdfOffered = book.format == BookFormat.Pdf && remember { PdfSupport.available() }
     val guard = remember(context) { PdfGuard(File(context.noBackupFilesDir, PDF_GUARD_DIR)) }
     var verdict by remember(book.file) { mutableStateOf<PdfGuard.Verdict?>(null) }
@@ -241,18 +249,18 @@ fun BookReader(
     }
     var fellBack by remember(book.file) { mutableStateOf(false) }
     var said by remember(book.file) { mutableStateOf(false) }
-    val simplePdf = prefs.simplePdfView || verdict?.simple == true || fellBack
+    val simplePdf = !prefs.newPdfView || verdict?.simple == true || fellBack
     val newPdf = pdfOffered && !simplePdf && verdict != null
     // Nothing is opened until it is known with which of the two.
-    val deciding = pdfOffered && !prefs.simplePdfView && verdict == null
+    val deciding = pdfOffered && prefs.newPdfView && verdict == null
 
-    fun useSimplePdf(simple: Boolean) {
-        if (!simple) {
+    fun useNewPdf(new: Boolean) {
+        if (new) {
             guard.tryAgain(book.file)
             verdict = PdfGuard.Verdict(simple = false, say = false)
             fellBack = false
         }
-        onPrefsChange(prefs.copy(simplePdfView = simple))
+        onPrefsChange(prefs.copy(newPdfView = new))
     }
     LaunchedEffect(newPdf) { hitIndex = null }
 
@@ -485,6 +493,7 @@ fun BookReader(
                         val speech = session.speech
                         BottomBar(
                             session = session,
+                            timeLeft = timeLeft,
                             onSearch = if (session.searchable) ({ showSearch = true }) else null,
                             onMarks = if (notes != null) ({ showMarks = true }) else null,
                             onReadAloud =
@@ -569,8 +578,8 @@ fun BookReader(
                     book.format,
                     session.fixedLayout,
                     onPrefsChange,
-                    simplePdf = simplePdf.takeIf { pdfOffered },
-                    onSimplePdf = ::useSimplePdf,
+                    newPdf = (!simplePdf).takeIf { pdfOffered },
+                    onNewPdf = ::useNewPdf,
                 )
             }
         }
@@ -648,10 +657,10 @@ fun BookReader(
                     },
             )
         }
-        if (verdict?.say == true && !prefs.simplePdfView && !said) {
+        if (verdict?.say == true && prefs.newPdfView && !said) {
             SimplePdfNotice(onTryAgain = {
                 said = true
-                useSimplePdf(false)
+                useNewPdf(true)
             }, onClose = { said = true })
         }
         session.note?.let { note -> NoteSheet(note, onClose = { session.note = null }) }
@@ -939,6 +948,7 @@ private const val SPOT_FLASH_MS = 3_000L
 @Composable
 internal fun BottomBar(
     session: ReaderSession,
+    timeLeft: String? = null,
     onSearch: (() -> Unit)?,
     onMarks: (() -> Unit)?,
     onReadAloud: (() -> Unit)?,
@@ -964,6 +974,7 @@ internal fun BottomBar(
                 )
                 Text(label, style = MaterialTheme.typography.labelMedium)
             }
+            timeLeft?.let { Text(it, Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall) }
             val description = stringResource(R.string.reader_position)
             Slider(
                 value = value,

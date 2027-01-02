@@ -168,19 +168,19 @@ files, and playback of imported audio.
 | Read aloud | yes | new view | yes (foliate) | | |
 | Dictionary and translation | yes | new view | yes | | |
 
-PDF has two views (ADR 0039, 9). The **new view** (`androidx.pdf`, the default on Android 15, or 11 to 14 with SDK extension 13) has all of the
-above; it parses the file in an isolated process and draws at most one bitmap of the screen's larger side squared per page near the one on screen, and 800 x 800 tiles of what is visible
-when zoomed further. The **simple view** (Readium's `PdfNavigatorFragment`, PDFium; older phones, the switch "Simple PDF view", and any file the new one failed with) has bookmarks only.
+PDF has two views (ADR 0039, 9). The **simple view** (Readium's `PdfNavigatorFragment`, PDFium) is the default: it turns pages and has bookmarks only. The **new view**
+(`androidx.pdf`; the switch "New PDF view" in the reading settings, on Android 15, or 11 to 14 with SDK extension 13) scrolls and has all of the above; it parses the file in an isolated process and draws at most one bitmap of the screen's larger side squared per page near the one on screen, and 800 x 800 tiles of what is visible
+when zoomed further. A file it failed with opens in the simple view.
 
 **Only a phone can show these, in this order** (the tests cannot draw `PdfView`):
 
-1. A PDF opens in the new view at the page it was left at; turning (taps on the sides, scrolling) saves the page; back and reopen.
+1. With "New PDF view" on, a PDF opens at the page it was left at; turning (taps on the sides, scrolling) saves the page; back and reopen.
 2. Long press selects a word, the handles move, **our** panel comes up and no menu of Android's beside it; copy, look up, translate.
 3. Highlight, close, reopen: it is on the same words; the web shows it there. A highlight made on the web shows in the app.
 4. Search: results arrive while it searches; a tap goes to the hit and marks it.
 5. Contents, slider, links inside the document and to the web, "back to where I was"; a tap on a highlight opens it.
 6. Read aloud: sentences over page borders, the marked sentence, pages turning by themselves, screen off, rotation.
-7. "Simple PDF view" on and off: the same page both ways.
+7. "New PDF view" off and on: the same page both ways.
 8. A password-protected PDF and a broken one (the present messages); a PDF of 500 pages and one of 300 MB (time to the first page, memory in `adb shell dumpsys meminfo`).
 9. Zoom far in and scroll fast; landscape; a tablet.
 10. The release build (R8): all of 1 to 4 once more.

@@ -1015,4 +1015,32 @@
     <string name="completeness_ongoing">ongoing</string>
     <string name="completeness_hiatus">on hiatus</string>
     <string name="completeness_cancelled">cancelled</string>
+    <string name="stats_hours_read">Hours read</string>
+    <string name="stats_calendar_title">Days of %1$s</string>
+    <string name="stats_calendar_hint">Time read and listened. Choose a day to see it.</string>
+    <string name="stats_day_nothing">%1$s: nothing</string>
+    <string name="stats_day_summary">%1$s: %2$s read, %3$s listened</string>
+    <plurals name="stats_current_streak">
+        <item quantity="one">Streak: %1$d day</item>
+        <item quantity="other">Streak: %1$d days</item>
+    </plurals>
+    <string name="stats_longest_streak">Longest streak</string>
+    <plurals name="stats_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="stats_your_year">Your year: %1$s</string>
+    <string name="stats_year_books">Books</string>
+    <string name="stats_year_hours">Hours</string>
+    <string name="stats_year_pages">Pages</string>
+    <string name="stats_year_best_rated">Best rated</string>
+    <string name="stats_year_author">Most read author</string>
+    <string name="stats_year_genre">Most read genre</string>
+    <string name="stats_year_month">Month with most books</string>
+    <string name="time_minutes">%1$s min</string>
+    <string name="time_hours">%1$s h</string>
+    <string name="time_hours_minutes">%1$s h %2$s min</string>
+    <string name="time_left_chapter_book">%1$s left in chapter · %2$s in book</string>
+    <string name="time_left_chapter">%1$s left in chapter</string>
+    <string name="time_left_book">%1$s left in book</string>
 </resources>

@@ -44,8 +44,8 @@
     <string name="reader_fixed_layout_note">This book has a fixed layout: text size, fonts and margins do not apply.</string>
     <string name="reader_pdf_note">PDF pages keep their own look. Only paging and the screen setting apply.</string>
     <string name="reader_pdf_new_note">PDF pages keep their own look. They scroll; a tap on the left or right side moves one page. There is no page-by-page mode.</string>
-    <string name="reader_pdf_simple">Simple PDF view</string>
-    <string name="reader_pdf_simple_lacks">It cannot select text, highlight, search or read aloud.</string>
+    <string name="reader_pdf_new">New PDF view</string>
+    <string name="reader_pdf_new_gives">Select and highlight text, search and listen. It scrolls instead of turning pages.</string>
     <string name="reader_pdf_failed_note">The new PDF view stopped the last time this book was open, so it now opens in the simple view.</string>
     <string name="reader_pdf_try_again">Try the new view again</string>
     <string name="reader_external_title">Open this link?</string>
@@ -130,4 +130,5 @@
     <string name="reader_return_place">Back to where I was</string>
     <string name="reader_footnote">Footnote</string>
     <string name="reader_go_to_note">Go to the note</string>
+    <string name="reader_show_time_left">Show time left</string>
 </resources>

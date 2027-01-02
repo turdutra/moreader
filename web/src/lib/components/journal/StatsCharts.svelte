@@ -2,6 +2,7 @@
 	// The full charts behind the Journal's stats strip: the year chosen there, or all time.
 	import { getStats, type ScopeInfo, type StatsInfo } from '../../api/reviews';
 	import BarChart from '../BarChart.svelte';
+	import YearActivity from './YearActivity.svelte';
 	import type { ChartSeries } from '../../charts';
 	import { monthName, monthShort } from '../../dates';
 	import { errorMessage } from '../../format';
@@ -161,6 +162,10 @@
 				<dd class="sub muted">{t('web.stats.inEbooks')}</dd>
 			</div>
 			<div class="card">
+				<dt>{t('common.hoursRead')}</dt>
+				<dd>{shown.hours_read > 0 ? hours(shown.hours_read) : '—'}</dd>
+			</div>
+			<div class="card">
 				<dt>{t('web.stats.hours')}</dt>
 				<dd>{shown.hours_listened > 0 ? hours(shown.hours_listened) : '—'}</dd>
 				{#if shown.hours_listened <= 0}<dd class="sub muted">{t('web.stats.noListening')}</dd>{/if}
@@ -175,6 +180,8 @@
 				<dd class="sub muted">{t('web.stats.ratingCount', { count: shown.rating_count })}</dd>
 			</div>
 		</dl>
+
+		<YearActivity {stats} />
 
 		<section class="card" aria-labelledby="months-h">
 			<h3 id="months-h">{t('web.stats.perMonth', { year: stats.year })}</h3>
