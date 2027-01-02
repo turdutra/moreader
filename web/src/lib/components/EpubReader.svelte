@@ -480,6 +480,8 @@
 	async function jumpToConflict() {
 		const current = conflict;
 		conflict = null;
+		// They went to another place: what was compared with the old one is moot.
+		inStep = null;
 		if (!current) return;
 		tools.close();
 		tracking = false;

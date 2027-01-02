@@ -70,12 +70,6 @@ interface PlaybackPort {
         spanS: Double? = null,
     )
 
-    /** "Listen from where you stopped reading": opens [itemId] at [positionS] and plays, not as a visit. */
-    fun listenFrom(
-        itemId: Long,
-        positionS: Double,
-    ) {}
-
     /** "You read on, to about here": go there. */
     fun acceptInStep() {}
 

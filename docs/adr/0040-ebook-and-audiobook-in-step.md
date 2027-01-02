@@ -93,4 +93,5 @@ Room cache), and holds until the other place is 60 s away from where it was.
 
 **Android.** The maps are rows of the existing `journal_cache` table (no new Room version), written when a download of either format
 completes and whenever one is asked for. The question in the reader is a dialog, as "another device is further" is there; in the player a
-line. "Listen from where you stopped reading" opens the audiobook and then seeks. Nothing is asked in the car or from a headset.
+line. The menu entry of the book page opens the format as always and the reader
+or player then goes there without asking. Nothing is asked in the car or from a headset.

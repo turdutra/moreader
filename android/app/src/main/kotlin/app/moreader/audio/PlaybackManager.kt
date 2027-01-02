@@ -292,20 +292,6 @@ class PlaybackManager(
         spanS: Double?,
     ) = openAt(itemId, play, startAtS, spanS, outside = false)
 
-    override fun listenFrom(
-        itemId: Long,
-        positionS: Double,
-    ) {
-        val current = _state.value
-        if (current.itemId == itemId && current.status == PlayerStatus.Ready) {
-            returnToPlace()
-            seekTo(positionS)
-            play()
-        } else {
-            openAt(itemId, play = true, startAtS = null, spanS = null, outside = false, fromS = positionS)
-        }
-    }
-
     /**
      * Opened by the car, the headset or the system: with [chapter] from there, else at the newest place. Nobody can be
      * asked about another device, so a later place of one is taken when nothing of ours waits to be sent.
@@ -325,7 +311,6 @@ class PlaybackManager(
         spanS: Double?,
         outside: Boolean,
         chapter: Int? = null,
-        fromS: Double? = null,
     ) {
         val current = _state.value
         val span = spanS ?: DEFAULT_MOMENT_S
@@ -351,7 +336,7 @@ class PlaybackManager(
         }
         // Already on its way as asked. A moment on its way is not: a plain open drops it and loads the saved place.
         if (current.itemId == itemId && current.status == PlayerStatus.Loading && startAtS == null && !loadingMoment &&
-            chapter == null && fromS == null
+            chapter == null
         ) {
             return
         }
@@ -399,7 +384,7 @@ class PlaybackManager(
                     }
                 val marks = playerDao?.marks(serverId, itemId).orEmpty()
                 fromOutside = outside
-                begin(api, signedIn.progress, loaded, prefs, play || playWanted, startAtS, span, book, marks, chapter, fromS)
+                begin(api, signedIn.progress, loaded, prefs, play || playWanted, startAtS, span, book, marks, chapter)
                 playWanted = false
             }
     }
@@ -457,7 +442,6 @@ class PlaybackManager(
         sound: PlayerBookEntity,
         marks: List<PlayMarkEntity>,
         chapter: Int?,
-        fromS: Double?,
     ) {
         book = loaded
         finished = false
@@ -486,7 +470,7 @@ class PlaybackManager(
         offered = null
         if (progressStore != null) watchServer(loaded, progressStore, resume)
         // A chapter chosen in the car is a choice of place, as one in the app.
-        val chosen = chapter?.let { loaded.chapters.getOrNull(it)?.startS } ?: fromS?.let(loaded.timeline::clamp)
+        val chosen = chapter?.let { loaded.chapters.getOrNull(it)?.startS }
         var start = startAtS?.let(loaded.timeline::clamp) ?: chosen ?: resume
         heldUntilS = null
         wasPlaying = false

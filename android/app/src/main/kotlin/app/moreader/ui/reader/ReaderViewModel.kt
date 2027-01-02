@@ -459,6 +459,8 @@ class ReaderViewModel(
         offered = null
         _newer.value = null
         if (accept) {
+            // They went to another place: what was compared with the old one is moot.
+            _inStepQuestion.value = null
             // The reader jumps to it; its own position reports then save as usual.
             saver.cancel()
             val position = format?.let { usable(theirs) }
