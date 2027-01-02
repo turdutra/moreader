@@ -372,6 +372,28 @@ class MoreaderApi(
             pathArgs = idArg(id),
         )
 
+    /** One chunk of reading time, counted once by its [ReadingRequestDto.clientId]. */
+    suspend fun addReading(
+        id: Long,
+        body: ReadingRequestDto,
+    ): ReadingInfoDto =
+        send(
+            Endpoints.addReading,
+            ReadingInfoDto.serializer(),
+            body = json.encodeToString(ReadingRequestDto.serializer(), body),
+            pathArgs = idArg(id),
+        )
+
+    suspend fun activity(
+        year: Int,
+        tzOffsetMinutes: Int,
+    ): ActivityInfoDto =
+        get(
+            Endpoints.getMyActivity,
+            ActivityInfoDto.serializer(),
+            query = mapOf("year" to year.toString(), "tz_offset_minutes" to tzOffsetMinutes.toString()),
+        )
+
     suspend fun series(
         limit: Int,
         offset: Int,

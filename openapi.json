@@ -4687,6 +4687,97 @@
         ]
       }
     },
+    "/api/v1/items/{id}/reading": {
+      "post": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Add a chunk of reading time (for the hours-read stats and the calendar).",
+        "operationId": "add_reading",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already stored (same `client_id`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`seconds`, `words`, `started_at` or `client_id` out of bounds (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/split": {
       "post": {
         "tags": [
@@ -5500,6 +5591,76 @@
           },
           "400": {
             "description": "Bad query parameter (`invalid_request`, `invalid_sort`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/activity": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "The days you read or listened in a year.",
+        "operationId": "get_my_activity",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "description": "The year for the monthly numbers (default: the current year in your time zone).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "tz_offset_minutes",
+            "in": "query",
+            "description": "Your time zone, in minutes east of UTC (UTC+2 is `120`, UTC-3 is `-180`; the browser's\n`-new Date().getTimezoneOffset()`), from -840 to 840. Hours listened in a year are counted\nfrom your local midnights instead of UTC ones. Default 0 (UTC).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad year or `tz_offset_minutes` (`invalid_request`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11231,6 +11392,64 @@
           }
         }
       },
+      "ActivityDay": {
+        "type": "object",
+        "description": "One day with something read or listened.",
+        "required": [
+          "date",
+          "read_s",
+          "listened_s"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD` in your time zone."
+          },
+          "listened_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds listened."
+          },
+          "read_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds read."
+          }
+        }
+      },
+      "ActivityInfo": {
+        "type": "object",
+        "description": "The days of a year, and your streaks. A day counts for a streak from one minute read and\nlistened together.",
+        "required": [
+          "year",
+          "days",
+          "current_streak",
+          "longest_streak"
+        ],
+        "properties": {
+          "current_streak": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days in a row up to today (today does not break it before it is over). Not about `year`."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityDay"
+            },
+            "description": "The days of the year with any time, oldest first."
+          },
+          "longest_streak": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The longest streak with a day in `year`, counted whole: it may begin the year before."
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "AddedWorks": {
         "type": "object",
         "description": "The answer of `POST /api/v1/collections/{id}/works`.",
@@ -14691,6 +14910,7 @@
           "distinct_works",
           "pages_read",
           "hours_listened",
+          "hours_read",
           "rating_count"
         ],
         "properties": {
@@ -14722,6 +14942,11 @@
           "hours_listened": {
             "type": "number",
             "format": "double"
+          },
+          "hours_read": {
+            "type": "number",
+            "format": "double",
+            "description": "Hours the readers timed (ADR 0039)."
           },
           "pages_read": {
             "type": "integer",
@@ -15679,6 +15904,28 @@
           }
         }
       },
+      "RatedBook": {
+        "type": "object",
+        "description": "A book with your rating of it.",
+        "required": [
+          "work_id",
+          "title",
+          "rating_half_stars"
+        ],
+        "properties": {
+          "rating_half_stars": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ReadChange": {
         "allOf": [
           {
@@ -15935,6 +16182,77 @@
             ],
             "format": "int64",
             "description": "1 to 10000, or null to remove the goal."
+          }
+        }
+      },
+      "ReadingInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "item_id",
+          "started_at",
+          "seconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "words": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "ReadingRequest": {
+        "type": "object",
+        "description": "A chunk of reading time.",
+        "required": [
+          "seconds"
+        ],
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chosen by the client, at most 64 characters, as for listening."
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the chunk lasted, 1 to 3600 seconds."
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the chunk started, unix seconds (default: `seconds` before now). A time in the\nfuture is stored as now."
+          },
+          "words": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many words the pages read in it had, 0 to 100,000; null where the text is not known\n(comics)."
           }
         }
       },
@@ -16329,6 +16647,8 @@
           "distinct_works",
           "pages_read",
           "hours_listened",
+          "hours_read",
+          "best_rated",
           "rating_count",
           "rating_distribution",
           "top_authors",
@@ -16342,6 +16662,13 @@
             ],
             "format": "double",
             "description": "Mean of your ratings in stars (0.5 to 5), null without ratings. For a year: the ratings\nof the books you finished that year. For all time: every rating you gave."
+          },
+          "best_rated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RatedBook"
+            },
+            "description": "Your highest rated books of the scope, best first, at most 3."
           },
           "books_finished": {
             "type": "integer",
@@ -16363,7 +16690,12 @@
           "hours_listened": {
             "type": "number",
             "format": "double",
-            "description": "Hours listened. Always 0 until listening sessions are recorded."
+            "description": "Hours listened."
+          },
+          "hours_read": {
+            "type": "number",
+            "format": "double",
+            "description": "Hours the readers timed (ADR 0039)."
           },
           "pages_read": {
             "type": "integer",

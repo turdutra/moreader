@@ -859,6 +859,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/{id}/reading': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Add a chunk of reading time (for the hours-read stats and the calendar). */
+		post: operations['add_reading'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}/split': {
 		parameters: {
 			query?: never;
@@ -1028,6 +1045,23 @@ export interface paths {
 		 *     together in reading order (at most 10,000).
 		 */
 		get: operations['list_library_ids'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/activity': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The days you read or listened in a year. */
+		get: operations['get_my_activity'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -2153,6 +2187,41 @@ export interface components {
 			/** @description The language to translate into, as a language code (`pt`). */
 			translation_target?: string | null;
 			ui_language?: components['schemas']['UiLanguage'] | null;
+		};
+		/** @description One day with something read or listened. */
+		ActivityDay: {
+			/** @description `YYYY-MM-DD` in your time zone. */
+			date: string;
+			/**
+			 * Format: int64
+			 * @description Seconds listened.
+			 */
+			listened_s: number;
+			/**
+			 * Format: int64
+			 * @description Seconds read.
+			 */
+			read_s: number;
+		};
+		/**
+		 * @description The days of a year, and your streaks. A day counts for a streak from one minute read and
+		 *     listened together.
+		 */
+		ActivityInfo: {
+			/**
+			 * Format: int64
+			 * @description Days in a row up to today (today does not break it before it is over). Not about `year`.
+			 */
+			current_streak: number;
+			/** @description The days of the year with any time, oldest first. */
+			days: components['schemas']['ActivityDay'][];
+			/**
+			 * Format: int64
+			 * @description The longest streak with a day in `year`, counted whole: it may begin the year before.
+			 */
+			longest_streak: number;
+			/** Format: int32 */
+			year: number;
 		};
 		/** @description The answer of `POST /api/v1/collections/{id}/works`. */
 		AddedWorks: {
@@ -3587,6 +3656,11 @@ export interface components {
 			goal?: number | null;
 			/** Format: double */
 			hours_listened: number;
+			/**
+			 * Format: double
+			 * @description Hours the readers timed (ADR 0039).
+			 */
+			hours_read: number;
 			/** Format: int64 */
 			pages_read: number;
 			/** Format: int64 */
@@ -4050,6 +4124,14 @@ export interface components {
 			 */
 			since: number;
 		};
+		/** @description A book with your rating of it. */
+		RatedBook: {
+			/** Format: int64 */
+			rating_half_stars: number;
+			title: string;
+			/** Format: int64 */
+			work_id: number;
+		};
 		/** @description A read in the changes feed. */
 		ReadChange: components['schemas']['ReadInfo'] & {
 			/** @description True: it was deleted. */
@@ -4154,6 +4236,40 @@ export interface components {
 			 * @description 1 to 10000, or null to remove the goal.
 			 */
 			books?: number | null;
+		};
+		ReadingInfo: {
+			/** Format: int64 */
+			id: number;
+			/** Format: int64 */
+			item_id: number;
+			/** Format: int64 */
+			seconds: number;
+			/** Format: int64 */
+			started_at: number;
+			/** Format: int64 */
+			words?: number | null;
+		};
+		/** @description A chunk of reading time. */
+		ReadingRequest: {
+			/** @description Chosen by the client, at most 64 characters, as for listening. */
+			client_id?: string | null;
+			/**
+			 * Format: int64
+			 * @description How long the chunk lasted, 1 to 3600 seconds.
+			 */
+			seconds: number;
+			/**
+			 * Format: int64
+			 * @description When the chunk started, unix seconds (default: `seconds` before now). A time in the
+			 *     future is stored as now.
+			 */
+			started_at?: number | null;
+			/**
+			 * Format: int64
+			 * @description How many words the pages read in it had, 0 to 100,000; null where the text is not known
+			 *     (comics).
+			 */
+			words?: number | null;
 		};
 		Recommendations: {
 			/** @description In the order to show them. */
@@ -4365,6 +4481,8 @@ export interface components {
 			 *     of the books you finished that year. For all time: every rating you gave.
 			 */
 			average_rating?: number | null;
+			/** @description Your highest rated books of the scope, best first, at most 3. */
+			best_rated: components['schemas']['RatedBook'][];
 			/**
 			 * Format: int64
 			 * @description Finished reads (a re-read counts again).
@@ -4379,9 +4497,14 @@ export interface components {
 			genres: components['schemas']['GenreBooks'][];
 			/**
 			 * Format: double
-			 * @description Hours listened. Always 0 until listening sessions are recorded.
+			 * @description Hours listened.
 			 */
 			hours_listened: number;
+			/**
+			 * Format: double
+			 * @description Hours the readers timed (ADR 0039).
+			 */
+			hours_read: number;
 			/**
 			 * Format: int64
 			 * @description Pages of the ebooks finished (the page count of the book's EPUB/PDF, where known).
@@ -8576,6 +8699,69 @@ export interface operations {
 			};
 		};
 	};
+	add_reading: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['ReadingRequest'];
+			};
+		};
+		responses: {
+			/** @description Already stored (same `client_id`) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadingInfo'];
+				};
+			};
+			/** @description Stored */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ReadingInfo'];
+				};
+			};
+			/** @description `seconds`, `words`, `started_at` or `client_id` out of bounds (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	split_item: {
 		parameters: {
 			query?: never;
@@ -9114,6 +9300,52 @@ export interface operations {
 				};
 			};
 			/** @description Bad query parameter (`invalid_request`, `invalid_sort`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_my_activity: {
+		parameters: {
+			query?: {
+				/** @description The year for the monthly numbers (default: the current year in your time zone). */
+				year?: number;
+				/**
+				 * @description Your time zone, in minutes east of UTC (UTC+2 is `120`, UTC-3 is `-180`; the browser's
+				 *     `-new Date().getTimezoneOffset()`), from -840 to 840. Hours listened in a year are counted
+				 *     from your local midnights instead of UTC ones. Default 0 (UTC).
+				 */
+				tz_offset_minutes?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ActivityInfo'];
+				};
+			};
+			/** @description Bad year or `tz_offset_minutes` (`invalid_request`) */
 			400: {
 				headers: {
 					[name: string]: unknown;

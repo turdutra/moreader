@@ -1,5 +1,6 @@
 package app.moreader.data.journal
 
+import app.moreader.data.api.ActivityInfoDto
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
@@ -256,6 +257,18 @@ class JournalRepository(
             row?.let { runCatching { ApiJson.decodeFromString(StatsInfoDto.serializer(), it.json) }.getOrNull() }
         }
 
+    /** The last answer about the days of [year], kept for when there is no network. */
+    fun observeActivity(year: Int): Flow<ActivityInfoDto?> =
+        journal.observeCache(serverId, activityKey(year)).map { row ->
+            row?.let { runCatching { ApiJson.decodeFromString(ActivityInfoDto.serializer(), it.json) }.getOrNull() }
+        }
+
+    /** An older server answers 404: nothing is kept, and no calendar shows. */
+    suspend fun refreshActivity(year: Int): Boolean =
+        quietly {
+            store(activityKey(year), ApiJson.encodeToString(ActivityInfoDto.serializer(), api.activity(year, tzOffsetMinutes())))
+        }
+
     suspend fun refreshSummary(year: Int): Boolean =
         quietly {
             val summary = api.journalSummary(year, tzOffsetMinutes())
@@ -358,6 +371,8 @@ class JournalRepository(
     private fun summaryKey(year: Int) = "summary:$year"
 
     private fun statsKey(year: Int) = "stats:$year"
+
+    private fun activityKey(year: Int) = "activity:$year"
 
     private companion object {
         const val PAGE = 200

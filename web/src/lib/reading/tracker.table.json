@@ -1,0 +1,541 @@
+[
+	{
+		"name": "a page turned after 10 s counts its time, words and pace",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 10,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 12,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 12,
+				"started_at": 0,
+				"seconds": 10,
+				"words": 10
+			}
+		],
+		"samples": [10]
+	},
+	{
+		"name": "a page under 3 s does not count",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 2,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 4,
+				"do": "leave"
+			}
+		],
+		"chunks": [],
+		"samples": []
+	},
+	{
+		"name": "a page over 2 minutes counts 2 minutes",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 500,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 501,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 500,
+				"started_at": 0,
+				"seconds": 120,
+				"words": 10
+			}
+		],
+		"samples": [120]
+	},
+	{
+		"name": "the last page counts its time when left, not its words",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 20,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 20,
+				"started_at": 0,
+				"seconds": 20,
+				"words": null
+			}
+		],
+		"samples": []
+	},
+	{
+		"name": "a jump does not count words or pace",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 10,
+				"do": "shown",
+				"id": "40",
+				"words": 10,
+				"turned": false
+			},
+			{
+				"t": 20,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 20,
+				"started_at": 0,
+				"seconds": 20,
+				"words": null
+			}
+		],
+		"samples": []
+	},
+	{
+		"name": "chunks go out at most once a minute",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 30,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 59,
+				"do": "shown",
+				"id": "3",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 61,
+				"do": "shown",
+				"id": "4",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 70,
+				"do": "shown",
+				"id": "5",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 71,
+				"do": "tick"
+			},
+			{
+				"t": 90,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 61,
+				"started_at": 0,
+				"seconds": 59,
+				"words": 20
+			},
+			{
+				"at": 90,
+				"started_at": 61,
+				"seconds": 29,
+				"words": 10
+			}
+		],
+		"samples": [30, 29, 9]
+	},
+	{
+		"name": "the clock stops while the screen is away",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 10,
+				"do": "hide"
+			},
+			{
+				"t": 1000,
+				"do": "unhide"
+			},
+			{
+				"t": 1005,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 1006,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 10,
+				"started_at": 0,
+				"seconds": 10,
+				"words": null
+			},
+			{
+				"at": 1005,
+				"started_at": 1000,
+				"seconds": 5,
+				"words": 10
+			}
+		],
+		"samples": [15]
+	},
+	{
+		"name": "a page hidden before 3 s counts once it has been open 3 s in all",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 2,
+				"do": "hide"
+			},
+			{
+				"t": 100,
+				"do": "unhide"
+			},
+			{
+				"t": 102,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 103,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 102,
+				"started_at": 0,
+				"seconds": 4,
+				"words": 10
+			}
+		],
+		"samples": [4]
+	},
+	{
+		"name": "turning while hidden counts nothing more",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 10,
+				"do": "hide"
+			},
+			{
+				"t": 20,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 200,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 10,
+				"started_at": 0,
+				"seconds": 10,
+				"words": null
+			}
+		],
+		"samples": [10]
+	},
+	{
+		"name": "read aloud counts while it speaks, also hidden, and says nothing about pace",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 5,
+				"do": "speak",
+				"on": true
+			},
+			{
+				"t": 10,
+				"do": "hide"
+			},
+			{
+				"t": 40,
+				"do": "shown",
+				"id": "2",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 65,
+				"do": "tick"
+			},
+			{
+				"t": 80,
+				"do": "shown",
+				"id": "3",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 95,
+				"do": "speak",
+				"on": false
+			},
+			{
+				"t": 100,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 10,
+				"started_at": 0,
+				"seconds": 10,
+				"words": null
+			},
+			{
+				"at": 80,
+				"started_at": 10,
+				"seconds": 70,
+				"words": 20
+			},
+			{
+				"at": 95,
+				"started_at": 80,
+				"seconds": 15,
+				"words": null
+			}
+		],
+		"samples": []
+	},
+	{
+		"name": "a suspended device speaks at most 2 minutes between two calls",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": 10,
+				"turned": true
+			},
+			{
+				"t": 0,
+				"do": "speak",
+				"on": true
+			},
+			{
+				"t": 1000,
+				"do": "speak",
+				"on": false
+			}
+		],
+		"chunks": [
+			{
+				"at": 1000,
+				"started_at": 0,
+				"seconds": 120,
+				"words": null
+			}
+		],
+		"samples": []
+	},
+	{
+		"name": "a spread is one screen of two pages",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1-2",
+				"words": 10,
+				"turned": true,
+				"pages": 2
+			},
+			{
+				"t": 30,
+				"do": "shown",
+				"id": "3-4",
+				"words": 10,
+				"turned": true,
+				"pages": 2
+			},
+			{
+				"t": 31,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 31,
+				"started_at": 0,
+				"seconds": 30,
+				"words": 10
+			}
+		],
+		"samples": [15]
+	},
+	{
+		"name": "in scroll mode a screen lasts until half of it has gone",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "a",
+				"words": 10,
+				"turned": true,
+				"window": [0.0, 0.25]
+			},
+			{
+				"t": 10,
+				"do": "shown",
+				"id": "b",
+				"words": 10,
+				"turned": true,
+				"window": [0.0625, 0.3125]
+			},
+			{
+				"t": 20,
+				"do": "shown",
+				"id": "c",
+				"words": 10,
+				"turned": true,
+				"window": [0.15625, 0.40625]
+			},
+			{
+				"t": 25,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 25,
+				"started_at": 0,
+				"seconds": 25,
+				"words": 10
+			}
+		],
+		"samples": [20]
+	},
+	{
+		"name": "words are unknown without text",
+		"events": [
+			{
+				"t": 0,
+				"do": "shown",
+				"id": "1",
+				"words": null,
+				"turned": true
+			},
+			{
+				"t": 10,
+				"do": "shown",
+				"id": "2",
+				"words": null,
+				"turned": true
+			},
+			{
+				"t": 11,
+				"do": "leave"
+			}
+		],
+		"chunks": [
+			{
+				"at": 11,
+				"started_at": 0,
+				"seconds": 10,
+				"words": null
+			}
+		],
+		"samples": [10]
+	}
+]

@@ -257,6 +257,23 @@ data class ListeningInfoDto(
 )
 
 @Serializable
+data class ReadingRequestDto(
+    val seconds: Long,
+    @SerialName("client_id") val clientId: String? = null,
+    @SerialName("started_at") val startedAt: Long? = null,
+    val words: Long? = null,
+)
+
+@Serializable
+data class ReadingInfoDto(
+    val id: Long,
+    @SerialName("item_id") val itemId: Long,
+    val seconds: Long,
+    @SerialName("started_at") val startedAt: Long,
+    val words: Long? = null,
+)
+
+@Serializable
 data class PageInfoDto(
     val index: Int,
     val name: String,

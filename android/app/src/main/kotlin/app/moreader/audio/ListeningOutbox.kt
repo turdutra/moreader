@@ -31,6 +31,9 @@ internal data class ListeningPayload(
     val seconds: Int,
     @SerialName("started_at") val startedAt: Long,
     @SerialName("client_id") val clientId: String,
+    /** Reading time, not listening (ADR 0039): it goes to `.../reading`. Only a restored database looks. */
+    val reading: Boolean = false,
+    val words: Int? = null,
 )
 
 /**
