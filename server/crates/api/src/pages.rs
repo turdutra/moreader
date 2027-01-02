@@ -949,6 +949,7 @@ async fn extracted_page(
     name: String,
 ) -> Result<Original, ApiError> {
     let limit = state.page_cache.limit();
+    let mut again = false;
     loop {
         if let Some(data) = read_cached(dir, i).await {
             return Ok(Original { name, data });
@@ -971,6 +972,11 @@ async fn extracted_page(
                 .await
                 .map_err(|_| ApiError::busy(EXTRACT_RETRY_AFTER))?
                 .map_err(ApiError::internal)?;
+                // Another extraction may have ended between the look into the cache and this turn.
+                // To make it again would take the pages away from those that are about to read them.
+                if let Some(data) = read_cached(dir, i).await {
+                    return Ok(Original { name, data });
+                }
                 let written = tell.subscribe();
                 let (archive, dir) = (archive.try_clone(), dir.to_path_buf());
                 let state = state.clone();
@@ -1001,6 +1007,8 @@ async fn extracted_page(
         return match job.await.map_err(ApiError::internal)?? {
             Extraction::Done => match read_cached(dir, i).await {
                 Some(data) => Ok(Original { name, data }),
+                // Gone already, to make room for another comic: once more.
+                None if !std::mem::replace(&mut again, true) => continue,
                 None => Err(no_such_page(u32::try_from(i).unwrap_or(u32::MAX))),
             },
             Extraction::TooLarge => Err(comic_too_large(limit)),
@@ -1285,6 +1293,28 @@ mod tests {
         });
         assert_eq!(page.unwrap(), [2; 1000]);
         assert_eq!(extracted(&state, &path, 0).await.unwrap(), [1; 1000]);
+    }
+
+    #[tokio::test]
+    async fn what_was_extracted_while_waiting_for_the_turn_is_not_extracted_again() {
+        let config = tempfile::tempdir().unwrap();
+        let state = state_with_config(config.path()).await;
+        let (path, dir) = solid(config.path());
+        let busy = Arc::clone(&state.page_cache.extraction)
+            .try_acquire_owned()
+            .unwrap();
+        // It found nothing in the cache and waits for its turn; then the pages are there.
+        let (page, ()) = tokio::join!(extracted(&state, &path, 1), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            std::fs::create_dir_all(&dir).unwrap();
+            for i in 0..3 {
+                std::fs::write(extracted_path(&dir, i), [9; 5]).unwrap();
+            }
+            std::fs::write(dir.join("done"), b"").unwrap();
+            drop(busy);
+        });
+        assert_eq!(page.unwrap(), [9; 5]);
+        assert_eq!(std::fs::read(extracted_path(&dir, 0)).unwrap(), [9; 5]);
     }
 
     /// While somebody waits for an archive to be extracted, for pages and for thumbnails, the rest
