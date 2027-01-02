@@ -454,7 +454,7 @@
 	async function offerInStep(asked: boolean) {
 		const other = await loadOther(workId, itemId);
 		// A page turned while this was on its way: the reader is reading.
-		if (!other || other.map.ebook_item_id !== itemId || turned) return;
+		if (!other || other.map.ebook_item_id !== itemId || turned || visiting(itemId)) return;
 		const now = here && here.progression !== null ? here : null;
 		const offer = readingOffer(
 			other.map,
