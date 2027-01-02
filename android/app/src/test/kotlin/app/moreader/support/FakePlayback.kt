@@ -1,6 +1,7 @@
 package app.moreader.support
 
 import app.moreader.audio.PlaybackPort
+import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.SleepSpec
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,17 @@ class FakePlayback(
     override val state: StateFlow<PlayerUiState> = mutable
     val calls = mutableListOf<String>()
 
+    /** How often somebody asked where playing is. */
+    var looks = 0
+
+    /** Where playing is at this moment, when it goes on by itself. */
+    var clock: (() -> Double)? = null
+
+    override fun positionNow(): Double {
+        looks++
+        return clock?.invoke() ?: state.value.positionS
+    }
+
     /** Where the last open asked to start (a moment of the Journal). */
     var startedAt: Double? = null
 
@@ -25,6 +37,15 @@ class FakePlayback(
     ) {
         startedAt = startAtS
         calls += "open $itemId $play"
+    }
+
+    override fun playFrom(
+        itemId: Long,
+        positionS: Double,
+    ) {
+        calls += "playFrom $itemId $positionS"
+        // As the real player: the book is said to be on its way at once.
+        if (mutable.value.itemId != itemId) mutable.value = PlayerUiState(itemId = itemId, status = PlayerStatus.Loading)
     }
 
     override fun play() {

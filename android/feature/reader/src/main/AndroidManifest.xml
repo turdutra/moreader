@@ -1,2 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest />
+<manifest xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- androidx.pdf asks for API 28; the app runs from 26. Its classes are only loaded where PdfSupport allows it
+         (Android 11 with SDK extension 13, or newer). -->
+    <uses-sdk tools:overrideLibrary="androidx.pdf, androidx.pdf.core, androidx.pdf.document.service" />
+</manifest>

@@ -35,6 +35,13 @@ its way to the browser or the app.
 - JSON, feeds and text of the API: gzip at a low level, when the client takes it (browsers and the app do). Never books,
   pages and covers: they are compressed already, and downloads need their length and ranges.
 
+- A file is told by its strong `ETag` and is never compressed. An answer that is made, and has an `ETag` all the same, gives
+  a weak one (`W/"..."`) and is compressed like any other (2027-01-02: the maps of ADR 0040 went out whole).
+
+**What grows with the years** (2027-01-02). Sums over every chunk of time a user ever read or listened are made in an index that holds
+`seconds` (migration 0035). What is written for a whole list (an import) goes many rows to a statement: everybody who writes
+waits for it, at most 5 s. What only looks whether there is something to do looks without the write lock.
+
 **Disk:** only a cover that a person uploads waits for the disk (`fsync`). Covers from books, thumbnails and scaled
 pages can be made again. The WAL gathers 16 MB, not 4, before it is copied into the database.
 

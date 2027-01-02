@@ -8,8 +8,8 @@
 //
 // It publishes E2E_BASE_URL, E2E_ADMIN_USER, E2E_ADMIN_PASSWORD, E2E_EXTRA_LIBRARY (an empty folder
 // the test may add as a second library) and E2E_COMICS_LIBRARY (a folder with one tiny comic, to be
-// added as a library by the test that needs it: the server's own library holds no comic) for the
-// test workers.
+// added as a library by the test that needs it: the server's own library holds no comic) and
+// E2E_ECHO_LIBRARY (three volumes that share a credits page) for the test workers.
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
 	cpSync,
@@ -76,6 +76,59 @@ export function tinyPdf(): Buffer {
 	return Buffer.from(out, 'latin1');
 }
 
+/**
+ * An EPUB with every kind of note: a footnote the page hides, a raised number that leads to an
+ * unmarked note in another chapter, and an ordinary link to a chapter.
+ */
+export function notesEpub(): Buffer {
+	const page = (title: string, body: string) =>
+		'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" ' +
+		`xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><title>${title}</title></head>` +
+		`<body><h1>${title}</h1>${body}</body></html>`;
+	const filler = '<p>Filler so that the chapter has several pages. </p>'.repeat(150);
+	const files: Record<string, string> = {
+		'one.xhtml': page(
+			'One',
+			'<p>A marked note<a epub:type="noteref" href="#fn1">1</a>, a raised one' +
+				'<a href="notes.xhtml#n2"><sup>2</sup></a> and <a href="two.xhtml">chapter two</a>.</p>' +
+				'<aside epub:type="footnote" id="fn1"><p>The hidden <i>footnote</i>.</p></aside>' +
+				filler
+		),
+		'two.xhtml': page('Two', filler),
+		'notes.xhtml': page('Notes', '<p id="n1">1. Another.</p><p id="n2">2. The endnote.</p>')
+	};
+	const names = Object.keys(files);
+	const opf =
+		'<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" ' +
+		'version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+		'<dc:identifier id="id">notes</dc:identifier><dc:title>Notes</dc:title><dc:language>en' +
+		'</dc:language></metadata><manifest>' +
+		'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
+		names
+			.map((n, i) => `<item id="c${i}" href="${n}" media-type="application/xhtml+xml"/>`)
+			.join('') +
+		`</manifest><spine>${names.map((_, i) => `<itemref idref="c${i}"/>`).join('')}</spine></package>`;
+	const nav = page(
+		'Contents',
+		`<nav epub:type="toc"><ol>${names
+			.map((n) => `<li><a href="${n}">${n.replace('.xhtml', '')}</a></li>`)
+			.join('')}</ol></nav>`
+	);
+	const container =
+		'<?xml version="1.0"?>\n<container version="1.0" ' +
+		'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile ' +
+		'full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
+	return zipStored(
+		Object.entries({
+			mimetype: 'application/epub+zip',
+			'META-INF/container.xml': container,
+			'book.opf': opf,
+			'nav.xhtml': nav,
+			...files
+		}).map(([name, text]) => ({ name, data: Buffer.from(text, 'utf8') }))
+	);
+}
+
 /** A solid-colour PNG (8-bit RGB), `width` x `height` pixels. */
 export function tinyPng(
 	width: number,
@@ -105,7 +158,7 @@ export function tinyPng(
 }
 
 /** A ZIP file with the entries stored as they are (no compression). */
-function zipStored(entries: { name: string; data: Buffer }[]): Buffer {
+export function zipStored(entries: { name: string; data: Buffer }[]): Buffer {
 	const parts: Buffer[] = [];
 	const central: Buffer[] = [];
 	let offset = 0;
@@ -161,6 +214,25 @@ export function tinyComic(): Buffer {
 		...colours.map((colour, i) => ({
 			name: `page-${String(i + 1).padStart(2, '0')}.png`,
 			data: tinyPng(60, 90, colour)
+		}))
+	]);
+}
+
+/**
+ * A six-page volume of "Echo Series": its own cover and pages, and on page 2 the same credits picture
+ * as every other volume (ADR 0039 slice 13).
+ */
+export function echoComic(volume: number): Buffer {
+	const comicInfo =
+		'<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>\n' +
+		`<Series>Echo Series</Series><Number>${volume}</Number><Volume>${volume}</Volume>\n` +
+		'</ComicInfo>\n';
+	const credits = tinyPng(60, 90, [250, 250, 250]);
+	return zipStored([
+		{ name: 'ComicInfo.xml', data: Buffer.from(comicInfo, 'utf8') },
+		...Array.from({ length: 6 }, (_, i) => ({
+			name: `page-${String(i + 1).padStart(2, '0')}.png`,
+			data: i === 1 ? credits : tinyPng(60, 90, [volume * 60, i * 40, 90])
 		}))
 	]);
 }
@@ -261,6 +333,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	const comic = join(comics, 'Tiny Comic 01.cbz');
 	writeFileSync(comic, tinyComic());
 	utimesSync(comic, hourAgo, hourAgo);
+	const echoes = join(work, 'echo-library');
+	mkdirSync(echoes);
+	for (const volume of [1, 2, 3]) {
+		const file = join(echoes, `Echo Series ${volume}.cbz`);
+		writeFileSync(file, echoComic(volume));
+		utimesSync(file, hourAgo, hourAgo);
+	}
 
 	const kaikki = await fakeKaikki();
 	const port = await freePort();
@@ -350,5 +429,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	process.env.E2E_ADMIN_PASSWORD = ADMIN_PASSWORD;
 	process.env.E2E_EXTRA_LIBRARY = extra;
 	process.env.E2E_COMICS_LIBRARY = comics;
+	process.env.E2E_ECHO_LIBRARY = echoes;
 	return stop;
 }

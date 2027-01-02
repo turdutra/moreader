@@ -369,3 +369,7 @@ With ADR 0034 the stored library is shown as cards of books and series, put toge
 series that come by are fetched and stored for that (the server's page names only the series); this is still what was
 browsed, not a mirror of the catalogue. A series of which no book is on the phone is dimmed; its page, if it was never
 opened, is made from the stored books.
+
+## Amendment 6 (2026-12-31): a server restored from an older copy
+
+See ADR 0038: `GET /me/changes` may answer `restored`, a write may be refused with `412`, and the app then keeps what only it has.

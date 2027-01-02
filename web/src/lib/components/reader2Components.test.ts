@@ -44,6 +44,36 @@ const selected = {
 	locator: { href: 'c.xhtml', text: { highlight: 'sana' } }
 };
 
+describe('the note of a highlight', () => {
+	it('that could not be saved is said, and is there again when the highlight is opened', async () => {
+		const { made } = tools({});
+		const a = { id: 'h', kind: 'highlight', note: 'old', locator: {} } as unknown as Annotation;
+		made.store.list = [a];
+		made.store.update = async () => {
+			made.store.error = 'Cannot reach the server.';
+			return null;
+		};
+		await made.saveNote('h', 'typed');
+		expect(made.message).toBe('Cannot reach the server.');
+		expect(made.typedNote(a)).toBe('typed');
+		const sent: unknown[] = [];
+		made.store.update = async (_id, patch) => {
+			sent.push(patch);
+			return { ...a, ...patch } as Annotation;
+		};
+		await made.saveNote('h', 'typed');
+		expect(sent).toEqual([{ note: 'typed' }]);
+		expect(made.typedNote({ ...a, note: 'typed' })).toBe('typed');
+		made.dispose();
+	});
+
+	it('of a deleted highlight is not sent', async () => {
+		const { made, calls } = tools({});
+		await made.saveNote('gone', 'typed');
+		expect(calls).not.toContain('PATCH');
+	});
+});
+
 describe('selection popup', () => {
 	const popup = (t: ReaderTools) =>
 		render(SelectionPopup, { props: { tools: t, width: 800, height: 600 } }).body;

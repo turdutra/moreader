@@ -21,6 +21,7 @@ import {
 	preloadPages,
 	requestWidth,
 	saveComicSettings,
+	saveDefaultComicSettings,
 	screenOrder,
 	settingsScope,
 	spreadIndexOf,
@@ -277,35 +278,54 @@ describe('webtoon: the page in view', () => {
 	const heights = [1000, 1000, 1000, 1000, 1000];
 	const view = 800;
 
+	const at = (t: number[], h: number[], scrollTop: number, viewport: number) =>
+		visiblePage(
+			t.length,
+			(i) => t[i],
+			(i) => h[i],
+			scrollTop,
+			viewport
+		);
+
 	it('is the first page at the top', () => {
-		expect(visiblePage(tops, heights, 0, view)).toBe(0);
-		expect(visiblePage(tops, heights, -20, view)).toBe(0);
+		expect(at(tops, heights, 0, view)).toBe(0);
+		expect(at(tops, heights, -20, view)).toBe(0);
 	});
 
 	it('is the page under the reading line, 40% down the screen', () => {
 		// scrollTop 700: line at 700 + 320 = 1020 -> page 1
-		expect(visiblePage(tops, heights, 700, view)).toBe(1);
+		expect(at(tops, heights, 700, view)).toBe(1);
 		// scrollTop 600: line at 920 -> still page 0
-		expect(visiblePage(tops, heights, 600, view)).toBe(0);
-		expect(visiblePage(tops, heights, 2000, view)).toBe(2);
+		expect(at(tops, heights, 600, view)).toBe(0);
+		expect(at(tops, heights, 2000, view)).toBe(2);
 	});
 
 	it('is the last page when the end is in view', () => {
-		expect(visiblePage(tops, heights, 4200, view)).toBe(4);
-		expect(visiblePage(tops, heights, 5000 - view, view)).toBe(4);
+		expect(at(tops, heights, 4200, view)).toBe(4);
+		expect(at(tops, heights, 5000 - view, view)).toBe(4);
 	});
 
 	it('works with pages of different heights', () => {
 		const t = [0, 300, 2300];
 		const h = [300, 2000, 500];
-		expect(visiblePage(t, h, 20, 600)).toBe(0); // line at 260
-		expect(visiblePage(t, h, 100, 600)).toBe(1); // line at 340
-		expect(visiblePage(t, h, 1500, 600)).toBe(1);
-		expect(visiblePage(t, h, 2100, 600)).toBe(2);
+		expect(at(t, h, 20, 600)).toBe(0); // line at 260
+		expect(at(t, h, 100, 600)).toBe(1); // line at 340
+		expect(at(t, h, 1500, 600)).toBe(1);
+		expect(at(t, h, 2100, 600)).toBe(2);
 	});
 
 	it('copes with no pages', () => {
-		expect(visiblePage([], [], 100, 800)).toBe(0);
+		expect(at([], [], 100, 800)).toBe(0);
+	});
+
+	it('asks for the place of a few pages only, however long the strip is', () => {
+		let asked = 0;
+		const top = (i: number) => {
+			asked += 1;
+			return i * 1000;
+		};
+		expect(visiblePage(800, top, () => 1000, 400_000, view)).toBe(400);
+		expect(asked).toBeLessThan(15);
 	});
 
 	it('gives a placeholder the shape of the page', () => {
@@ -333,19 +353,51 @@ describe('settings', () => {
 		).toEqual(DEFAULT_COMIC_SETTINGS);
 		expect(
 			normalizeComicSettings({ mode: 'webtoon', fit: 'width', direction: 'rtl', coverAlone: false })
-		).toEqual({ mode: 'webtoon', fit: 'width', direction: 'rtl', coverAlone: false });
+		).toEqual({
+			...DEFAULT_COMIC_SETTINGS,
+			mode: 'webtoon',
+			fit: 'width',
+			direction: 'rtl',
+			coverAlone: false
+		});
+		expect(normalizeComicSettings({ brightness: 900, warmth: -3, grey: 1 })).toEqual({
+			...DEFAULT_COMIC_SETTINGS,
+			brightness: 150,
+			warmth: 0
+		});
 	});
 
-	it('remembers settings per series, falling back to the ones used last', () => {
+	const a = { ...DEFAULT_COMIC_SETTINGS, direction: 'rtl' as const, mode: 'double' as const };
+	const b = { ...DEFAULT_COMIC_SETTINGS, fit: 'width' as const, cutMargins: true };
+
+	it('remembers settings per series, and gives the others the default for all comics', () => {
 		const storage = memory();
-		const a = { ...DEFAULT_COMIC_SETTINGS, direction: 'rtl' as const, mode: 'double' as const };
-		const b = { ...DEFAULT_COMIC_SETTINGS, fit: 'width' as const };
 		saveComicSettings(storage, settingsScope(1, 10), a);
 		saveComicSettings(storage, settingsScope(2, 20), b);
 		expect(loadComicSettings(storage, 'series:10')).toEqual(a);
 		expect(loadComicSettings(storage, 'series:20')).toEqual(b);
-		// a series never opened gets what was used last
+		expect(loadComicSettings(storage, 'series:30')).toEqual(DEFAULT_COMIC_SETTINGS);
+		saveDefaultComicSettings(storage, b);
 		expect(loadComicSettings(storage, 'series:30')).toEqual(b);
+		expect(loadComicSettings(storage, 'series:10')).toEqual(a);
+		// what is changed later for a series does not become the default
+		saveComicSettings(storage, 'series:40', a);
+		expect(loadComicSettings(storage, 'series:30')).toEqual(b);
+	});
+
+	it('keeps what was used last before there was a default as the default', () => {
+		const storage = memory({ 'moreader.comic.settings': JSON.stringify({ last: b, scopes: {} }) });
+		expect(loadComicSettings(storage, 'series:1')).toEqual(b);
+		saveComicSettings(storage, 'series:1', a);
+		expect(loadComicSettings(storage, 'series:2')).toEqual(b);
+	});
+
+	it('lets a book that says how it is read keep that under the default', () => {
+		const storage = memory();
+		saveDefaultComicSettings(storage, a);
+		expect(loadComicSettings(storage, 'series:1', null).direction).toBe('rtl');
+		expect(loadComicSettings(storage, 'series:1', 'ltr')).toEqual({ ...a, direction: 'auto' });
+		expect(loadComicSettings(storage, 'series:1', 'webtoon').mode).toBe('auto');
 	});
 
 	it('uses the work when it has no series', () => {
@@ -377,7 +429,8 @@ describe('settings', () => {
 	it('does not read a prototype key as a scope', () => {
 		const storage = memory();
 		saveComicSettings(storage, 'series:1', { ...DEFAULT_COMIC_SETTINGS, fit: 'width' });
-		expect(loadComicSettings(storage, 'constructor').fit).toBe('width'); // the last used, not a prototype
+		// not something inherited from the prototype
+		expect(loadComicSettings(storage, 'constructor')).toEqual(DEFAULT_COMIC_SETTINGS);
 	});
 
 	it('forgets the oldest scopes beyond 200', () => {

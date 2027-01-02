@@ -78,7 +78,12 @@ The defaults assume a home NAS that you and your family reach over Tailscale
 
 **Update:** read what changed, snapshot the config dataset, raise the version in compose.yaml and
 redeploy. **Roll back:** put the old version back; if the newer one migrated the database, restore the
-snapshot too (an older server does not open a newer database).
+snapshot too (an older server does not open a newer database). A restored database knows nothing of what came
+after the snapshot. The server notices when the Android app syncs, and the app asks once whether to send back
+the reviews, reads, highlights, shelves and places that it still has
+([ADR 0038](docs/adr/0038-a-restored-database.md)). What was written in the browser since the snapshot and never reached
+a phone is gone, and so is what is on a phone that signed in after it: that one is signed out. Sign-ins revoked since
+the snapshot work again: use "Sign out everywhere".
 
 **What the container may do:** run as an unprivileged user with no capabilities and no way to gain
 privileges, write to `/config` and a small in-memory `/tmp` and nowhere else, use at most 1 GiB of
@@ -109,11 +114,14 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_SMTP_SECURITY` | `starttls` (`tls` on port 465) | `starttls`, `tls` (from the first byte) or `none` (a relay on your own network only). |
 | `MOREADER_SEND_MAX_MB` | `50` | The biggest file that may be mailed to an e-reader (1 to 1024). |
 | `MOREADER_PAGE_CACHE_MB` | `2048` | Disk the cache of comic pages (`<config>/cache/pages`) may use. Also the biggest 7z or RAR comic, unpacked, that can be read (see [Memory and limits](#memory-and-limits)). |
+| `MOREADER_WATCH` | on | The library folders are watched and a library is scanned soon after its files change. Set to `0`, `false` or `off` to turn it off. See [Scanning](#scanning). |
 | `MOREADER_FULL_RESCAN` | off | Set to `1` to make the startup scan read every file again, not only new and changed ones. See [Scanning](#scanning). |
 | `MOREADER_PDF_MAX_MB` | `64` | The biggest PDF loaded into memory for its title and page count. Of a bigger one only the end is read. |
 | `MOREADER_PARSE_TIMEOUT_SECS` | `60` | A file whose parser takes longer is set aside. |
 | `MOREADER_LIBRETRANSLATE_URL` | unset | Your own [LibreTranslate](#translation-optional) server, e.g. `http://libretranslate:5000`. Turns on translation in the web reader. |
 | `MOREADER_LIBRETRANSLATE_KEY` | unset | Its API key, if it asks for one. |
+| `MOREADER_ALIGN_THREADS` | half the cores, at most `4` | Threads [Follow the voice](#follow-the-voice) uses while it aligns a book. |
+| `MOREADER_ALIGN_MEMORY_MB` | `600` | The most memory it may take then, beside the server's. |
 | `RUST_LOG` | `info` | Log level |
 
 ## Memory and limits
@@ -230,9 +238,21 @@ ratings and progress.
 
 - **At startup** every library is scanned, after `MOREADER_LIBRARIES` has been applied. The web UI
   and API are available while it runs; books appear as they are found.
+- **Watching:** the server watches the library folders (inotify) and scans a library when its files
+  have been quiet for 30 seconds, after 10 minutes of steady changes anyway. A book you copy in shows
+  up after about a minute. Hidden files and folders, reads, and what the server moves itself ask for
+  no scan. `MOREADER_WATCH=0` turns it off.
+  - **Network shares:** what *other machines* write to an NFS or SMB share is not reported to the
+    server. Only changes made on the machine the server runs on are seen; the rest waits for the
+    rescan. When the server has the disks and shares them out itself (an SMB or NFS share of the
+    NAS it runs on), what other machines write there arrives through the local file system and is
+    seen.
+  - **inotify limits:** each folder takes one watch. When the host has none left
+    (`sysctl fs.inotify.max_user_watches`), the log says so once, the library is scanned by the rescan
+    only, and watching is tried again every 10 minutes. The same goes for a folder that is gone or not
+    mounted.
 - **Rescan:** every `MOREADER_RESCAN_MINUTES` minutes (default 360, that is every 6 hours; `0`
-  turns it off). The folders are not watched, so a book you add shows up at the next rescan, or
-  at once if an admin asks for a scan.
+  turns it off). It finds what watching cannot, so leave it on. An admin can also ask for a scan.
 - **On request:** `POST /api/v1/libraries/{id}/scan` (admin) answers `202` and scans in the
   background; `GET /api/v1/libraries/{id}/scan` (admin) reports `state` (`idle`, `queued` or
   `running`), when the last scan started and finished, what it found (`last_summary`: new works,
@@ -247,8 +267,8 @@ ratings and progress.
   too: one death may be the machine's fault. Scans skip these files; the admin screen lists them
   with a *Retry* button (`POST /api/v1/quarantine/{id}/retry`,
   [ADR 0017](docs/adr/0017-parser-isolation.md)).
-- **A file modified in the last minute is skipped** (a copy may still be in progress) and picked
-  up by the next scan. Whatever the server stored for files or folders it could not read, or chose
+- **A file modified in the last minute is skipped** (a copy may still be in progress). With
+  watching on, the library is scanned again a minute later; else the next scan picks it up. Whatever the server stored for files or folders it could not read, or chose
   not to read (a symlinked folder, nesting deeper than 32 levels), is left exactly as it was.
 - **Missing files** (moved out of the library, or the share is not mounted) are marked missing, not
   deleted. If the library folder itself cannot be read, the scan fails (`last_error`) and nothing
@@ -312,6 +332,12 @@ say. Titles and authors of your books are sent to those services (no other data,
   title is sent; `MOREADER_ANILIST=0` turns it off.
 - An **ISBN or ASIN** found in the file is looked up first. Otherwise a title and author search
   runs across the providers and every candidate gets a score (0 to 1).
+- For an **audiobook** the length counts too: an edition within 1 minute (or 1%) of yours scores
+  higher when title and author match, and one more than 10 minutes (and 5%) away, such as an abridged
+  edition, is never applied by itself.
+- **Chapters:** an audiobook whose files have no chapters (or only one per file without a real name)
+  gets those of [Audnexus](https://api.audnex.us) by its ASIN, when the lengths are within 2%. Only the
+  ASIN is sent. Nothing is written to your files.
 - A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`
   (default 0.85) and it is clearly ahead (0.05) of the best *different* book. Otherwise the best
   candidates are stored and the book **needs review**: admins, and users who may identify books, see
@@ -334,6 +360,32 @@ say. Titles and authors of your books are sent to those services (no other data,
 - If a provider is down or rate limits us, the book is tried again later (5 minutes, then twice as
   long each time, at most a day) and needs review after 6 failures. What is left to do is in
   the database, so a restart resumes where it stopped.
+
+## Follow the voice
+
+For a book you have both as an EPUB and as an audiobook, in English or Portuguese, an admin can
+lay the text over the recording sentence by sentence: **Follow the voice…** in the book's gear.
+The reader can then play the audiobook from the page on screen and mark what is being read, and
+the two formats know each other's place to the sentence
+([ADR 0040](docs/adr/0040-ebook-and-audiobook-in-step.md)).
+
+- It needs the **voice model** of the language, installed once from the same dialog: 76 MB, from
+  Hugging Face, checked before it is used, kept in `<config>/voice-models/`.
+- One book is aligned at a time, at low priority, in a process of its own: minutes for a long book
+  on four cores, at most 600 MB of memory (`MOREADER_ALIGN_MEMORY_MB`). After a restart it starts
+  that book again.
+- A result with less than 80 % of the sentences found is not used until you say so. When the ebook
+  or the audio file changes, it has to be done again. Removing it costs nothing but that time.
+- Only times are kept, in the database. No book or recording is written to.
+- MP3, FLAC and AAC-LC (M4A, M4B) can be read. HE-AAC announced as such, Opus and Ogg cannot, and
+  the job says so.
+
+The models are **NVIDIA QuartzNet 15x5** (NeMo), exported to ONNX by OpenVoiceOS, both
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/):
+[English](https://huggingface.co/OpenVoiceOS-Model-Exports/stt_en_quartznet15x5_onnx) with weights
+by NVIDIA, and
+[Brazilian Portuguese](https://huggingface.co/OpenVoiceOS-Model-Exports/dominguesm-stt_pt_quartznet15x5_ctc_small_onnx)
+with weights by dominguesm.
 
 ## Highlights, bookmarks and their export
 
@@ -441,6 +493,21 @@ All of this is **per user** and never touches the library folders.
 - Folders, hidden works and bookmarks are in the `GET /api/v1/me/changes` feed (with tombstones for
   deletions) for the Android app's sync.
 
+## Your history from Goodreads or StoryGraph
+**Journal → ⋯ (More) → Import…**, in the web client and the app (the app needs a connection). Get the file first:
+
+- **Goodreads** (website): *My Books* → *Import and export* (left column) → *Export Library*, then download
+  `goodreads_library_export.csv`.
+- **StoryGraph** (website): click your picture → *Manage account* → *Export StoryGraph library* → *Generate
+  export*, then download the file.
+
+You see what was understood before anything is written: how many books are in your library, how many are not, and
+the lines that cannot be read. Dates, stars, reviews, status and shelves come over (reviews, shelves and the
+want-to-read list can each be left out); Goodreads' private notes do not. Books that are not in the library go into
+your Journal only, and move to the library's book when one arrives. Nothing you have is overwritten, the same file
+twice adds nothing, and an import can be taken back for 30 days (what you changed since stays). The file is at
+most 10 MB and 20,000 lines; the server does not keep it and asks no provider about it.
+
 ## Who may see what (admins)
 
 An admin can limit each user (`PATCH /api/v1/users/{id}`, the *Users* screen):
@@ -456,6 +523,9 @@ An admin can limit each user (`PATCH /api/v1/users/{id}`, the *Users* screen):
   mapped; see `server/crates/domain/src/age.rs`); an EPUB with no rating counts as unrated. A rating
   text that cannot be mapped (`Spicy`) is **never** shown to a user with a limit, whatever
   `allow_unrated` says, and the server logs it (`unknown age rating`) so you can see the spelling.
+- A database restored from an older copy sets `restored` in `/me/changes` for a device that synced in the time that was
+  lost, and such a device's writes are refused (`412 restored`, by its header `moreader-synced`) until it has taken that
+  over (ADR 0038).
 - A change of someone's access sets `resync: true` in their sync feeds (`/me/changes`, `/progress`)
   so that their apps drop what they hold and fetch it again.
 - Admins always see everything. The change applies from the user's next request.
@@ -512,10 +582,25 @@ support as the REST file route), because apps cannot use `/api`. OPDS 2.0 (JSON)
 username and the MD5 of the password in `x-auth-user`/`x-auth-key`; the server stores a hash of
 that for each app password. *Register* is refused (403, with a hint): accounts are made in
 moreader. KOReader names a book by a hash of the file; with the default *Binary* matching
-method that is its partial MD5, which moreader computes for EPUB and PDF files (lazily, when
-`GET /api/v1/koreader/progress` asks) so each position can be linked to the book it belongs to.
-Linking it to the web reader's own progress is not done yet. The *Filename* matching method
-works for syncing between KOReader devices but cannot be linked to a book.
+method that is its partial MD5, which moreader computes for EPUB and PDF files (lazily) so that a
+position can be linked to the book it belongs to. The *Filename* matching method works for syncing
+between KOReader devices but cannot be linked to a book.
+
+**Positions go both ways** between KOReader and the web reader and the app
+([ADR 0011](docs/adr/0011-app-passwords-opds-kosync.md)):
+
+- **EPUB:** KOReader's exact place is turned into ours, and the web and the app open there. The other
+  way, KOReader is offered the place you reached on the web or in the app and jumps to it. The web
+  reader's place is exact; the app's is a share of the chapter, so KOReader may open a page off.
+- When a place cannot be told (a book that is not well formed, a MOBI or FB2), only the percentage
+  goes from KOReader to moreader, and KOReader keeps its own position.
+- **PDF:** the page, both ways.
+- A push from KOReader never moves your place backwards over one another device wrote.
+
+In KOReader, *Progress sync → Automatically keep documents in sync* makes it push and pull by itself;
+otherwise use *Push progress from this device* and *Pull progress from other devices*. Pulling asks
+before it jumps forward, and by default ignores a position older than your last page turn
+(*Sync behavior*).
 
 OPDS and KOReader follow the same rules as the web: books you hid are not listed, and books you may
 not access are neither listed nor downloadable (the feeds have no folder view).

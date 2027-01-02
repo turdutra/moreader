@@ -207,7 +207,7 @@ class Reader2UiTest {
         var text by mutableStateOf("bucket")
         rule.setContent {
             val app = lookup()
-            val short = SelectionLookup(app.canTranslate, { words, _ -> words.split(" ").size <= 3 }, app.panel)
+            val short = SelectionLookup(app.canTranslate, { words, _ -> words.split(" ").size <= 3 }, panel = app.panel)
             SelectionPanel(selection(text), "en", onHighlight = null, onNote = null, onClose = {}, lookup = short)
         }
         rule.onNodeWithTag(SelectionTags.LOOKUP).assertIsDisplayed()

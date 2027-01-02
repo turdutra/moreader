@@ -142,6 +142,9 @@ enum class GearEntry {
     /** Search the providers and apply a result (ADR 0022). */
     Identify,
 
+    /** Prepare the book for "Listen" in the ebook reader (ADR 0040, level 2). */
+    FollowVoice,
+
     /** The admin tools live in the web client. */
     OpenInBrowser,
 
@@ -165,6 +168,7 @@ fun gearSections(
     delete: Boolean = false,
     /** With shelves (ADR 0036) they are on the page itself. */
     shelved: Boolean = false,
+    followVoice: Boolean = false,
 ): GearSections {
     val mine =
         buildList {
@@ -179,6 +183,7 @@ fun gearSections(
         }
     val tools =
         buildList {
+            if (followVoice) add(GearEntry.FollowVoice)
             if (admin) add(GearEntry.OpenInBrowser)
             if (delete) add(GearEntry.Delete)
         }

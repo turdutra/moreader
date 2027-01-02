@@ -20,22 +20,29 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.BookNote
+import app.moreader.feature.reader.OwnFont
 import app.moreader.feature.reader.R
 import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderError
 import app.moreader.feature.reader.ReaderPalette
 import app.moreader.feature.reader.ReaderSession
+import app.moreader.feature.reader.Screen
 import app.moreader.feature.reader.foliateHint
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.SearchHit
 import app.moreader.feature.reader.marks.SearchState
+import app.moreader.feature.reader.picture.BookPictures
+import app.moreader.feature.reader.picture.TappedPicture
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.speech.AndroidVoicebox
 import app.moreader.feature.reader.speech.SentenceSource
 import app.moreader.feature.reader.speech.SentenceSpeech
 import app.moreader.feature.reader.speech.SpokenSentence
 import app.moreader.marks.markDrawn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
@@ -67,12 +74,17 @@ internal fun FoliateReaderHost(
     session: ReaderSession,
     onPosition: (BookPosition) -> Unit,
     modifier: Modifier = Modifier,
+    ownFonts: List<OwnFont> = emptyList(),
+    /** A picture of the book was tapped. */
+    onPicture: (TappedPicture) -> Unit = {},
 ) {
     val context = LocalContext.current
     val unsafeNote = stringResource(R.string.reader_unsafe_section)
     val systemDark = isSystemInDarkTheme()
     val latestPrefs by rememberUpdatedState(prefs)
     val latestDark by rememberUpdatedState(systemDark)
+    val latestFonts by rememberUpdatedState(ownFonts)
+    val latestPicture by rememberUpdatedState(onPicture)
     val latestOnPosition by rememberUpdatedState(onPosition)
     var opened by remember(file) { mutableStateOf(false) }
     val holder = remember(file) { arrayOfNulls<ReaderWebView.Session>(1) }
@@ -107,14 +119,17 @@ internal fun FoliateReaderHost(
                     onEvent = { event ->
                         when (event) {
                             FoliateEvent.Ready -> {
+                                // What the page said is delivered later, also to a reader that was left meanwhile.
+                                val path = holder[0]?.bookPath ?: return@create
                                 run(
                                     FoliateCommands.open(
-                                        holder[0]!!.bookPath,
+                                        path,
                                         format.foliateHint(sourceName),
                                         start,
                                         latestPrefs,
                                         latestDark,
                                         unsafeNote = unsafeNote,
+                                        ownFonts = latestFonts,
                                     ),
                                 )
                             }
@@ -153,6 +168,11 @@ internal fun FoliateReaderHost(
                                         cfi = event.cfi,
                                     )
                                 session.position = position
+                                val screen =
+                                    event.sectionStart?.let { from ->
+                                        event.sectionEnd?.let { Screen.of(from, it, event.progression, event.screenSize) }
+                                    }
+                                session.showed(event.cfi ?: event.totalProgression.toString(), event.words, screen, event.scrolled)
                                 // The first position is where the book opened: nothing was read yet.
                                 if (first[0] == null) {
                                     first[0] = position
@@ -169,6 +189,16 @@ internal fun FoliateReaderHost(
                                 session.externalUrl = event.url
                             }
 
+                            is FoliateEvent.Link -> {
+                                val go = { run(FoliateCommands.goToHref(event.href)) }
+                                val jump = {
+                                    session.jump()
+                                    go()
+                                }
+                                session.followed(event.note?.let { BookNote(it, jump.takeUnless { event.hidden }) })
+                                if (event.note == null) go()
+                            }
+
                             is FoliateEvent.Failed -> {
                                 session.loading = false
                                 session.error = event.toReaderError()
@@ -180,6 +210,16 @@ internal fun FoliateReaderHost(
 
                             FoliateEvent.SelectionCleared -> {
                                 session.selection = null
+                            }
+
+                            is FoliateEvent.Picture -> {
+                                latestPicture(
+                                    TappedPicture(event.alt) {
+                                        withContext(Dispatchers.IO) {
+                                            BookPictures.find(file, format == BookFormat.Fb2, event.size, event.sha256)
+                                        }
+                                    },
+                                )
                             }
 
                             is FoliateEvent.MarkTapped -> {
@@ -210,6 +250,7 @@ internal fun FoliateReaderHost(
                     },
                     onExternalLink = { session.externalUrl = it },
                     onGone = { session.rendererGone(build) },
+                    ownFonts = { latestFonts },
                 )
             holder[0] = created
             created.webView.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -275,8 +316,8 @@ internal fun FoliateReaderHost(
         },
     )
 
-    LaunchedEffect(prefs, systemDark, opened) {
-        if (opened) run(FoliateCommands.apply(prefs, systemDark))
+    LaunchedEffect(prefs, systemDark, opened, ownFonts) {
+        if (opened) run(FoliateCommands.apply(prefs, systemDark, ownFonts))
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle

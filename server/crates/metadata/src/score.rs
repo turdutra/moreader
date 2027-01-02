@@ -2,7 +2,9 @@
 //!
 //! All functions here are pure. The score is in `0.0..=1.0`:
 //! - an exact ISBN or ASIN match is `1.0`;
-//! - otherwise `0.6 * title + 0.4 * author` (title only when the query has no author).
+//! - otherwise `0.6 * title + 0.4 * author` (title only when the query has no author);
+//! - for audiobooks, a length that agrees with ours adds to a title and author that both match
+//!   ([`Runtime`], ADR 0039).
 
 use strsim::normalized_levenshtein;
 
@@ -14,6 +16,52 @@ const TITLE_WEIGHT: f32 = 0.6;
 const AUTHOR_WEIGHT: f32 = 0.4;
 /// The candidate has no author at all: we cannot confirm, but it is not a contradiction either.
 const AUTHOR_UNKNOWN: f32 = 0.4;
+
+/// A length within this many seconds, or this share of the candidate's, fits.
+const FITS_SECS: f64 = 60.0;
+const FITS_SHARE: f64 = 0.01;
+/// A length further off than both of these is another edition (abridged, another narrator).
+const FAR_SECS: f64 = 600.0;
+const FAR_SHARE: f64 = 0.05;
+/// What a fitting length adds, and how alike title and author must be for it.
+const FITS_GAIN: f32 = 0.1;
+const FITS_NEEDS: f32 = 0.8;
+
+/// How the candidate's length compares with ours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Runtime {
+    Fits,
+    /// One of the two lengths is unknown, or they are neither close nor far apart.
+    Unknown,
+    Far,
+}
+
+/// Compare the length of the audiobook with the one the candidate gives.
+pub fn runtime(query: &Query, candidate: &Candidate) -> Runtime {
+    let (Some(ours), Some(theirs)) = (query.duration_secs, candidate.duration_secs) else {
+        return Runtime::Unknown;
+    };
+    if ours == 0 || theirs == 0 {
+        return Runtime::Unknown;
+    }
+    let (theirs, off) = (
+        f64::from(theirs),
+        (f64::from(ours) - f64::from(theirs)).abs(),
+    );
+    if off <= FITS_SECS.max(theirs * FITS_SHARE) {
+        Runtime::Fits
+    } else if off > FAR_SECS && off > theirs * FAR_SHARE {
+        Runtime::Far
+    } else {
+        Runtime::Unknown
+    }
+}
+
+/// Is this candidate never to be applied without asking, whatever its score? One with another
+/// length, unless the files name it by ISBN or ASIN.
+pub fn held_back(query: &Query, candidate: &Candidate) -> bool {
+    runtime(query, candidate) == Runtime::Far && !exact_id_match(query, candidate)
+}
 
 /// Score `candidate` against `query`, `0.0..=1.0`. Higher is better.
 pub fn score(query: &Query, candidate: &Candidate) -> f32 {
@@ -40,20 +88,31 @@ pub fn score(query: &Query, candidate: &Candidate) -> f32 {
         }
         None => None,
     };
-    let s = match author {
+    let mut s = match author {
         Some(a) => TITLE_WEIGHT * title + AUTHOR_WEIGHT * a,
         None => title,
     };
+    // Only together with a title and an author that match: never by itself.
+    if title >= FITS_NEEDS
+        && author.is_some_and(|a| a >= FITS_NEEDS)
+        && runtime(query, candidate) == Runtime::Fits
+    {
+        s += FITS_GAIN;
+    }
     s.clamp(0.0, 1.0)
 }
 
-/// Rank candidates best-first (stable for equal scores). Returns `(score, candidate)`.
+/// Rank candidates best-first: by score, then those whose length fits (stable beyond that).
+/// Returns `(score, candidate)`.
 pub fn rank(query: &Query, candidates: Vec<Candidate>) -> Vec<(f32, Candidate)> {
     let mut v: Vec<(f32, Candidate)> = candidates
         .into_iter()
         .map(|c| (score(query, &c), c))
         .collect();
-    v.sort_by(|a, b| b.0.total_cmp(&a.0));
+    v.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| runtime(query, &a.1).cmp(&runtime(query, &b.1)))
+    });
     v
 }
 
@@ -424,6 +483,121 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn listened(title: &str, author: &str, secs: u32) -> Query {
+        Query {
+            duration_secs: Some(secs),
+            kind: Kind::Audiobook,
+            ..q(title, Some(author))
+        }
+    }
+
+    fn edition(id: &str, title: &str, author: &str, secs: u32) -> Candidate {
+        Candidate {
+            external_id: id.into(),
+            duration_secs: Some(secs),
+            ..cand(title, &[author])
+        }
+    }
+
+    const HOUR: u32 = 3600;
+
+    #[test]
+    fn a_length_within_a_minute_or_a_percent_fits_and_one_far_off_does_not() {
+        // Pride and Prejudice, about 11 h 35 min.
+        let full = 11 * HOUR + 35 * 60;
+        let c = edition("a", "Pride and Prejudice", "Jane Austen", full);
+        let of = |secs| runtime(&listened("Pride and Prejudice", "Jane Austen", secs), &c);
+        assert_eq!(of(full + 60), Runtime::Fits);
+        assert_eq!(of(full - 417), Runtime::Fits, "1%");
+        assert_eq!(of(full - 419), Runtime::Unknown);
+        assert_eq!(of(full - 34 * 60), Runtime::Unknown, "under 5%");
+        assert_eq!(of(full - 36 * 60), Runtime::Far);
+        // A short story: 9 minutes are 20%, but not more than 10 minutes.
+        let short = edition("b", "The Raven", "Poe", 45 * 60);
+        assert_eq!(
+            runtime(&listened("The Raven", "Poe", 36 * 60), &short),
+            Runtime::Unknown
+        );
+        let mut unknown = c.clone();
+        unknown.duration_secs = None;
+        assert_eq!(
+            runtime(&listened("x", "y", full), &unknown),
+            Runtime::Unknown
+        );
+        assert_eq!(
+            runtime(&q("x", None), &c),
+            Runtime::Unknown,
+            "our length is unknown"
+        );
+    }
+
+    #[test]
+    fn a_fitting_length_lifts_a_title_and_author_match_but_never_alone() {
+        let secs = 10 * HOUR + 52 * 60;
+        // A name and a title that are close, not sure.
+        let query = listened("Mansfeld Prk", "Joan Austin", secs);
+        let mut c = edition("a", "Mansfield Park", "Jane Austen", secs + 20);
+        let with = score(&query, &c);
+        c.duration_secs = None;
+        let without = score(&query, &c);
+        assert!(
+            (with - (without + 0.1).min(1.0)).abs() < 1e-6,
+            "{without} {with}"
+        );
+        assert!(without < 0.85 && with >= 0.85, "{without} {with}");
+        // The same length says nothing about another author, another title, or no author.
+        for (title, author) in [
+            ("The Hobbit", "Peggy Ann Hall"),
+            ("The Silmarillion", "J. R. R. Tolkien"),
+        ] {
+            let query = listened("The Hobbit", "J. R. R. Tolkien", secs);
+            let mut other = edition("b", title, author, secs);
+            let timed = score(&query, &other);
+            other.duration_secs = None;
+            assert_eq!(timed, score(&query, &other), "{title} {author}");
+        }
+        let nameless = Query {
+            author: None,
+            ..listened("The Hobit", "", secs)
+        };
+        let mut c = edition("c", "The Hobbit", "J. R. R. Tolkien", secs);
+        let timed = score(&nameless, &c);
+        c.duration_secs = None;
+        assert_eq!(timed, score(&nameless, &c));
+    }
+
+    #[test]
+    fn two_narrators_and_an_abridged_edition_are_told_apart_by_length() {
+        // The files are 12 h 7 min long.
+        let query = listened("Emma", "Jane Austen", 12 * HOUR + 7 * 60);
+        let ranked = rank(
+            &query,
+            vec![
+                edition("abridged", "Emma", "Jane Austen", 3 * HOUR + 2 * 60),
+                edition("slower-reader", "Emma", "Jane Austen", 16 * HOUR + 38 * 60),
+                edition("ours", "Emma", "Jane Austen", 12 * HOUR + 8 * 60),
+            ],
+        );
+        let ids: Vec<&str> = ranked.iter().map(|(_, c)| c.external_id.as_str()).collect();
+        assert_eq!(ids, ["ours", "abridged", "slower-reader"]);
+        assert!(!held_back(&query, &ranked[0].1));
+        assert!(held_back(&query, &ranked[1].1) && held_back(&query, &ranked[2].1));
+        // Identify still shows them all with their score.
+        assert!(ranked[1].0 > 0.99);
+    }
+
+    #[test]
+    fn an_exact_asin_is_applied_whatever_its_length() {
+        let query = Query {
+            asin: Some("B00FQRCM9O".into()),
+            ..listened("Emma", "Jane Austen", 2 * HOUR)
+        };
+        let mut c = edition("B00FQRCM9O", "Emma", "Jane Austen", 12 * HOUR);
+        c.asin = Some("B00FQRCM9O".into());
+        assert_eq!(runtime(&query, &c), Runtime::Far);
+        assert!(!held_back(&query, &c));
     }
 
     #[test]

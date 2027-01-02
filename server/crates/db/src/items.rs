@@ -636,6 +636,53 @@ pub async fn forget_stats(db: &Db, library_id: i64, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// SQL: no file of library `?1` has one of the paths `?2` (a JSON list) or is under `?3` (a folder
+/// went). `0` is the character after `/`. Asked for up to 200 paths in a row, so from the index.
+const NOTHING_AT: &str = "SELECT NOT EXISTS (SELECT 1 FROM item_files
+         WHERE library_id = ?1 AND missing_since IS NULL
+           AND path IN (SELECT value FROM json_each(?2)))
+     AND NOT EXISTS (SELECT 1 FROM item_files
+         WHERE library_id = ?1 AND missing_since IS NULL
+           AND path > ?3 || '/' AND path < ?3 || '0')";
+
+/// Does the database agree with what is at `path` (relative to the library root) already, so that
+/// a scan would find nothing new there? With `stat` (`size, mtime_ns, inode` of a file that is
+/// there): a file stored like that. Without (nothing is there): no file at or under it.
+pub async fn agrees_with_disk(
+    db: &Db,
+    library_id: i64,
+    path: &str,
+    stat: Option<(i64, i64, i64)>,
+) -> Result<bool> {
+    let agrees = match stat {
+        Some((size, mtime_ns, inode)) => {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM item_files WHERE library_id = ? AND path = ?
+                     AND missing_since IS NULL AND size = ? AND mtime_ns = ? AND inode = ?)",
+            )
+            .bind(library_id)
+            .bind(path)
+            .bind(size)
+            .bind(mtime_ns)
+            .bind(inode)
+            .fetch_one(db.pool())
+            .await?
+        }
+        None => {
+            // It, and the folders above it (a picture left a folder of images).
+            let above = path.match_indices('/').map(|(at, _)| &path[..at]);
+            let named: Vec<&str> = above.chain([path]).collect();
+            sqlx::query_scalar(NOTHING_AT)
+                .bind(library_id)
+                .bind(serde_json::to_string(&named).unwrap_or_else(|_| "[]".to_owned()))
+                .bind(path)
+                .fetch_one(db.pool())
+                .await?
+        }
+    };
+    Ok(agrees)
+}
+
 /// Record the page count of an item that was read again (a comic that gained a page). Does
 /// nothing, and leaves `updated_at` alone, when the count is the same.
 pub async fn set_pages(db: &Db, item_id: i64, pages: i64, now: i64) -> Result<()> {
@@ -645,6 +692,20 @@ pub async fn set_pages(db: &Db, item_id: i64, pages: i64, now: i64) -> Result<()
         .bind(item_id)
         .execute(db.pool())
         .await?;
+    Ok(())
+}
+
+/// The length of an audiobook, when its files changed it.
+pub async fn set_duration(db: &Db, item_id: i64, seconds: f64, now: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE items SET duration_s = ?1, updated_at = ?2
+         WHERE id = ?3 AND (duration_s IS NULL OR abs(duration_s - ?1) > 0.01)",
+    )
+    .bind(seconds)
+    .bind(now)
+    .bind(item_id)
+    .execute(db.pool())
+    .await?;
     Ok(())
 }
 
@@ -678,10 +739,14 @@ pub struct Chapter {
     pub href: Option<String>,
 }
 
-/// The chapters of an item in order.
+/// The chapters of an item in order: those fetched for it (ADR 0039) when there are any, else
+/// those of its files.
 pub async fn chapters(db: &Db, item_id: i64) -> Result<Vec<Chapter>> {
     let rows = sqlx::query_as(
-        "SELECT position, title, start_s, href FROM chapters WHERE item_id = ? ORDER BY position",
+        "SELECT position, title, start_s, href FROM chapters
+         WHERE item_id = ?1 AND (source = 'audnexus' OR NOT EXISTS
+             (SELECT 1 FROM chapters f WHERE f.item_id = ?1 AND f.source = 'audnexus'))
+         ORDER BY position",
     )
     .bind(item_id)
     .fetch_all(db.pool())
@@ -801,4 +866,63 @@ pub(crate) async fn purge_items(
     .await?
     .rows_affected();
     Ok(Purged { items, works })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::plan_tests::plan;
+
+    /// The watcher asks this for each of up to 200 paths that are gone: going through the files of
+    /// the library for each took seconds.
+    #[tokio::test]
+    async fn what_is_at_a_path_that_is_gone_is_looked_up_in_the_index() {
+        let db = Db::open_in_memory().await.unwrap();
+        let steps = plan(&db, NOTHING_AT).await;
+        let files: Vec<&str> = steps
+            .iter()
+            .map(|s| s.what.as_str())
+            .filter(|s| s.contains("item_files"))
+            .collect();
+        assert_eq!(files.len(), 2, "{steps:#?}");
+        assert!(
+            files.iter().all(|s| s.contains("library_id=? AND path")),
+            "{steps:#?}"
+        );
+
+        for sql in [
+            "INSERT INTO libraries (id, name, root) VALUES (1, 'a', '/a'), (2, 'b', '/b')",
+            "INSERT INTO works (id, title, title_key, sort_title) VALUES (1, 'a', 'a', 'a')",
+            "INSERT INTO items (id, library_id, work_id, kind, root_path) VALUES (1, 1, 1, 'epub', 'x')",
+            "INSERT INTO item_files (item_id, library_id, path, fingerprint, size, missing_since)
+             VALUES (1, 1, 'Author/Book/1.mp3', 'a', 1, NULL), (1, 1, 'Comic', 'b', 1, NULL),
+                    (1, 1, 'Gone/1.mp3', 'c', 1, 5)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let agrees =
+            async |library, path| agrees_with_disk(&db, library, path, None).await.unwrap();
+        for news in [
+            "Author/Book/1.mp3",
+            "Author/Book",
+            "Author",
+            // A picture of a folder that is a comic.
+            "Comic/3.png",
+            "Comic",
+        ] {
+            assert!(!agrees(1, news).await, "{news}");
+            assert!(agrees(2, news).await, "another library: {news}");
+        }
+        for known in [
+            "Author/Book/1.mp3.part",
+            "Author/Boo",
+            "Author/Book 2",
+            "Comic 2/3.png",
+            "Gone/1.mp3",
+            "Gone",
+            "%",
+        ] {
+            assert!(agrees(1, known).await, "{known}");
+        }
+    }
 }

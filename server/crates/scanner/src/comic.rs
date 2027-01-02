@@ -12,8 +12,9 @@ use std::path::Path;
 
 #[cfg(test)]
 use domain::ReadingDirection;
+use domain::repeated::{Content, noted};
 
-use crate::archive::{ComicArchive, image_mime, is_page_name};
+use crate::archive::{ComicArchive, Page, image_mime, is_page_name};
 use crate::comicinfo::{self, ComicInfo};
 use crate::comicname::{self, ComicName, FolderRole};
 use crate::fingerprint::CHUNK;
@@ -24,16 +25,50 @@ use crate::util::natural_cmp;
 /// What was read from a comic archive.
 #[derive(Debug)]
 pub struct ArchiveRead {
+    /// The kind of image the cover page is; `None` when no page can be the cover. Its bytes are read
+    /// when they are wanted ([`read_archive_cover`]).
+    pub cover: Option<String>,
+    /// The checksums of the first and last pages (ADR 0039 slice 13).
+    pub marks: Vec<(u32, Content)>,
     pub info: Option<ComicInfo>,
     /// A problem with `ComicInfo.xml` (the archive is still a comic).
     pub info_error: Option<String>,
     pub page_count: u32,
-    pub cover: Option<CoverImage>,
 }
 
-/// Open the archive at `path`, count its pages, parse `ComicInfo.xml` and read the cover page.
+/// Open the archive at `path`: its directory, and `ComicInfo.xml` parsed. No page is read.
 /// An error when the file is not a readable archive of a known format, or has no images.
 pub fn read_archive(path: &Path) -> Result<ArchiveRead, String> {
+    let (archive, info, info_error) = open_archive(path)?;
+    let pages = archive.pages();
+    Ok(ArchiveRead {
+        cover: cover_pages(&archive, info.as_ref())
+            .into_iter()
+            .find_map(|index| cover_mime(&pages[index]))
+            .map(str::to_owned),
+        marks: noted(pages.iter().map(|page| {
+            page.crc32.map(|crc32| Content {
+                crc32,
+                size: page.size,
+            })
+        })),
+        info,
+        info_error,
+        page_count: u32::try_from(pages.len()).unwrap_or(u32::MAX),
+    })
+}
+
+/// The cover of the archive at `path`: the page `ComicInfo.xml` calls so, else the first one.
+pub fn read_archive_cover(path: &Path) -> Result<Option<CoverImage>, String> {
+    let (mut archive, info, _) = open_archive(path)?;
+    Ok(cover_pages(&archive, info.as_ref())
+        .into_iter()
+        .find_map(|index| read_cover(&mut archive, index)))
+}
+
+type Opened = (ComicArchive, Option<ComicInfo>, Option<String>);
+
+fn open_archive(path: &Path) -> Result<Opened, String> {
     let file = File::open(path).map_err(|e| format!("cannot open the file: {e}"))?;
     let mut archive = ComicArchive::open(file)?
         .ok_or("not a zip, tar, 7z or RAR archive (the file name says it is a comic)")?;
@@ -45,32 +80,25 @@ pub fn read_archive(path: &Path) -> Result<ArchiveRead, String> {
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
     };
-    let page_count = archive.pages().len();
-    let cover_index = info
-        .as_ref()
+    Ok((archive, info, info_error))
+}
+
+/// The pages that may be the cover, the first choice first: when the designated page is unreadable
+/// or too big, the first page may still do.
+fn cover_pages(archive: &ComicArchive, info: Option<&ComicInfo>) -> Vec<usize> {
+    let designated = info
         .and_then(|i| i.cover_page)
-        .filter(|&i| i < page_count)
-        .unwrap_or(0);
-    let cover = read_cover(&mut archive, cover_index).or_else(|| {
-        // The designated page was unreadable or too big: the first page may still do.
-        (cover_index != 0)
-            .then(|| read_cover(&mut archive, 0))
-            .flatten()
-    });
-    Ok(ArchiveRead {
-        info,
-        info_error,
-        page_count: u32::try_from(page_count).unwrap_or(u32::MAX),
-        cover,
-    })
+        .filter(|&i| i != 0 && i < archive.pages().len());
+    designated.into_iter().chain([0]).collect()
+}
+
+/// The MIME type of a page that can be a cover.
+fn cover_mime(page: &Page) -> Option<&'static str> {
+    image_mime(&page.name).filter(|_| page.size > 0 && page.size <= MAX_COVER_BYTES)
 }
 
 fn read_cover(archive: &mut ComicArchive, index: usize) -> Option<CoverImage> {
-    let page = archive.pages().get(index)?;
-    let mime = image_mime(&page.name)?;
-    if page.size > MAX_COVER_BYTES {
-        return None;
-    }
+    let mime = cover_mime(archive.pages().get(index)?)?;
     let bytes = archive.read_page(index).ok()?;
     (!bytes.is_empty() && bytes.len() as u64 <= MAX_COVER_BYTES).then(|| CoverImage {
         mime: mime.to_owned(),
@@ -254,12 +282,25 @@ pub fn number_text(n: f64) -> String {
     }
 }
 
+/// A number, or the range it starts (`1–3`).
+pub fn range_text(first: f64, end: Option<f64>) -> String {
+    match end {
+        Some(end) => format!("{}–{}", number_text(first), number_text(end)),
+        None => number_text(first),
+    }
+}
+
 /// `Series - Vol. 1 Ch. 3` and its parts.
-fn label(series: &str, volume: Option<f64>, chapter: Option<f64>) -> Option<String> {
+fn label(
+    series: &str,
+    volume: Option<(f64, Option<f64>)>,
+    chapter: Option<(f64, Option<f64>)>,
+) -> Option<String> {
+    let text = |(first, end)| range_text(first, end);
     let part = match (volume, chapter) {
-        (Some(v), Some(c)) => format!("Vol. {} Ch. {}", number_text(v), number_text(c)),
-        (Some(v), None) => format!("Vol. {}", number_text(v)),
-        (None, Some(c)) => format!("Ch. {}", number_text(c)),
+        (Some(v), Some(c)) => format!("Vol. {} Ch. {}", text(v), text(c)),
+        (Some(v), None) => format!("Vol. {}", text(v)),
+        (None, Some(c)) => format!("Ch. {}", text(c)),
         (None, None) => return None,
     };
     Some(format!("{series} - {part}"))
@@ -294,6 +335,9 @@ pub fn metadata(info: Option<&ComicInfo>, ctx: &NameContext, page_count: Option<
     let info_chapter = info_number.filter(|_| !number_is_volume);
     let volume = info_volume.or(name_volume).or(ctx.folder_volume);
     let chapter = info_chapter.or(name_chapter).or(ctx.folder_chapter);
+    // The end of a range goes with its start: a ComicInfo that says otherwise drops it.
+    let volume_end = name.volume_end.filter(|_| volume == name_volume);
+    let chapter_end = name.chapter_end.filter(|_| chapter == name_chapter);
 
     let info_title = info.and_then(|i| i.title.clone());
     let mut m = Metadata {
@@ -302,7 +346,9 @@ pub fn metadata(info: Option<&ComicInfo>, ctx: &NameContext, page_count: Option<
     };
     match &series {
         Some(series) => {
-            m.title = label(series, volume, chapter).or_else(|| {
+            let volumes = volume.map(|v| (v, volume_end));
+            let chapters = chapter.map(|c| (c, chapter_end));
+            m.title = label(series, volumes, chapters).or_else(|| {
                 // A special or one-shot of a series: its own title, else the series name.
                 info_title
                     .clone()
@@ -333,6 +379,9 @@ pub fn metadata(info: Option<&ComicInfo>, ctx: &NameContext, page_count: Option<
     let comic = ComicMeta {
         volume,
         chapter,
+        volume_end,
+        chapter_end,
+        count: info.and_then(|i| i.count),
         reading_direction: info.and_then(|i| i.reading_direction),
     };
     m.comic = Some(comic);
@@ -402,6 +451,26 @@ mod tests {
         let m = metadata(None, &ctx("Spy x Family - c044.5", &[]), None);
         assert_eq!(m.title.as_deref(), Some("Spy x Family - Ch. 44.5"));
         assert_eq!(m.series.unwrap().index.as_deref(), Some("44.5"));
+    }
+
+    #[test]
+    fn a_range_keeps_both_ends_and_shows_them() {
+        let m = metadata(None, &ctx("Berserk v01-03", &[]), None);
+        assert_eq!(m.title.as_deref(), Some("Berserk - Vol. 1–3"));
+        assert_eq!(m.series.unwrap().index.as_deref(), Some("1"));
+        let c = m.comic.unwrap();
+        assert_eq!((c.volume, c.volume_end), (Some(1.0), Some(3.0)));
+        // ComicInfo names another volume: the range of the name is not about it.
+        let i = info(
+            "<ComicInfo><Series>Berserk</Series><Volume>7</Volume><Count>41</Count></ComicInfo>",
+        );
+        let c = metadata(Some(&i), &ctx("Berserk v01-03", &[]), None)
+            .comic
+            .unwrap();
+        assert_eq!(
+            (c.volume, c.volume_end, c.count),
+            (Some(7.0), None, Some(41))
+        );
     }
 
     #[test]

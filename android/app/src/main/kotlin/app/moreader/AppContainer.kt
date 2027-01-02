@@ -6,18 +6,23 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.withTransaction
 import app.moreader.ahead.AheadConditions
 import app.moreader.ahead.AheadLine
 import app.moreader.ahead.ContinueAhead
+import app.moreader.ahead.NextVolumeAhead
 import app.moreader.ahead.PreparedPages
+import app.moreader.audio.AccelerometerShake
+import app.moreader.audio.CarCovers
 import app.moreader.audio.ListeningOutbox
 import app.moreader.audio.PlaybackManager
 import app.moreader.audio.PlaybackService
 import app.moreader.audio.PlaybackSession
 import app.moreader.audio.PlayerPrefsStore
 import app.moreader.audio.ReadAloudController
+import app.moreader.audio.ResumeStore
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
@@ -39,6 +44,10 @@ import app.moreader.data.download.OpenBooks
 import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.export.PhoneNotes
+import app.moreader.data.fonts.FontRepository
+import app.moreader.data.instep.InStepOffers
+import app.moreader.data.instep.InStepStore
+import app.moreader.data.instep.VoiceStore
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.lang.DictionaryFiles
@@ -75,6 +84,9 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.phone.PhoneOwner
 import app.moreader.data.preferencesFile
+import app.moreader.data.reading.PrefsPaceStore
+import app.moreader.data.reading.ReadingOutbox
+import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
@@ -88,6 +100,7 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.data.sync.LostChanges
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.PositionRule
@@ -97,6 +110,7 @@ import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncResult
 import app.moreader.data.sync.SyncRuns
 import app.moreader.data.sync.SyncWriter
+import app.moreader.data.words.WordRepository
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.marks.timed
@@ -143,6 +157,7 @@ import okio.Path.Companion.toOkioPath
 import java.io.IOException
 
 private const val PAGE_CACHE_BYTES = 256L * 1024 * 1024
+private const val RESTORE_PAUSE_MS = 60_000L
 
 /** Hand-wired dependencies of the app (no DI framework: there are few of them). */
 class AppContainer(
@@ -244,7 +259,7 @@ class AppContainer(
     private fun currentPlaybackSession(): PlaybackSession? =
         (sessions.state.value as? SessionState.SignedIn)?.session?.let {
             val account = account(it)
-            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.local)
+            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.local, account.inStep)
         }
 
     /** What a repository does on a 401: end the session, unless a newer login has replaced [session] meanwhile. */
@@ -262,6 +277,24 @@ class AppContainer(
 
     val listeningOutbox: ListeningOutbox by lazy { ListeningOutbox(outbox, onQueued = { outboxRunner.kick() }) }
 
+    // ---- time spent reading (ADR 0039 slice 3) ----
+
+    private val readingOutbox: ReadingOutbox by lazy { ReadingOutbox(outbox, onQueued = { outboxRunner.kick() }) }
+
+    private val paces by lazy { PrefsPaceStore(context.getSharedPreferences("reading_pace", Context.MODE_PRIVATE)) }
+
+    /** A timer for the book [itemId] (`epub`, `pdf` or `comic`), or null where nothing is counted (a book of the phone). */
+    fun readingTimer(
+        itemId: Long,
+        kind: String,
+    ): ReadingTimer? {
+        val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
+        if (itemId <= 0) return null
+        return ReadingTimer(kind, paces, send = { chunk ->
+            appScope.launch { readingOutbox.enqueue(session.serverId, session.user.id, itemId, chunk) }
+        })
+    }
+
     private fun outboxTarget(): OutboxTarget? {
         val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
         val account = account(session)
@@ -272,6 +305,7 @@ class AppContainer(
                 mapOf(
                     ListeningOutbox.KIND to
                         ListeningOutbox.handler(account.api.listeningSink(), onUnauthorized = unauthorizedHandler(session)),
+                    ReadingOutbox.KIND to ReadingOutbox.handler(account.api, onUnauthorized = unauthorizedHandler(session)),
                 ),
             serverAnswers = {
                 try {
@@ -296,7 +330,10 @@ class AppContainer(
             unauthorizedHandler(session),
             onLibrariesSent = { libraries.onSent() },
             onHiddenSent = hidden::onSent,
-            onFolderCreated = folders::onCreated,
+            onFolderCreated = { temporary, real ->
+                folders.onCreated(temporary, real)
+                lost?.onFolderCreated(temporary, real)
+            },
             journal = db.journal(),
             onProgressSent = progress::onSent,
             transaction = ::inTransaction,
@@ -371,13 +408,23 @@ class AppContainer(
     }
 
     private fun buildAccount(session: ActiveSession): AccountServices {
-        val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
+        val api =
+            MoreaderApi(
+                session.baseUrl,
+                httpClient,
+                reachability = reachability,
+                synced = { database.personal().syncState(session.serverId, session.user.id)?.changesSince ?: 0 },
+                onRestored = ::syncAfterRestore,
+            )
         val writer =
             SyncWriter(outbox, session.serverId, session.user.id, kickIn = { outboxRunner.kickIn(it) }, transaction = ::inTransaction) {
                 outboxRunner.kick()
             }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
+        val inStepStore =
+            InStepStore(api, database.journal(), session.serverId, knownWork = { database.library().item(session.serverId, it)?.workId })
+        lateinit var voice: VoiceStore
         val downloads =
             DownloadManager(
                 filesDir = context.filesDir,
@@ -393,6 +440,25 @@ class AppContainer(
                 otherBytes = { phoneBooks.usedBytes() },
                 deletedCopies = DownloadKeeper(phoneBooks, database, session.serverId, session.user.id),
                 copiesDir = BookCache.dirFor(context.cacheDir, session.serverId),
+                onComplete = { itemId, kind ->
+                    // For reading and listening without a connection. A download without its map is a download.
+                    if (kind == ItemKind.Epub.wire || kind == ItemKind.Audio.wire) {
+                        runCatching {
+                            inStepStore.refresh(itemId)
+                            voice.keep(itemId)
+                        }.onFailure { if (it is CancellationException) throw it }
+                    }
+                },
+                onRemoved = { itemId ->
+                    runCatching { voice.removed(itemId) }.onFailure { if (it is CancellationException) throw it }
+                },
+            )
+        voice =
+            VoiceStore(
+                api = api,
+                maps = inStepStore,
+                downloaded = downloads::directory,
+                folderOf = { DownloadLayout.itemDir(context.filesDir, session.serverId, session.user.id, it) },
             )
         val finished =
             FinishedDownloads(
@@ -415,6 +481,7 @@ class AppContainer(
             )
         val filters =
             AccountLibraryFilters(settings, api, database, session.serverId, libraries, admin = session.user.role == Role.Admin)
+        val lost = LostChanges(api, database, writer, givenUp)
         val sync =
             SyncRepository(
                 api = api,
@@ -433,6 +500,14 @@ class AppContainer(
                 onUnauthorized = onUnauthorized,
                 settings = settings,
                 current = { sessions.isCurrent(session.generation) },
+                lost = lost,
+                onHiddenPages = { quietly { downloads.refreshHiddenPages(it) } },
+                leaveItemsAfter = { known ->
+                    // The covers and pages are kept by addresses with ids in them.
+                    withContext(Dispatchers.IO) { clearPictures { quietly(it) } }
+                    downloads.leaveItemsAfter(known)
+                },
+                isOpenAfter = { known -> openBooks.open.value.any { it > known } },
             )
         val phoneLinker =
             PhoneLinker(
@@ -463,8 +538,18 @@ class AppContainer(
             db = database,
             writer = writer,
             progress = progress,
+            inStep = InStepOffers(inStepStore, progress::get),
+            voice = voice,
             recentFiles = recentFiles,
             ahead = continueAhead(session, api, progress, downloads, recentFiles),
+            nextVolume =
+                NextVolumeAhead(
+                    api = api,
+                    settings = comicSettings,
+                    allowed = { reachability.online.value && networkPolicy.unmetered() && !context.savesDataOrPower() },
+                    onPhone = { downloads.directory(it) != null },
+                    fetch = { pageImageLoader.enqueue(imageToDisk(context, it)) },
+                ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),
@@ -472,6 +557,7 @@ class AppContainer(
             downloads = downloads,
             finished = finished,
             sync = sync,
+            lost = lost,
             mappers = mappers,
             annotations = AnnotationRepository(database.personal(), writer),
             exporter =
@@ -499,6 +585,25 @@ class AppContainer(
                     onUnauthorized = onUnauthorized,
                 ),
             clippings = ClippingRepository(database, writer, session.user.id, api),
+            words =
+                WordRepository(
+                    database,
+                    session.serverId,
+                    api,
+                    writer,
+                    context.cacheDir,
+                    wanted = { settings.current()?.keepWords != false },
+                    flush = { outboxRunner.drainNow(ignoreBackoff = true) },
+                    onUnauthorized = onUnauthorized,
+                ),
+            fonts =
+                FontRepository(
+                    FontRepository.dir(context.filesDir, session.serverId, session.user.id),
+                    api,
+                    database.journal(),
+                    session.serverId,
+                    onUnauthorized,
+                ),
             local = DownloadsAndPhoneBooks(downloads, phoneBooks),
             phoneLinker = phoneLinker,
             phoneBooks = phoneBooks,
@@ -568,6 +673,20 @@ class AppContainer(
 
     private val syncs = SyncRuns(appScope, round = ::syncRound)
 
+    @Volatile
+    private var restoreHeardAt = 0L
+
+    /**
+     * The server refused a write because it was restored from an older copy (ADR 0038): the sync deals with it. Once a
+     * minute at most, for one that cannot go through now sends the waiting changes again and is refused again.
+     */
+    private fun syncAfterRestore() {
+        val now = SystemClock.elapsedRealtime()
+        if (restoreHeardAt != 0L && now - restoreHeardAt < RESTORE_PAUSE_MS) return
+        restoreHeardAt = now
+        appScope.launch { syncSoon() }
+    }
+
     /** Pulls the server's changes now (sign-in, app start, pull to refresh, a book that opens). */
     suspend fun syncNow(): SyncResult? = syncs.now()
 
@@ -587,6 +706,8 @@ class AppContainer(
             // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
             // Books the server deleted become books of the phone, and those it has again its own (ADR 0030).
             quietly { account.downloads.checkDeleted() }
+            // Fonts added on another device are there offline too.
+            quietly { account.fonts.refresh() }
             quietly { account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks } }
         }
         return result
@@ -598,12 +719,18 @@ class AppContainer(
      */
     private suspend fun flushBeforeSignOut() {
         stopReadingAloud()
-        if (playbackCreated) playback.closeAndFlush()
+        // Whatever becomes of the player, what waits is sent: it is wiped after this.
+        quietly { if (playbackCreated) playback.closeAndFlush() }
         outboxRunner.drainNow(ignoreBackoff = true)
     }
 
     @Volatile
     private var playbackCreated = false
+
+    /** The audiobook "play" resumes when the app is not running. */
+    val resumeStore by lazy { ResumeStore(context) }
+
+    val playerPrefs by lazy { PlayerPrefsStore(settingsFile("player")) }
 
     val playback: PlaybackManager by lazy {
         playbackCreated = true
@@ -612,10 +739,13 @@ class AppContainer(
             appScope = appScope,
             sessionProvider = ::currentPlaybackSession,
             httpClient = httpClient,
-            prefsStore = PlayerPrefsStore(settingsFile("player")),
+            prefsStore = playerPrefs,
             listeningOutbox = listeningOutbox,
             onUnauthorized = sessions::onUnauthorized,
             keepService = { sessionRouter.speaking },
+            playerDao = database.player(),
+            shake = AccelerometerShake(context),
+            resumeStore = resumeStore,
         ).also { player ->
             // The loaded book counts as open: its download stays until the player closes it.
             appScope.launch {
@@ -860,6 +990,17 @@ class AppContainer(
         )
     }
 
+    /** The covers, pages and clipping pictures, in memory and on the disk; [each] runs a step that may fail. */
+    private suspend fun clearPictures(each: suspend (step: suspend () -> Unit) -> Unit) {
+        val loader = SingletonImageLoader.get(context)
+        loader.memoryCache?.clear()
+        pictureCache.clear()
+        pageImageLoader.memoryCache?.clear()
+        each { loader.diskCache?.clear() }
+        each { pageImageLoader.diskCache?.clear() }
+        each { preparedPages.clear() }
+    }
+
     /**
      * Everything of the account that lives outside Room, removed when a session ends (sign-out, revoked token):
      * the cover and comic page caches (memory and disk), every downloaded book (`cacheDir/books`, of every server:
@@ -881,21 +1022,18 @@ class AppContainer(
                     problems += e
                 }
             }
-            val loader = SingletonImageLoader.get(context)
-            loader.memoryCache?.clear()
-            pictureCache.clear()
             // What is still fetched ahead would come after the clear.
             clear { synchronized(accountLock) { cachedAccount }?.ahead?.close() }
-            pageImageLoader.memoryCache?.clear()
-            clear { loader.diskCache?.clear() }
-            clear { pageImageLoader.diskCache?.clear() }
-            clear { preparedPages.clear() }
+            clearPictures { clear(it) }
             clear { BookCache.clear(context.cacheDir) }
+            clear { CarCovers.clear(context) }
+            resumeStore.clear()
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
             clear { downloadScheduler.cancelAll() }
             // Cancelling a job does not wait for it: a transfer still running would write files again after the clear.
             clear { synchronized(accountLock) { cachedAccount }?.downloads?.close() }
             clear { DownloadLayout.clear(context.filesDir) }
+            clear { FontRepository.clear(context.filesDir) }
             clear { comicSettings.clear() }
             clear { accountSettings.clear() }
             // The dictionaries came with this login, and the exports are its notes.

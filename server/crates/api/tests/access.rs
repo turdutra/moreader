@@ -334,6 +334,24 @@ impl World {
             )
             .await
             .unwrap();
+            let looked_up = format!("lookup{label}");
+            db::words::save(
+                db,
+                &unrestricted,
+                &db::words::NewWord {
+                    id: &format!("00000000-0000-4000-8000-00000000000{tag}"),
+                    word: &looked_up,
+                    word_key: &looked_up,
+                    language: "en",
+                    lang_key: "en",
+                    sentence: None,
+                    item_id: Some(item),
+                    locator_json: Some("{\"href\":\"c1\"}"),
+                },
+                250,
+            )
+            .await
+            .unwrap();
             let bookmark = format!("bookmark-{label}-0001");
             db::annotations::add_bookmark(
                 db,
@@ -393,6 +411,20 @@ impl World {
             )
             .await
             .unwrap();
+            progress::add_reading(
+                db,
+                kid_id,
+                item,
+                &progress::NewReading {
+                    started_at: 1_714_000_000,
+                    seconds: 700,
+                    words: None,
+                    device_id: None,
+                    client_id: None,
+                },
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 collections::add_works(db, &unrestricted, my_folder.id, &[work], 600)
                     .await
@@ -440,6 +472,7 @@ impl World {
             let mut vars = Vars::new();
             for (k, v) in [
                 ("work", work.to_string()),
+                ("library", library.to_string()),
                 ("item", item.to_string()),
                 ("fingerprint", format!("fp-epub-{tag}")),
                 ("file", file.to_string()),
@@ -812,6 +845,27 @@ const PROBES: &[Probe] = &[
     ),
     direct(
         "POST",
+        "/api/v1/items/{id}/pages/{index}/hide",
+        "/api/v1/items/{comic_item}/pages/1/hide",
+        None,
+        &[200],
+    ),
+    direct(
+        "POST",
+        "/api/v1/items/{id}/pages/{index}/show",
+        "/api/v1/items/{comic_item}/pages/1/show",
+        None,
+        &[200],
+    ),
+    direct(
+        "GET",
+        "/api/v1/series/{id}/repeated-pages",
+        "/api/v1/series/{series}/repeated-pages",
+        None,
+        &[200],
+    ),
+    direct(
+        "POST",
         "/api/v1/files/{id}/send",
         "/api/v1/files/{file}/send",
         Some("{\"ereader_id\": {ereader}}"),
@@ -958,6 +1012,52 @@ const PROBES: &[Probe] = &[
             absent: &[],
         },
     },
+    direct(
+        "GET",
+        "/api/v1/works/{id}/in-step",
+        "/api/v1/works/{work}/in-step",
+        None,
+        &[200],
+    ),
+    // Following the voice (ADR 0040, level 2).
+    direct(
+        "GET",
+        "/api/v1/works/{id}/in-step/sentences",
+        "/api/v1/works/{work}/in-step/sentences",
+        None,
+        &[204],
+    ),
+    admin(
+        "GET",
+        "/api/v1/works/{id}/alignment",
+        "/api/v1/works/{work}/alignment",
+    ),
+    admin(
+        "POST",
+        "/api/v1/works/{id}/alignment",
+        "/api/v1/works/{work}/alignment",
+    ),
+    admin(
+        "DELETE",
+        "/api/v1/works/{id}/alignment",
+        "/api/v1/works/{work}/alignment",
+    ),
+    admin(
+        "POST",
+        "/api/v1/works/{id}/alignment/accept",
+        "/api/v1/works/{work}/alignment/accept",
+    ),
+    admin("GET", "/api/v1/voice-models", "/api/v1/voice-models"),
+    admin(
+        "POST",
+        "/api/v1/voice-models/{language}",
+        "/api/v1/voice-models/en",
+    ),
+    admin(
+        "DELETE",
+        "/api/v1/voice-models/{language}",
+        "/api/v1/voice-models/en",
+    ),
     // --- progress, reading data ------------------------------------------------------------
     direct(
         "GET",
@@ -978,6 +1078,13 @@ const PROBES: &[Probe] = &[
         "/api/v1/items/{id}/listening",
         "/api/v1/items/{item}/listening",
         Some("{\"seconds\": 30}"),
+        &[201],
+    ),
+    direct(
+        "POST",
+        "/api/v1/items/{id}/reading",
+        "/api/v1/items/{item}/reading",
+        Some("{\"seconds\": 30, \"words\": 10}"),
         &[201],
     ),
     listing(
@@ -1067,6 +1174,18 @@ const PROBES: &[Probe] = &[
             "{author_name}",
             "\"books_finished\":2",
             "\"books_finished\":3",
+        ],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/activity",
+        "/api/v1/me/activity?year=2024",
+        &["\"read_s\":700", "\"listened_s\":600"],
+        &[
+            "\"read_s\":1400",
+            "\"read_s\":2100",
+            "\"listened_s\":1200",
+            "\"listened_s\":1800",
         ],
     ),
     listing(
@@ -1377,6 +1496,27 @@ const PROBES: &[Probe] = &[
         None,
         &[204],
     ),
+    // The file is the user's own text, so a probe cannot tell an echo from a leak.
+    exempt(
+        "POST",
+        "/api/v1/me/imports/preview",
+        "see an_import_matches_only_what_the_user_may_see",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/me/imports",
+        "see an_import_matches_only_what_the_user_may_see",
+    ),
+    exempt(
+        "GET",
+        "/api/v1/me/imports",
+        "see an_imported_book_is_its_importers_alone",
+    ),
+    exempt(
+        "DELETE",
+        "/api/v1/me/imports/{id}",
+        "see an_imported_book_is_its_importers_alone",
+    ),
     listing(
         "GET",
         "/api/v1/me/journal",
@@ -1411,6 +1551,59 @@ const PROBES: &[Probe] = &[
         "/api/v1/me/journal/export.md",
         &[TITLE, "review of allowed", "note on allowed"],
         &[TITLE, "{author_name}"],
+    ),
+    // The kid's own words stay listed, with the title they were saved with, but lead to no book
+    // they may not see (tests/words.rs).
+    listing(
+        "GET",
+        "/api/v1/me/words",
+        "/api/v1/me/words",
+        &["lookupallowed", WORK_ID, ITEM_ID],
+        &[WORK_ID, ITEM_ID],
+    ),
+    direct(
+        "POST",
+        "/api/v1/me/words",
+        "/api/v1/me/words",
+        Some("{\"word\": \"spice\", \"language\": \"en\", \"item_id\": {item}}"),
+        &[200, 201],
+    ),
+    exempt(
+        "PATCH",
+        "/api/v1/me/words/{id}",
+        "the user's own word; tests/words.rs",
+    ),
+    exempt(
+        "DELETE",
+        "/api/v1/me/words/{id}",
+        "the user's own word; tests/words.rs",
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/words/export",
+        "/api/v1/me/words/export?format=csv",
+        &["lookupallowed"],
+        &[],
+    ),
+    exempt(
+        "GET",
+        "/api/v1/me/fonts",
+        "the user's own files; tests/fonts.rs",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/me/fonts",
+        "the user's own files; tests/fonts.rs",
+    ),
+    exempt(
+        "DELETE",
+        "/api/v1/me/fonts/{id}",
+        "the user's own files; tests/fonts.rs",
+    ),
+    exempt(
+        "GET",
+        "/api/v1/me/fonts/{id}/file",
+        "the user's own files; tests/fonts.rs",
     ),
     // The allowed book already has a finished read, so 409; the others must look missing.
     direct(
@@ -1540,6 +1733,19 @@ const PROBES: &[Probe] = &[
         "POST",
         "/api/v1/works/link-duplicates",
         "/api/v1/works/link-duplicates",
+    ),
+    // Finding duplicates (ADR 0039, 12): not there for anybody but an admin.
+    hidden_admin(
+        "GET",
+        "/api/v1/works/duplicates",
+        "/api/v1/works/duplicates",
+        None,
+    ),
+    hidden_admin(
+        "POST",
+        "/api/v1/works/duplicates/different",
+        "/api/v1/works/duplicates/different",
+        Some(r#"{"work_ids":[1,2]}"#),
     ),
     // Genres and tags are for who may identify the book (ADR 0036), the rest for admins.
     direct(
@@ -1790,6 +1996,55 @@ fn text(r: &Res) -> String {
 }
 
 /// Run one probe in a fresh world: the allowed set first, then the forbidden ones.
+/// Put a readable EPUB where the item's file is, and add an audiobook of it in the same library.
+async fn make_pair(w: &World, work: i64, ebook: i64) -> i64 {
+    let db = w.app.db();
+    let file = items::files(db, ebook).await.unwrap().remove(0);
+    let library = libraries::get(db, file.library_id).await.unwrap().unwrap();
+    common::write_epub(&std::path::Path::new(&library.root).join(&file.path));
+    common::add_audiobook(db, file.library_id, work, &format!("audio-{ebook}")).await
+}
+
+/// The map of a book needs both its formats to be visible (ADR 0040).
+#[tokio::test]
+async fn a_map_needs_both_formats_to_be_visible() {
+    let w = World::new().await;
+    let vars = w.vars(&w.allowed);
+    let (work, ebook): (i64, i64) = (vars["work"].parse().unwrap(), vars["item"].parse().unwrap());
+    let other: i64 = vars["library_two"].parse().unwrap();
+    let uri = format!("/api/v1/works/{work}/in-step");
+    let file = items::files(w.app.db(), ebook).await.unwrap().remove(0);
+    let library = libraries::get(w.app.db(), file.library_id)
+        .await
+        .unwrap()
+        .unwrap();
+    common::write_epub(&std::path::Path::new(&library.root).join(&file.path));
+    // The audiobook is in the library the kid may not use.
+    let audio = common::add_audiobook(w.app.db(), other, work, "elsewhere").await;
+    for asked in [uri.clone(), format!("{uri}?item={ebook}")] {
+        let r = w.app.send(Req::get(&asked).bearer(&w.kid)).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{asked}: {}", text(&r));
+    }
+    for asked in ["", &format!("?item={ebook}")] {
+        let uri = format!("{uri}/sentences{asked}");
+        let r = w.app.send(Req::get(&uri).bearer(&w.kid)).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{uri}: {}", text(&r));
+    }
+    let r = w
+        .app
+        .send(Req::get(&format!("{uri}/sentences?item={audio}")).bearer(&w.kid))
+        .await;
+    assert_eq!(r.error_code(), "not_found", "{}", text(&r));
+    // Nor may its id be asked about.
+    let r = w
+        .app
+        .send(Req::get(&format!("{uri}?item={audio}")).bearer(&w.kid))
+        .await;
+    assert_eq!(r.error_code(), "not_found", "{}", text(&r));
+    let r = w.app.send(Req::get(&uri).bearer(&w.admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
+}
+
 async fn run(probe: &Probe) {
     run_with(probe, Opts::default()).await;
 }
@@ -1812,6 +2067,17 @@ async fn run_with(probe: &Probe, opts: Opts) {
             hidden::hide(w.app.db(), &Access::unrestricted(kid_id), &[work], 1)
                 .await
                 .unwrap();
+        }
+    }
+    if probe.route.ends_with("/in-step") {
+        // The three books get an EPUB that can be read and an audiobook of it.
+        for vars in [&allowed, &f_lib, &f_age] {
+            make_pair(
+                &w,
+                vars["work"].parse().unwrap(),
+                vars["item"].parse().unwrap(),
+            )
+            .await;
         }
     }
     match &probe.kind {
@@ -2576,6 +2842,10 @@ async fn nothing_was_changed_by_the_refused_requests() {
             "listening",
         ),
         (
+            Req::post(&format!("/api/v1/items/{item}/reading")).json(json!({"seconds": 600})),
+            "reading",
+        ),
+        (
             Req::put(&format!("/api/v1/works/{work}/review")).json(json!({"rating_half_stars": 2})),
             "review",
         ),
@@ -3112,4 +3382,278 @@ async fn the_openapi_document_describes_resync() {
             "{schema}"
         );
     }
+}
+
+// ------------------------------------------------------------------------------------------
+// Imports of a reading history (ADR 0039, slice 6; ADR 0014, "Imported books")
+// ------------------------------------------------------------------------------------------
+
+/// A Goodreads file with one finished book per `(title, author)`.
+fn goodreads(books: &[(&str, &str)]) -> String {
+    let mut csv = "Title,Author,Exclusive Shelf,Date Read,My Rating,Bookshelves\n".to_owned();
+    for (title, author) in books {
+        csv.push_str(&format!(
+            "\"{title}\",{author},read,2019/09/09,4,shelf-of-{}\n",
+            title.split(' ').nth(1).unwrap_or("x")
+        ));
+    }
+    csv
+}
+
+async fn send_csv(w: &World, token: &str, uri: &str, csv: &str) -> Res {
+    let r = w
+        .app
+        .send(Req::post(uri).bearer(token).raw_body("text/csv", csv))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{uri}: {}", text(&r));
+    r
+}
+
+async fn get_as(w: &World, token: &str, uri: &str) -> Res {
+    w.app.send(Req::get(uri).bearer(token)).await
+}
+
+#[tokio::test]
+async fn an_import_matches_only_what_the_user_may_see() {
+    // With unrated books allowed, so that the books it cannot find are kept.
+    let w = World::with(Opts {
+        allow_unrated: true,
+        ..Opts::default()
+    })
+    .await;
+    let sets = [&w.allowed, &w.forbidden_lib, &w.forbidden_age];
+    let books: Vec<(&str, &str)> = sets
+        .iter()
+        .map(|v| (v["title"].as_str(), v["author_name"].as_str()))
+        .collect();
+    // Each work has an ISBN, and the file names it: the surest match there is.
+    let mut csv =
+        "Title,Author,Exclusive Shelf,Date Read,My Rating,Bookshelves,ISBN13\n".to_owned();
+    let isbns = ["9780306406157", "9780441013593", "9780131103627"];
+    for ((vars, line), isbn) in sets
+        .iter()
+        .zip(goodreads(&books).lines().skip(1))
+        .zip(isbns)
+    {
+        csv.push_str(&format!("{line},{isbn}\n"));
+        sqlx::query("UPDATE works SET isbn = ? WHERE id = ?")
+            .bind(isbn)
+            .bind(&vars["work"])
+            .execute(w.app.db().pool())
+            .await
+            .unwrap();
+    }
+    for uri in ["/api/v1/me/imports/preview", "/api/v1/me/imports"] {
+        let r = send_csv(&w, &w.kid, uri, &csv).await;
+        if uri.ends_with("preview") {
+            let lines = r.json["lines"].as_array().unwrap();
+            assert_eq!(lines[0]["state"], "library");
+            assert_eq!(lines[0]["work_id"].to_string(), w.allowed["work"]);
+            for line in &lines[1..] {
+                assert_eq!(line["state"], "new", "{line}");
+                assert!(line["work_id"].is_null() && line["work_title"].is_null());
+            }
+            assert_eq!(r.json["shelves"], json!(["shelf-of-allowed"]));
+        } else {
+            assert_eq!(r.json["counts"]["library"], 1, "{}", text(&r));
+            assert_eq!(r.json["counts"]["new"], 2, "{}", text(&r));
+        }
+    }
+    // Nothing was written on the books the user may not see.
+    for vars in [&w.forbidden_lib, &w.forbidden_age] {
+        let work: i64 = vars["work"].parse().unwrap();
+        let reads: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM reads WHERE work_id = ?")
+            .bind(work)
+            .fetch_one(w.app.db().pool())
+            .await
+            .unwrap();
+        assert_eq!(reads, 1, "only the one from before the restriction");
+    }
+    // The new books are in the user's Journal, as gone books.
+    let journal = text(&get_as(&w, &w.kid, "/api/v1/me/journal").await);
+    assert!(journal.contains(&w.forbidden_lib["title"]), "{journal}");
+    let id_title = format!("\"id\":{},\"title\"", w.forbidden_lib["work"]);
+    assert!(!journal.contains(&id_title), "{journal}");
+}
+
+#[tokio::test]
+async fn an_imported_book_is_its_importers_alone() {
+    let w = World::new().await;
+    // An admin imports a book, and so does another user; neither book is in the library.
+    let other_id = w.app.create_user(&w.admin, "other", "user").await;
+    let other = w.app.token("other", "test").await;
+    let csv = goodreads(&[("Only imported books", "Ilse Nowhere")]);
+    let mut ids = Vec::new();
+    for token in [&other, &w.admin] {
+        let r = send_csv(&w, token, "/api/v1/me/imports", &csv).await;
+        assert_eq!(r.json["counts"]["new"], 1, "not the other's: {}", text(&r));
+        ids.push(r.json["id"].as_i64().unwrap());
+    }
+    let works: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT id, imported_by FROM works WHERE imported_by IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(w.app.db().pool())
+    .await
+    .unwrap();
+    assert_eq!(works.len(), 2, "one each");
+    assert_eq!(works[0].1, other_id);
+    let (theirs, admins) = (works[0].0, works[1].0);
+
+    // The importer reaches it through the Journal's routes.
+    let r = get_as(&w, &other, &format!("/api/v1/works/{theirs}/reads")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
+    // Nobody else does, the admin included, by any route about it (those that change a book are in
+    // tests/metadata.rs, where there is a provider to ask).
+    for (token, work) in [(&w.admin, theirs), (&other, admins), (&w.kid, theirs)] {
+        for route in ["reads", "review", ""] {
+            let uri = format!("/api/v1/works/{work}/{route}");
+            let r = get_as(&w, token, uri.trim_end_matches('/')).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{uri}: {}", text(&r));
+        }
+        let r = w
+            .app
+            .send(
+                Req::post(&format!("/api/v1/works/{work}/reads"))
+                    .bearer(token)
+                    .json(json!({"status": "want"})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", text(&r));
+    }
+    // Not in the catalogue, nor by search, nor as an author.
+    for uri in [
+        "/api/v1/works?q=imported",
+        "/api/v1/library?q=imported",
+        "/api/v1/authors?q=Nowhere",
+    ] {
+        let r = get_as(&w, &other, uri).await;
+        assert!(!text(&r).contains("Only imported"), "{uri}: {}", text(&r));
+        assert!(!text(&r).contains("Ilse"), "{uri}: {}", text(&r));
+    }
+    // Each lists and takes back only their own.
+    let r = get_as(&w, &other, "/api/v1/me/imports").await;
+    assert_eq!(r.json.as_array().unwrap().len(), 1, "{}", text(&r));
+    assert_eq!(r.json[0]["id"], ids[0]);
+    let r = w
+        .app
+        .send(Req::delete(&format!("/api/v1/me/imports/{}", ids[1])).bearer(&other))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", text(&r));
+
+    // Should a row of somebody else's ever sit on it, it still shows them nothing.
+    sqlx::query(
+        "INSERT INTO reads (user_id, work_id, status, finished_on)
+         SELECT id, ?, 'finished', '2020-01-01' FROM users WHERE username = 'admin'",
+    )
+    .bind(theirs)
+    .execute(w.app.db().pool())
+    .await
+    .unwrap();
+    let r = get_as(&w, &w.admin, "/api/v1/me/journal").await;
+    let shown = r.json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["work"]["id"] == theirs);
+    assert!(!shown, "{}", text(&r));
+}
+
+#[tokio::test]
+async fn an_age_limit_hides_imported_books_and_a_library_limit_does_not() {
+    // The kid may not see unrated books: a book that is not in the library is not imported.
+    let w = World::new().await;
+    let csv = goodreads(&[("Not in any library", "Ilse Nowhere")]);
+    let r = send_csv(&w, &w.kid, "/api/v1/me/imports", &csv).await;
+    assert_eq!(r.json["counts"]["age_limit"], 1, "{}", text(&r));
+    assert!(r.json["id"].is_null());
+
+    // Allowed unrated books: kept, and seen although the kid is held to one library.
+    let w = World::with(Opts {
+        allow_unrated: true,
+        ..Opts::default()
+    })
+    .await;
+    send_csv(&w, &w.kid, "/api/v1/me/imports", &csv).await;
+    let journal = text(&get_as(&w, &w.kid, "/api/v1/me/journal").await);
+    assert!(journal.contains("Not in any library"), "{journal}");
+    // A limit set afterwards hides it.
+    sqlx::query("UPDATE users SET allow_unrated = 0 WHERE username = ?")
+        .bind(KID)
+        .execute(w.app.db().pool())
+        .await
+        .unwrap();
+    let journal = text(&get_as(&w, &w.kid, "/api/v1/me/journal").await);
+    assert!(!journal.contains("Not in any library"), "{journal}");
+}
+
+#[tokio::test]
+async fn an_imported_book_joins_only_a_book_its_importer_may_see() {
+    let w = World::with(Opts {
+        allow_unrated: true,
+        ..Opts::default()
+    })
+    .await;
+    let csv = goodreads(&[("Arrives later", "Ilse Nowhere")]);
+    send_csv(&w, &w.kid, "/api/v1/me/imports", &csv).await;
+    let imported: i64 = sqlx::query_scalar("SELECT id FROM works WHERE imported_by IS NOT NULL")
+        .fetch_one(w.app.db().pool())
+        .await
+        .unwrap();
+    let arrive = |library: &str| {
+        let library: i64 = library.parse().unwrap();
+        let db = w.app.db().clone();
+        async move {
+            let work = works::insert(
+                &db,
+                &works::NewWork {
+                    title: "Arrives later".into(),
+                    authors: vec![works::NewContributor::new(
+                        "Ilse Nowhere",
+                        db::ContributorRole::Author,
+                    )],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            items::insert(
+                &db,
+                &items::NewItem {
+                    library_id: library,
+                    work_id: work,
+                    kind: ItemKind::Epub,
+                    root_path: format!("arrives-{work}.epub"),
+                    duration_s: None,
+                    pages: None,
+                    files: Vec::new(),
+                },
+            )
+            .await
+            .unwrap();
+            work
+        }
+    };
+    let on = |work: i64| {
+        let db = w.app.db().clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM reads WHERE work_id = ? AND deleted_at IS NULL",
+            )
+            .bind(work)
+            .fetch_one(db.pool())
+            .await
+            .unwrap()
+        }
+    };
+    // In the library the kid may not use: nothing moves.
+    let hidden = arrive(&w.forbidden_lib["library"]).await;
+    assert_eq!(db::imports::join_arrived(w.app.db(), 10).await.unwrap(), 0);
+    assert_eq!((on(imported).await, on(hidden).await), (1, 0));
+    // In theirs: it moves there (the other one is not a candidate for them).
+    let seen = arrive(&w.allowed["library"]).await;
+    assert_eq!(db::imports::join_arrived(w.app.db(), 20).await.unwrap(), 1);
+    assert_eq!(
+        (on(imported).await, on(seen).await, on(hidden).await),
+        (0, 1, 0)
+    );
 }

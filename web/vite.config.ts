@@ -40,6 +40,30 @@ export default defineConfig({
 			}
 		})
 	],
+	environments: {
+		client: {
+			build: {
+				rolldownOptions: {
+					output: {
+						codeSplitting: {
+							groups: [
+								// SvelteKit's start script hands over the version and the paths before anything
+								// that reads them runs (its client/entry.js): what it needs stays out of the file below.
+								{
+									name: 'start',
+									test: /kit[\\/]src[\\/]runtime[\\/]client[\\/]payload\.js|vite[\\/]preload-helper/,
+									priority: 1
+								},
+								// What nearly every page needs comes as one file instead of some forty small
+								// ones, of which a browser asks for six at a time over HTTP/1.1.
+								{ name: 'app', minShareCount: 8 }
+							]
+						}
+					}
+				}
+			}
+		}
+	},
 	server: {
 		proxy: {
 			'/api': server,

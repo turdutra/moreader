@@ -15,6 +15,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
 
 /** One sentence to speak, and the name the page knows it by. */
 data class SpokenSentence(
@@ -123,6 +124,11 @@ class SentenceSpeech(
         } else {
             ask(source::next)
         }
+    }
+
+    /** Where the sentence being spoken is, for a source that does not draw it itself (a PDF). */
+    fun at(sentence: JsonObject?) {
+        if (!closed) update { it.copy(sentence = sentence) }
     }
 
     /** The answer to a `start`, `next` or `previous`; one of an older ask is ignored. */

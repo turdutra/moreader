@@ -43,6 +43,11 @@
     <string name="reader_keep_screen_on">Keep the screen on</string>
     <string name="reader_fixed_layout_note">This book has a fixed layout: text size, fonts and margins do not apply.</string>
     <string name="reader_pdf_note">PDF pages keep their own look. Only paging and the screen setting apply.</string>
+    <string name="reader_pdf_new_note">PDF pages keep their own look. They scroll; a tap on the left or right side moves one page. There is no page-by-page mode.</string>
+    <string name="reader_pdf_new">New PDF view</string>
+    <string name="reader_pdf_new_gives">Select and highlight text, search and listen. It scrolls instead of turning pages.</string>
+    <string name="reader_pdf_failed_note">The new PDF view stopped the last time this book was open, so it now opens in the simple view.</string>
+    <string name="reader_pdf_try_again">Try the new view again</string>
     <string name="reader_external_title">Open this link?</string>
     <string name="reader_external_body">The book wants to open a web page in your browser:\n%1$s</string>
     <string name="reader_external_open">Open</string>
@@ -97,6 +102,13 @@
     <string name="reader_speak_next">Next sentence</string>
     <string name="reader_speak_previous">Previous sentence</string>
     <string name="reader_speak_stop">Stop reading aloud</string>
+    <string name="reader_voice_listen">Listen</string>
+    <string name="reader_voice_play">Play</string>
+    <string name="reader_voice_pause">Pause</string>
+    <string name="reader_voice_stop">Stop listening</string>
+    <string name="reader_voice_back">Back to the voice</string>
+    <string name="reader_voice_from_here">Listen from here</string>
+    <string name="reader_voice_failed">The audiobook could not be played from here.</string>
     <string name="reader_speak_speed">%1$s×</string>
     <string name="reader_speak_voice">Voice</string>
     <string name="reader_speak_voice_default">The phone\'s default</string>
@@ -123,4 +135,22 @@
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
     <string name="reader_return_place">Back to where I was</string>
+    <string name="reader_footnote">Footnote</string>
+    <string name="reader_go_to_note">Go to the note</string>
+    <string name="reader_show_time_left">Show time left</string>
+    <string name="reader_in_step_listened">You listened on, to about here: %1$s.</string>
+    <string name="reader_in_step_listened_plain">You listened on, to about here.</string>
+    <string name="reader_only_this_book">Only for this book</string>
+    <string name="reader_justified">Justified</string>
+    <string name="reader_justified_needs_own_styles">Turn off the book\'s own styles to justify the text.</string>
+    <string name="reader_volume_keys">Turn pages with the volume keys</string>
+    <string name="reader_font_add">Add a font…</string>
+    <string name="reader_font_delete">Delete the font %1$s</string>
+    <string name="reader_font_delete_body">It is removed from your account, on every device.</string>
+    <string name="reader_delete">Delete</string>
+    <string name="reader_just_looking">Nothing is kept: your place, time and status stay as they were.</string>
+    <string name="reader_keep_place">Keep this place</string>
+    <string name="reader_picture">Picture</string>
+    <string name="reader_picture_failed">This picture cannot be shown.</string>
+    <string name="reader_picture_close">Close the picture</string>
 </resources>

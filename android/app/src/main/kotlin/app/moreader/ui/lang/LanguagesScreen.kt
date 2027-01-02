@@ -24,6 +24,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,6 +48,7 @@ object LanguagesTags {
     const val SCREEN = "languages"
     const val TARGET = "languages-target"
     const val APP_LANGUAGE = "languages-app-language"
+    const val KEEP_WORDS = "languages-keep-words"
 
     fun dictionary(language: String) = "languages-dictionary-$language"
 
@@ -63,6 +65,7 @@ data class LanguagesActions(
     val onDeleteModel: (String) -> Unit,
     /** The app's language was picked here (the account keeps it). */
     val onAppLanguage: (AppLanguage) -> Unit = {},
+    val onKeepWords: (Boolean) -> Unit = {},
 )
 
 /** Download and delete dictionaries and translation models, and choose what to translate into (ADR 0007). */
@@ -93,6 +96,17 @@ fun LanguagesScreen(
             // The dictionaries first: the list of translation models is long and would bury them.
             item { Heading(stringResource(R.string.language_lookup_title)) }
             item { Note(stringResource(R.string.language_lookup_hint)) }
+            state.keepWords?.let { keep ->
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.languages_keep_words), Modifier.weight(1f))
+                        Switch(keep, actions.onKeepWords, Modifier.testTag(LanguagesTags.KEEP_WORDS))
+                    }
+                }
+            }
             if (state.loading) {
                 item { Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator() } }
             }

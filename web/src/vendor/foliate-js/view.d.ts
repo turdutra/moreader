@@ -18,22 +18,14 @@ export interface FoliateSection {
 	createDocument?: () => Document | Promise<Document>;
 }
 
-export interface FoliateTransformEvent extends CustomEvent {
-	detail: {
-		type?: string;
-		name?: string;
-		isScript?: boolean;
-		allow?: boolean | Promise<boolean>;
-		data?: string | Blob | Promise<string | Blob>;
-	};
-}
-
 export interface FoliateBook {
 	sections: FoliateSection[];
 	toc?: FoliateTocItem[];
 	dir?: string;
 	metadata?: { title?: string | Record<string, string> };
 	transformTarget?: EventTarget;
+	/** MOBI and KF8. */
+	serializer?: { serializeToString(doc: unknown): string };
 	rendition?: { layout?: string };
 	resolveHref(href: string): { index: number; anchor?: unknown } | undefined;
 }
@@ -56,6 +48,10 @@ export interface FoliateRenderer extends HTMLElement {
 	getContents(): { index: number; doc: Document; overlayer?: Overlayer }[];
 	scrollToAnchor(anchor: Range | number, select?: boolean): Promise<void>;
 	nextSection(): Promise<void>;
+	/** The paginator's (not the fixed layout's): the screen's and the chapter's length in px. */
+	readonly size?: number;
+	readonly viewSize?: number;
+	readonly scrolled?: boolean;
 }
 
 /** foliate's read-aloud helper over one chapter: each call answers with a block as SSML. */

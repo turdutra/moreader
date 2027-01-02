@@ -88,9 +88,11 @@ object SeriesTags {
     const val LIST = "series-list"
     const val SEARCH = "series-search"
     const val CONTINUE = "series-continue"
+    const val COMPLETENESS = "series-completeness"
     const val VOLUMES = "series-volumes"
     const val MENU = "series-menu"
     const val IDENTIFY = "series-identify"
+    const val REPEATED = "series-repeated-pages"
 
     fun card(id: Long) = "series-$id"
 
@@ -286,6 +288,8 @@ fun SeriesDetailScreen(
     onDownloadAll: (() -> Unit)? = null,
     /** "Identify…" for a comic series, through this volume. */
     onIdentify: ((workId: Long) -> Unit)? = null,
+    /** "Repeated pages…" (ADR 0039 slice 13), for the same users. */
+    onRepeatedPages: (() -> Unit)? = null,
     /** A tap on a genre: the Library with only that one. */
     onGenre: ((slug: String) -> Unit)? = null,
     /** "Similar books" (ADR 0027), after the volumes; nothing is shown without any. */
@@ -310,7 +314,7 @@ fun SeriesDetailScreen(
                         }
                     }
                     val identify = state.identifyWorkId
-                    if (onIdentify != null && identify != null) SeriesMenu { onIdentify(identify) }
+                    if (onIdentify != null && identify != null) SeriesMenu(onRepeatedPages) { onIdentify(identify) }
                 },
             )
         },
@@ -342,7 +346,10 @@ fun SeriesDetailScreen(
 
 /** The series page's menu (ADR 0029); "Identify" needs the server. */
 @Composable
-private fun SeriesMenu(onIdentify: () -> Unit) {
+private fun SeriesMenu(
+    onRepeatedPages: (() -> Unit)?,
+    onIdentify: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val offline = LocalOffline.current
     Box {
@@ -364,6 +371,17 @@ private fun SeriesMenu(onIdentify: () -> Unit) {
                 },
                 modifier = Modifier.testTag(SeriesTags.IDENTIFY),
             )
+            if (onRepeatedPages != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.repeated_pages_menu)) },
+                    enabled = !offline,
+                    onClick = {
+                        open = false
+                        onRepeatedPages()
+                    },
+                    modifier = Modifier.testTag(SeriesTags.REPEATED),
+                )
+            }
         }
     }
 }
@@ -393,6 +411,9 @@ private fun SeriesBody(
                             stringResource(R.string.series_read_count, series.finishedCount, series.workCount),
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        completenessLine(series.completeness)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(SeriesTags.COMPLETENESS))
+                        }
                         series.publishedYear?.let { Text(it.toString(), style = MaterialTheme.typography.bodySmall) }
                         series.readingDirection?.let { Text(it.label(), style = MaterialTheme.typography.bodySmall) }
                         series.ageRating?.let {
@@ -409,7 +430,8 @@ private fun SeriesBody(
                     series.source?.let { source -> SourceCredit(source) }
                 }
                 if (target != null) {
-                    val name = volumeChapterLabel(target.volumeNumber, target.chapterNumber) ?: target.title
+                    val name = volumeChapterLabel(target.volumeNumber, target.chapterNumber, target.volumeEnd, target.chapterEnd)
+                        ?: target.title
                     Button(
                         onClick = { onOpenVolume(target) },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag(SeriesTags.CONTINUE),
@@ -435,7 +457,7 @@ private fun VolumeRow(
     volume: SeriesVolume,
     onClick: () -> Unit,
 ) {
-    val number = volumeChapterLabel(volume.volumeNumber, volume.chapterNumber)
+    val number = volumeChapterLabel(volume.volumeNumber, volume.chapterNumber, volume.volumeEnd, volume.chapterEnd)
     val away = notOnPhone(volume.workId)
     Row(
         Modifier

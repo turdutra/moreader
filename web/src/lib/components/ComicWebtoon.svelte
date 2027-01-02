@@ -77,18 +77,20 @@
 		})
 	);
 
-	function items(): HTMLElement[] {
-		return scroller ? Array.from(scroller.querySelectorAll<HTMLElement>('li[data-page]')) : [];
-	}
+	let strip: HTMLElement | undefined = $state();
+	const pageAt = (index: number) => strip?.children[index] as HTMLElement | undefined;
 
 	function report() {
 		frame = 0;
 		if (!scroller) return;
 		if (restoring) return onpage(start); // still settling on the opened page
-		const list = items();
-		const tops = list.map((li) => li.offsetTop);
-		const heights = list.map((li) => li.offsetHeight);
-		const index = visiblePage(tops, heights, scroller.scrollTop, scroller.clientHeight);
+		const index = visiblePage(
+			strip?.children.length ?? 0,
+			(i) => pageAt(i)?.offsetTop ?? 0,
+			(i) => pageAt(i)?.offsetHeight ?? 0,
+			scroller.scrollTop,
+			scroller.clientHeight
+		);
 		if (index !== inView && Date.now() - scrolledAt < SCROLL_MS) onturn?.();
 		inView = index;
 		onpage(index);
@@ -125,7 +127,7 @@
 	}
 
 	function jump(index: number, smooth = false) {
-		const li = items()[Math.min(Math.max(0, index), pages.length - 1)];
+		const li = pageAt(Math.min(Math.max(0, index), pages.length - 1));
 		if (!li || !scroller) return;
 		scroller.scrollTo({
 			top: li.offsetTop,
@@ -197,7 +199,7 @@
 	data-testid="comic-webtoon"
 >
 	{#key retryTick}
-		<ol class="strip">
+		<ol class="strip" bind:this={strip}>
 			{#each pages as page, i (page.index)}
 				<li
 					data-page={i}
@@ -206,7 +208,7 @@
 				>
 					{#if failed[i]}
 						<p class="fail" role="alert">
-							{t('web.comic.notLoaded', { page: i + 1 })}
+							{t('web.comic.notLoaded', { page: page.index + 1 })}
 							<button
 								class="btn small"
 								onclick={() => {
@@ -221,12 +223,15 @@
 						<img
 							{@attach longPress({ onhold: () => onhold?.(i) })}
 							src={pageUrl(itemId, page.index, width)}
-							alt={t('common.pageN', { page: i + 1 })}
+							alt={t('common.pageN', { page: page.index + 1 })}
 							loading={Math.abs(i - start) <= 1 ? 'eager' : 'lazy'}
 							decoding="async"
 							onload={() => onImageLoad(i)}
 							onerror={() => (failed[i] = true)}
 						/>
+						{#if page.hidden}
+							<span class="hidden-mark">{t('common.hiddenPage')}</span>
+						{/if}
 						{#if region?.page === i && loaded[i]}
 							<div
 								class="outline"
@@ -266,6 +271,18 @@
 		display: block;
 		position: relative;
 		line-height: 0;
+	}
+
+	.hidden-mark {
+		position: absolute;
+		top: 0.5rem;
+		left: 0.5rem;
+		line-height: 1.4;
+		padding: 0.15rem 0.5rem;
+		border-radius: 4px;
+		background: var(--comic-bg);
+		border: 1px solid var(--comic-link);
+		font-size: 0.8rem;
 	}
 
 	.outline {

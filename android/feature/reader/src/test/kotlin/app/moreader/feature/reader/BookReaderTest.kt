@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.allViews
 import androidx.fragment.app.FragmentActivity
 import app.moreader.feature.reader.locator.BookPosition
@@ -86,6 +87,31 @@ class BookReaderTest {
         assertTrue("no error: ${rule.onAllNodesWithTagSafe(ReaderTags.ERROR)}", !rule.onAllNodesWithTagSafe(ReaderTags.ERROR))
     }
 
+    @Test fun `the book waits until it is known which fonts there are, for it would open again for them`() {
+        var fonts by mutableStateOf(OwnFonts(known = false))
+        rule.setContent {
+            BookReader(
+                book = ReaderBook(epub, BookFormat.Epub, "Mini Book"),
+                start = null,
+                prefs = prefs,
+                onPrefsChange = { prefs = it },
+                onPosition = { positions += it },
+                onFlush = { flushes++ },
+                onExit = { exits++ },
+                ownFonts = fonts,
+            )
+        }
+        rule.waitForIdle()
+
+        fun views() = rule.activity.window.decorView.allViews
+            .count { it is WebView }
+        Thread.sleep(500)
+        rule.waitForIdle()
+        assertEquals(0, views())
+        fonts = OwnFonts()
+        rule.waitUntil(10_000) { views() > 0 }
+    }
+
     @Test fun `a file that is not a book shows why, and back leaves`() {
         val junk = folder.newFile("junk.epub").apply { writeText("not a zip") }
         show(ReaderBook(junk, BookFormat.Epub, "Junk"))
@@ -108,9 +134,9 @@ class BookReaderTest {
         assertEquals(ReaderFont.Dyslexic, prefs.font)
         rule.onNodeWithTag(ReaderSettingsTags.flow(ReadingFlow.Scrolled)).performClick()
         assertEquals(ReadingFlow.Scrolled, prefs.flow)
-        rule.onNodeWithTag(ReaderSettingsTags.PUBLISHER_STYLES).performClick()
+        rule.onNodeWithTag(ReaderSettingsTags.PUBLISHER_STYLES).performScrollTo().performClick()
         assertEquals(false, prefs.publisherStyles)
-        rule.onNodeWithTag(ReaderSettingsTags.KEEP_SCREEN_ON).performClick()
+        rule.onNodeWithTag(ReaderSettingsTags.KEEP_SCREEN_ON).performScrollTo().performClick()
         assertEquals(true, prefs.keepScreenOn)
     }
 

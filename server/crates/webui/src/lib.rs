@@ -340,8 +340,10 @@ const LEVEL: u32 = 4;
 
 /// Compresses the JSON, feeds and text of `app` with gzip for clients that take it (browsers and
 /// the Android app do). Never a book, a page or a cover: they are compressed already, and a
-/// download needs its `Content-Length` and ranges. Files are told by their validators and streams
-/// by not having a known size; both pass untouched.
+/// download needs its `Content-Length` and ranges. Files are told by their strong `ETag`, which
+/// names these very bytes, and streams by not having a known size; both pass untouched. An answer
+/// that is made and has an `ETag` all the same gives a weak one (`W/"..."`), which is true of it
+/// compressed or not.
 pub fn with_compression(app: Router) -> Router {
     app.layer(middleware::from_fn(compress))
 }
@@ -356,14 +358,13 @@ fn is_compressible(response: &Response) -> bool {
             let kind = t.split(';').next().unwrap_or("").trim();
             kind.starts_with("text/") || kind.ends_with("json") || kind.ends_with("xml")
         });
-    text && response.status() == StatusCode::OK
-        && [
-            header::ETAG,
-            header::ACCEPT_RANGES,
-            header::CONTENT_ENCODING,
-        ]
-        .iter()
-        .all(|name| !h.contains_key(name))
+    let file = h
+        .get(header::ETAG)
+        .is_some_and(|etag| !etag.as_bytes().starts_with(b"W/"));
+    text && !file
+        && response.status() == StatusCode::OK
+        && !h.contains_key(header::ACCEPT_RANGES)
+        && !h.contains_key(header::CONTENT_ENCODING)
         && response
             .body()
             .size_hint()

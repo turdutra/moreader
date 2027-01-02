@@ -4,7 +4,7 @@
 	import { getJournalSummary, putReadingGoal, type JournalSummary } from '../../api/journal';
 	import { errorMessage } from '../../format';
 	import { intlLocale, t } from '../../i18n/index.svelte';
-	import StatsCharts from './StatsCharts.svelte';
+	import Lazy from '../Lazy.svelte';
 
 	interface Props {
 		year: number;
@@ -84,6 +84,10 @@
 			<dd>{summary ? number(summary.hours_listened) : '…'}</dd>
 		</div>
 		<div>
+			<dt>{t('common.hoursRead')}</dt>
+			<dd>{summary ? number(summary.hours_read) : '…'}</dd>
+		</div>
+		<div>
 			<dt>{t('common.pagesRead')}</dt>
 			<dd>{summary ? number(summary.pages_read) : '…'}</dd>
 		</div>
@@ -132,7 +136,7 @@
 	</div>
 
 	{#if expanded}
-		<StatsCharts {year} />
+		<Lazy load={() => import('./StatsCharts.svelte')} props={{ year }} />
 	{/if}
 </section>
 

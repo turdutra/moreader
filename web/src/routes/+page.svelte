@@ -9,8 +9,7 @@
 	import { listLibrary, listLibraryIds, type LibraryEntry } from '../lib/api/library';
 	import { ageRatings, removeCollectionWork, type OrganisedWork } from '../lib/api/organise';
 	import ContinueRow from '../lib/components/ContinueRow.svelte';
-	import FilterDialog from '../lib/components/library/FilterDialog.svelte';
-	import SaveFilterDialog from '../lib/components/library/SaveFilterDialog.svelte';
+	import Lazy from '../lib/components/Lazy.svelte';
 	import ListHeading from '../lib/components/library/ListHeading.svelte';
 	import SearchField from '../lib/components/library/SearchField.svelte';
 	import SeriesCard from '../lib/components/library/SeriesCard.svelte';
@@ -644,29 +643,36 @@
 {/if}
 
 {#if dialogOpen}
-	<FilterDialog
-		initial={usable}
-		{libraries}
-		{choices}
-		folders={folders.list}
-		{shelfUses}
-		{genreUses}
-		onchange={(chosen) => void countFacets(chosen)}
-		findTags={(chosen, text) => findTags(chosen, here.q, usable.custom, text)}
-		ageRatings={ageRatings(session.info)}
-		{toReview}
-		onapply={(chosen) => apply(chosen)}
-		ondefault={applyAsDefault}
-		onsave={save}
-		onclose={() => (dialogOpen = false)}
+	<Lazy
+		load={() => import('../lib/components/library/FilterDialog.svelte')}
+		props={{
+			initial: usable,
+			libraries,
+			choices,
+			folders: folders.list,
+			shelfUses,
+			genreUses,
+			onchange: (chosen: LibraryFilters) => void countFacets(chosen),
+			findTags: (chosen: LibraryFilters, text: string) =>
+				findTags(chosen, here.q, usable.custom, text),
+			ageRatings: ageRatings(session.info),
+			toReview,
+			onapply: (chosen: LibraryFilters) => apply(chosen),
+			ondefault: applyAsDefault,
+			onsave: save,
+			onclose: () => (dialogOpen = false)
+		}}
 	/>
 {/if}
 
 {#if saving !== undefined}
-	<SaveFilterDialog
-		filter={saving}
-		onclose={() => (saving = undefined)}
-		onsaved={(name) => say(t('web.library.savedFilter', { name }))}
+	<Lazy
+		load={() => import('../lib/components/library/SaveFilterDialog.svelte')}
+		props={{
+			filter: saving,
+			onclose: () => (saving = undefined),
+			onsaved: (name: string) => say(t('web.library.savedFilter', { name }))
+		}}
 	/>
 {/if}
 

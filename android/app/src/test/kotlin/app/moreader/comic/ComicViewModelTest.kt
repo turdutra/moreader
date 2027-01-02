@@ -1,9 +1,13 @@
 package app.moreader.comic
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.SavedStateHandle
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ReadingDirection
+import app.moreader.data.reading.PaceStore
+import app.moreader.data.reading.ReadingChunk
+import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.ReaderTheme
@@ -13,6 +17,7 @@ import app.moreader.support.expectThrows
 import app.moreader.support.stop
 import app.moreader.ui.comic.ComicLoadState
 import app.moreader.ui.comic.ComicViewModel
+import app.moreader.ui.comic.Hiding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -80,6 +85,9 @@ class ComicViewModelTest {
                 """{"id":40,"title":"Akira v4","kinds":["comic"],"missing":false,"item_id":400,"volume_number":4.0}""",
         visit: (suspend () -> Int?)? = null,
         beforeStart: () -> Unit = {},
+        reading: ReadingTimer? = null,
+        look: Boolean = false,
+        handle: SavedStateHandle? = null,
     ): ComicViewModel {
         fake.json("GET", "/api/v1/items/200", ITEM)
         fake.json("GET", "/api/v1/works/20", work)
@@ -93,8 +101,19 @@ class ComicViewModelTest {
         beforeStart()
         fake.start()
         val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
-        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 }, visit = visit)
-            .also { models += it }
+        val clock = { 1_700_000_000_000 }
+        return ComicViewModel(
+            api,
+            SeriesRepository(api) {},
+            settings,
+            scope,
+            200,
+            clock = clock,
+            visit = visit,
+            reading = reading,
+            look = look,
+            handle = handle,
+        ).also { models += it }
     }
 
     private lateinit var settings: ComicSettingsStore
@@ -245,6 +264,111 @@ class ComicViewModelTest {
         assertNull(ready(vm).comic.next)
     }
 
+    @Test fun `just looking saves no page until the place is kept`() {
+        settings = store()
+        val vm = serve(look = true)
+        ready(vm)
+        vm.onPage(50, 180)
+        Thread.sleep(200)
+        assertEquals(0, fake.requests.count { it.method == "PUT" })
+
+        vm.keepPlace()
+
+        val deadline = System.currentTimeMillis() + 10_000
+        while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue(fake.requests.any { it.method == "PUT" })
+    }
+
+    @Test fun `what was chosen outlives the process - the place is kept, the visit is over`() {
+        settings = store()
+        val handle = SavedStateHandle()
+        val looked = serve(look = true, handle = handle)
+        ready(looked)
+        looked.onPage(50, 180)
+        looked.keepPlace()
+        // Android ended the process: the same route with the same arguments, and what was saved.
+        assertEquals(false, serve(look = true, handle = handle).looking.value)
+        assertEquals(true, serve(look = true, handle = SavedStateHandle()).looking.value)
+
+        val visited = serve(visit = { 5 }, handle = handle)
+        assertEquals(5, ready(visited).comic.startPage)
+        visited.onPage(6, 180)
+        val again = serve(visit = { 5 }, handle = handle)
+        ready(again)
+        assertEquals("no visit any more", null, again.visitedPage)
+    }
+
+    @Test fun `a place kept after just looking counts the pages that are not hidden`() {
+        settings = store()
+        val vm = serve(look = true)
+        ready(vm)
+        // The last two pages are credits that were hidden: page 178 is the end.
+        vm.onPages(List(180) { it >= 178 })
+        vm.onPage(178, 180)
+
+        vm.keepPlace()
+
+        val deadline = System.currentTimeMillis() + 10_000
+        while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        val put = fake.requests.first { it.method == "PUT" }
+        val sent = put.body!!.utf8()
+        assertTrue(sent, sent.contains("\"percent\":100"))
+    }
+
+    @Test fun `hiding asks how many comics have the page, hides it, and undo brings it back where the reader was`() {
+        settings = store()
+        var hidden = false
+
+        fun list() =
+            """{"count":180,"hidden_revision":1,"pages":[""" +
+                (0 until 180).joinToString(",") { """{"index":$it,"name":"$it.jpg","hidden":${hidden && it == 36}}""" } +
+                "]}"
+        val vm =
+            serve(beforeStart = {
+                fake.on("GET", "/api/v1/items/200/pages") { FakeServer.jsonResponse(list()) }
+                fake.on("POST", "/api/v1/items/200/pages/36/hide") {
+                    if (it.url.queryParameter("dry_run") != "true") hidden = true
+                    FakeServer.jsonResponse("""{"comics":3,"exact":false,"page_only":false}""")
+                }
+                fake.on("POST", "/api/v1/items/200/pages/36/show") {
+                    hidden = false
+                    FakeServer.jsonResponse("""{"comics":3,"exact":false,"page_only":false}""")
+                }
+            })
+
+        fun until(what: String, done: () -> Boolean) {
+            val end = System.currentTimeMillis() + 10_000
+            while (!done()) {
+                check(System.currentTimeMillis() < end) { "$what did not happen" }
+                Thread.sleep(20)
+            }
+        }
+
+        fun hiddenPages() = runBlocking { ready(vm).comic.source.pages() }.filter { it.hidden }.map { it.index }
+        ready(vm)
+        // The reader turns to page 37.
+        vm.onPage(37, 180)
+
+        vm.askToHide(36)
+        until("the question") { vm.hiding.value is Hiding.Ask }
+        assertEquals(3, (vm.hiding.value as Hiding.Ask).change.comics)
+        assertEquals("only asked", emptyList<Int>(), hiddenPages())
+        assertEquals(0, ready(vm).comic.jumps)
+
+        vm.setHidden(36, hide = true)
+        until("hiding") { vm.hiding.value == Hiding.Done(36) }
+        assertEquals(listOf(36), hiddenPages())
+        // The reader is built again at the page it was on, and goes on from there.
+        assertEquals(37, ready(vm).comic.startPage)
+        assertEquals(1, ready(vm).comic.jumps)
+
+        vm.setHidden(36, hide = false)
+        until("undo") { ready(vm).comic.jumps == 2 }
+        assertNull(vm.hiding.value)
+        assertEquals(emptyList<Int>(), hiddenPages())
+        assertEquals(37, ready(vm).comic.startPage)
+    }
+
     @Test fun `a visit to a clipping leaves the saved page until another page is turned to`() {
         settings = store()
         val vm =
@@ -267,5 +391,44 @@ class ComicViewModelTest {
             Thread.sleep(20)
         }
         assertEquals(null, vm.returnPage.value)
+    }
+
+    @Test
+    fun `the next screen is turned to and timed per page, a jump is not`() {
+        var now = 0L
+        val paces = mutableListOf<Double>()
+        val store =
+            object : PaceStore {
+                override fun samples(kind: String) = paces.toList()
+
+                override fun add(
+                    kind: String,
+                    seconds: Double,
+                ) {
+                    paces += seconds
+                }
+            }
+        val chunks = mutableListOf<ReadingChunk>()
+        settings = store()
+        val vm = serve(reading = ReadingTimer("comic", store, send = { chunks += it }, clock = { now }))
+        ready(vm)
+
+        fun show(
+            at: Long,
+            first: Int,
+            last: Int = first,
+        ) {
+            now = at
+            vm.onScreen(first, last, 40)
+        }
+        show(0, 1)
+        show(10_000, 2, 3)
+        // The spread is left by a jump to page 30 (no pace), which is then turned back from.
+        show(30_000, 30)
+        show(70_000, 29)
+        assertEquals(listOf(10.0, 40.0), paces)
+        now = 75_000
+        vm.readingHidden()
+        assertEquals(75, chunks.sumOf { it.seconds })
     }
 }

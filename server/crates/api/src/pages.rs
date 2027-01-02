@@ -47,6 +47,7 @@ use axum::response::{IntoResponse, Response};
 use db::covers::Flush;
 use db::items::ItemFile;
 use db::{ItemKind, items, libraries};
+use domain::repeated::{Content, noted};
 use scanner::archive::{ArchiveFormat, ComicArchive, ExtractError, Page, image_mime, read_place};
 use scanner::comic::folder_page_names;
 use scanner::limits::MAX_PAGE_BYTES;
@@ -311,6 +312,11 @@ pub struct PageInfo {
     /// Pixels; null: not known without decoding the image.
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// The readers skip this page: a person hid it (ADR 0039 slice 13). It keeps its number and
+    /// can still be fetched. Absent (also from older servers): false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub hidden: bool,
 }
 
 /// The pages of a comic in reading order.
@@ -318,6 +324,11 @@ pub struct PageInfo {
 pub struct PagesResponse {
     pub count: u32,
     pub pages: Vec<PageInfo>,
+    /// `hidden_pages_revision` of `GET /api/v1/me/changes` when this list was made: a client that
+    /// keeps the list asks again when that number is another. Absent from older servers, which
+    /// cannot hide pages.
+    #[schema(required = false)]
+    pub hidden_revision: i64,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -364,7 +375,7 @@ fn not_a_comic(why: &str) -> ApiError {
 }
 
 /// The file of a comic item that is on disk (a comic has one: the archive, or the folder).
-async fn comic_file(
+pub(crate) async fn comic_file(
     state: &AppState,
     access: &db::access::Access,
     item_id: i64,
@@ -434,7 +445,7 @@ struct Index {
 }
 
 /// Raised when the index, or what is found in an archive, changes.
-const INDEX_VERSION: u32 = 1;
+const INDEX_VERSION: u32 = 2;
 const INDEX: &str = "index";
 
 impl Index {
@@ -442,7 +453,10 @@ impl Index {
     /// by a power cut) is not there.
     fn read(dir: &Path, stat: FileStat) -> Option<Self> {
         let index: Self = serde_json::from_slice(&std::fs::read(dir.join(INDEX)).ok()?).ok()?;
-        (index.version == INDEX_VERSION && index.stat == stat).then_some(index)
+        // Version 2 added the checksums; a tar has none, so its old index still says all.
+        let current = index.version == INDEX_VERSION
+            || index.version == 1 && index.format == ArchiveFormat::Tar;
+        (current && index.stat == stat).then_some(index)
     }
 
     /// Open the archive and keep what it says in `dir`. A cache that cannot be written (a full
@@ -541,27 +555,82 @@ pub(crate) async fn list(
     Ok(Json(list_pages(&state, &file).await?))
 }
 
-async fn list_pages(state: &AppState, file: &ItemFile) -> Result<PagesResponse, ApiError> {
-    let names: Vec<String> = match source_of(state, file).await? {
+/// The name and the content (if the archive has a checksum for it) of every page.
+async fn named_pages(
+    state: &AppState,
+    file: &ItemFile,
+) -> Result<Vec<(String, Option<Content>)>, ApiError> {
+    Ok(match source_of(state, file).await? {
         Source::Archive(archive) => {
             let (_, index) = index_of(state, archive, &cache_key(file)).await?;
-            index.pages.into_iter().map(|page| page.name).collect()
+            index
+                .pages
+                .into_iter()
+                .map(|page| {
+                    let content = content_of(&page);
+                    (page.name, content)
+                })
+                .collect()
         }
-        Source::Folder { dir, .. } => folder_pages(dir).await?,
-    };
-    let count = u32::try_from(names.len()).unwrap_or(u32::MAX);
+        Source::Folder { dir, .. } => folder_pages(dir)
+            .await?
+            .into_iter()
+            .map(|name| (name, None))
+            .collect(),
+    })
+}
+
+fn content_of(page: &Page) -> Option<Content> {
+    page.crc32.map(|crc32| Content {
+        crc32,
+        size: page.size,
+    })
+}
+
+/// The content of every page of the comic in `file`, in order.
+pub(crate) async fn page_contents(
+    state: &AppState,
+    file: &ItemFile,
+) -> Result<Vec<Option<Content>>, ApiError> {
+    let pages = named_pages(state, file).await?;
+    Ok(pages.into_iter().map(|(_, content)| content).collect())
+}
+
+async fn list_pages(state: &AppState, file: &ItemFile) -> Result<PagesResponse, ApiError> {
+    let pages = named_pages(state, file).await?;
+    // Noted here as well as by the background pass, which has not reached every comic yet.
+    if !db::repeated::is_read(&state.db, file.item_id, &file.fingerprint).await? {
+        let marks = noted(pages.iter().map(|(_, content)| *content));
+        // The comic opens also when that cannot be stored now (a full disk, a long write of somebody else).
+        if let Err(e) =
+            db::repeated::store(&state.db, file.item_id, &file.fingerprint, &marks).await
+        {
+            crate::state::not_noted(&e);
+        }
+    }
+    // Before what is hidden: a change in between is then asked for once more, never missed.
+    let hidden_revision = db::repeated::revision(&state.db).await?;
+    let hidden = db::repeated::hidden_in(&state.db, file.item_id, &file.fingerprint).await?;
+    let count = u32::try_from(pages.len()).unwrap_or(u32::MAX);
+    let mut pages: Vec<PageInfo> = pages
+        .into_iter()
+        .zip(0u32..)
+        .map(|((name, content), index)| PageInfo {
+            index,
+            name,
+            width: None,
+            height: None,
+            hidden: hidden.is(index, content),
+        })
+        .collect();
+    // Never everything.
+    if pages.iter().all(|p| p.hidden) {
+        pages.iter_mut().for_each(|p| p.hidden = false);
+    }
     Ok(PagesResponse {
         count,
-        pages: names
-            .into_iter()
-            .zip(0u32..)
-            .map(|(name, index)| PageInfo {
-                index,
-                name,
-                width: None,
-                height: None,
-            })
-            .collect(),
+        pages,
+        hidden_revision,
     })
 }
 
@@ -601,7 +670,7 @@ pub(crate) async fn page(
     serve_page(&state, &file, index, width, &headers).await
 }
 
-fn no_such_page(index: u32) -> ApiError {
+pub(crate) fn no_such_page(index: u32) -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "no_such_page",
@@ -949,6 +1018,7 @@ async fn extracted_page(
     name: String,
 ) -> Result<Original, ApiError> {
     let limit = state.page_cache.limit();
+    let mut again = false;
     loop {
         if let Some(data) = read_cached(dir, i).await {
             return Ok(Original { name, data });
@@ -971,6 +1041,11 @@ async fn extracted_page(
                 .await
                 .map_err(|_| ApiError::busy(EXTRACT_RETRY_AFTER))?
                 .map_err(ApiError::internal)?;
+                // Another extraction may have ended between the look into the cache and this turn.
+                // To make it again would take the pages away from those that are about to read them.
+                if let Some(data) = read_cached(dir, i).await {
+                    return Ok(Original { name, data });
+                }
                 let written = tell.subscribe();
                 let (archive, dir) = (archive.try_clone(), dir.to_path_buf());
                 let state = state.clone();
@@ -1001,6 +1076,8 @@ async fn extracted_page(
         return match job.await.map_err(ApiError::internal)?? {
             Extraction::Done => match read_cached(dir, i).await {
                 Some(data) => Ok(Original { name, data }),
+                // Gone already, to make room for another comic: once more.
+                None if !std::mem::replace(&mut again, true) => continue,
                 None => Err(no_such_page(u32::try_from(i).unwrap_or(u32::MAX))),
             },
             Extraction::TooLarge => Err(comic_too_large(limit)),
@@ -1285,6 +1362,28 @@ mod tests {
         });
         assert_eq!(page.unwrap(), [2; 1000]);
         assert_eq!(extracted(&state, &path, 0).await.unwrap(), [1; 1000]);
+    }
+
+    #[tokio::test]
+    async fn what_was_extracted_while_waiting_for_the_turn_is_not_extracted_again() {
+        let config = tempfile::tempdir().unwrap();
+        let state = state_with_config(config.path()).await;
+        let (path, dir) = solid(config.path());
+        let busy = Arc::clone(&state.page_cache.extraction)
+            .try_acquire_owned()
+            .unwrap();
+        // It found nothing in the cache and waits for its turn; then the pages are there.
+        let (page, ()) = tokio::join!(extracted(&state, &path, 1), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            std::fs::create_dir_all(&dir).unwrap();
+            for i in 0..3 {
+                std::fs::write(extracted_path(&dir, i), [9; 5]).unwrap();
+            }
+            std::fs::write(dir.join("done"), b"").unwrap();
+            drop(busy);
+        });
+        assert_eq!(page.unwrap(), [9; 5]);
+        assert_eq!(std::fs::read(extracted_path(&dir, 0)).unwrap(), [9; 5]);
     }
 
     /// While somebody waits for an archive to be extracted, for pages and for thumbnails, the rest

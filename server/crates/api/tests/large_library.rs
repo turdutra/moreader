@@ -171,6 +171,54 @@ async fn populate(db: &Db, works: i64) {
             .to_owned(),
         "INSERT INTO collection_works (collection_id, work_id, position) SELECT 30, i, r FROM w WHERE i % 10 = 4"
             .to_owned(),
+        // Time read and listened (ADR 0039, 3): an hour and a half a day in chunks of a minute, for three
+        // years, and 200 others with a little each.
+        "WITH RECURSIVE c (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 100000)
+         INSERT INTO reading_sessions (user_id, item_id, started_at, seconds, words, client_id)
+         SELECT 2, (i / 600) % 5000 + 1, 1640995200 + (i / 90) * 86400 + (i % 90) * 60, 60, 250, 'r' || i FROM c"
+            .to_owned(),
+        "INSERT INTO users (id, username, password_hash, role, library_access, allow_unrated)
+         SELECT 1000 + i, 'user ' || i, '', 'user', 'all', 1 FROM n WHERE i <= 200"
+            .to_owned(),
+        "INSERT INTO reading_sessions (user_id, item_id, started_at, seconds, client_id)
+         SELECT 1001 + i % 200, i % 5000 + 1, 1640995200 + i * 600, 60, 'r' || i FROM n"
+            .to_owned(),
+        "INSERT INTO progress (user_id, item_id, locator_json, percent, updated_at, changed_at)
+         SELECT 1000 + u.i, (p.i * 97 + u.i * 31) % 5000 + 1, '{\"href\":\"ch1.xhtml\"}', p.i % 100, 1600000000, 1600000000
+         FROM n u JOIN n p ON p.i <= 50 WHERE u.i <= 200 GROUP BY 1, 2"
+            .to_owned(),
+        // The words of a diligent reader.
+        "INSERT INTO user_words (user_id, id, word, language, word_key, lang_key, sentence, work_id, item_id, search,
+             created_at, updated_at, looked_at)
+         SELECT 2, 'word-' || i, 'word' || i, 'en', 'word' || i, 'en', 'A sentence of the book around it.', i % 5000 + 1,
+             i % 5000 + 1, 'word' || i || ' a sentence of the book around it', 1, 1, 1600000000 + i FROM n WHERE i <= 20000"
+            .to_owned(),
+        // A history that was imported, of books that are not in the library.
+        "INSERT INTO works (id, title, genres, tags, title_key, sort_title, gone_at, imported_by, created_at, updated_at)
+         SELECT 1000000 + i, 'Imported ' || i, '[]', '[]', 'imported ' || i, 'imported ' || i, 1, 2, 1, 1 FROM n WHERE i <= 2000"
+            .to_owned(),
+        "INSERT INTO reads (user_id, work_id, status, finished_on, created_at, updated_at)
+         SELECT 2, 1000000 + i, 'finished', date('2010-01-01', '+' || i || ' days'), 1, 1 FROM n WHERE i <= 2000"
+            .to_owned(),
+        // The pages of all comics are noted; the second one is the same in a series. Some are hidden.
+        "INSERT INTO page_mark_reads (item_id, fingerprint)
+         SELECT it.id, f.fingerprint FROM items it JOIN item_files f ON f.item_id = it.id WHERE it.kind = 'comic'"
+            .to_owned(),
+        "INSERT INTO page_marks (item_id, page_index, crc32, size)
+         SELECT it.id, p.i, CASE p.i WHEN 1 THEN it.work_id / 50 ELSE it.id * 10 + p.i END, 100000
+         FROM items it JOIN n p ON p.i <= 9 WHERE it.kind = 'comic'"
+            .to_owned(),
+        "INSERT INTO hidden_pages (series_id, crc32, size, sample_index, hidden_at)
+         SELECT i, i - 1, 100000, 1, 1 FROM n WHERE i <= 100"
+            .to_owned(),
+        // Every audiobook has an ASIN and was asked about.
+        "UPDATE works SET asin = printf('B%09d', id) WHERE id IN (SELECT work_id FROM items WHERE kind = 'audio')"
+            .to_owned(),
+        "UPDATE item_files SET duration_s = 3000 WHERE item_id IN (SELECT id FROM items WHERE kind = 'audio')"
+            .to_owned(),
+        "INSERT INTO chapter_lookups (item_id, asin, duration_s)
+         SELECT it.id, b.asin, 36000 FROM items it JOIN works b ON b.id = it.work_id WHERE it.kind = 'audio'"
+            .to_owned(),
         "DROP TABLE w".to_owned(),
         "DROP TABLE n".to_owned(),
         "DROP TABLE bench".to_owned(),
@@ -238,6 +286,11 @@ async fn timings() {
 
     let filter = |f: &str| format!("/api/v1/works?limit=60&filter={}", encoded(f));
     let deep = works * 3 / 4;
+    // Not a time to come: a phone with such a one starts over.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let routes: Vec<(&str, String)> = [
         ("works, by title", "/api/v1/works?limit=60".to_owned()),
         ("works, 200 of them", "/api/v1/works?limit=200".to_owned()),
@@ -407,11 +460,18 @@ async fn timings() {
         ("annotations", "/api/v1/me/annotations?limit=50".to_owned()),
         ("reads", "/api/v1/me/reads?limit=50".to_owned()),
         ("stats", "/api/v1/me/stats?year=2024".to_owned()),
+        ("activity", "/api/v1/me/activity?year=2024".to_owned()),
+        ("words", "/api/v1/me/words?limit=50".to_owned()),
+        ("words, q", "/api/v1/me/words?limit=50&q=word199".to_owned()),
+        (
+            "in step, no audiobook",
+            "/api/v1/works/1/in-step?item=1".to_owned(),
+        ),
         ("continue", "/api/v1/continue".to_owned()),
         ("sync: progress, all", "/api/v1/progress?since=0".to_owned()),
         (
             "sync: progress, none new",
-            "/api/v1/progress?since=1900000000".to_owned(),
+            format!("/api/v1/progress?since={now}"),
         ),
         (
             "sync: changes, all",
@@ -419,7 +479,7 @@ async fn timings() {
         ),
         (
             "sync: changes, none new",
-            "/api/v1/me/changes?since=1900000000".to_owned(),
+            format!("/api/v1/me/changes?since={now}"),
         ),
         ("folders", "/api/v1/collections".to_owned()),
         (
@@ -458,6 +518,58 @@ async fn timings() {
             ms(theirs),
             size / 1000
         );
+    }
+    // Finding duplicates (ADR 0039, 12) is for admins only, and has to stay under a second.
+    if "duplicates".contains(&only) {
+        let admin = app.token("admin", "bench").await;
+        let uri = "/api/v1/works/duplicates";
+        let (time, size) = median(&app, rounds, || Req::get(uri).bearer(&admin)).await;
+        let found = app.send(Req::get(uri).bearer(&admin)).await.json["total"].clone();
+        println!(
+            "| duplicates ({found} groups), as admin | {} | | {} |",
+            ms(time),
+            size / 1000
+        );
+    }
+    if "repeated pages".contains(&only) {
+        let admin = app.token("admin", "bench").await;
+        let uri = "/api/v1/series/5/repeated-pages";
+        let (time, size) = median(&app, rounds, || Req::get(uri).bearer(&admin)).await;
+        println!(
+            "| repeated pages, as admin | {} | | {} |",
+            ms(time),
+            size / 1000
+        );
+    }
+    // What runs by itself: after each scan, and every few minutes.
+    if "background".contains(&only) {
+        let db = app.db();
+        for what in [
+            "comics to note",
+            "chapters to fetch",
+            "imported books that arrived",
+        ] {
+            let mut times = Vec::new();
+            for _ in 0..rounds {
+                let start = Instant::now();
+                match what {
+                    "comics to note" => {
+                        assert!(db::repeated::unread(db, 0, 100).await.unwrap().is_empty());
+                    }
+                    "chapters to fetch" => {
+                        assert!(db::chapters::due(db, 1, 20).await.unwrap().is_empty());
+                        assert_eq!(db::chapters::next_retry_at(db).await.unwrap(), None);
+                    }
+                    _ => assert_eq!(db::imports::join_arrived(db, 1).await.unwrap(), 0),
+                }
+                times.push(start.elapsed());
+            }
+            times.sort();
+            println!(
+                "| background: {what} | {} | | |",
+                ms(times[times.len() / 2])
+            );
+        }
     }
     // The covers of a grid, all asked for at once as a browser does; the thumbnails are there.
     let shown = [13, 23, 33, 43, 63];
@@ -515,9 +627,9 @@ fn ms(d: Duration) -> String {
 /// answer.
 async fn median(app: &App, rounds: usize, request: impl Fn() -> Req) -> (Duration, usize) {
     let first = app.send(request()).await;
-    // 404: a work the narrower user may not see.
+    // 204: a book with nothing to answer. 404: a work the narrower user may not see.
     assert!(
-        matches!(first.status.as_u16(), 200 | 404),
+        matches!(first.status.as_u16(), 200 | 204 | 404),
         "{:?}",
         first.json
     );

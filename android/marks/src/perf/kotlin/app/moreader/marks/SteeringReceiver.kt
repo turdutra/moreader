@@ -37,6 +37,14 @@ class SteeringReceiver : BroadcastReceiver() {
                 to.back()
             }
 
+            "listen" -> {
+                if (voice?.listen?.invoke() != true) MarkLog.write("steer.refused listen")
+            }
+
+            "voice-toggle" -> {
+                voice?.toggle?.invoke()
+            }
+
             "forget" -> {
                 val kept = intent.getStringExtra("name").orEmpty()
                 scope.launch {
@@ -58,6 +66,10 @@ class SteeringReceiver : BroadcastReceiver() {
         /** The app on screen; it stays when its window goes, the test app is started anew for every run. */
         @Volatile
         var steering: Steering? = null
+
+        /** The ebook on screen. */
+        @Volatile
+        var voice: VoiceSteering? = null
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }

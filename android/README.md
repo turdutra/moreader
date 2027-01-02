@@ -161,14 +161,30 @@ files, and playback of imported audio.
 
 | | EPUB | PDF | MOBI, AZW3, FB2 | Comics | Audiobooks |
 | --- | --- | --- | --- | --- | --- |
-| Highlights and notes | yes | no | yes | no | no |
+| Highlights and notes | yes | new view | yes | no | no |
 | Bookmarks | yes | yes | yes | yes (as before) | yes, with a note |
 | Export as Markdown | yes | yes | yes | from the server | yes |
-| Search in the book | yes | no | yes | | |
-| Read aloud | yes | no | yes (foliate) | | |
-| Dictionary and translation | yes | no | yes | | |
+| Search in the book | yes | new view | yes | | |
+| Read aloud | yes | new view | yes (foliate) | | |
+| Dictionary and translation | yes | new view | yes | | |
 
-PDF has bookmarks only: Readium 3.4.0's `PdfNavigatorFragment` offers no selection, decorations or text.
+PDF has two views (ADR 0039, 9). The **simple view** (Readium's `PdfNavigatorFragment`, PDFium) is the default: it turns pages and has bookmarks only. The **new view**
+(`androidx.pdf`; the switch "New PDF view" in the reading settings, on Android 15, or 11 to 14 with SDK extension 13) scrolls and has all of the above; it parses the file in an isolated process and draws at most one bitmap of the screen's larger side squared per page near the one on screen, and 800 x 800 tiles of what is visible
+when zoomed further. A file it failed with opens in the simple view.
+
+**Only a phone can show these, in this order** (the tests cannot draw `PdfView`):
+
+1. With "New PDF view" on, a PDF opens at the page it was left at; turning (taps on the sides, scrolling) saves the page; back and reopen.
+2. Long press selects a word, the handles move, **our** panel comes up and no menu of Android's beside it; copy, look up, translate.
+3. Highlight, close, reopen: it is on the same words; the web shows it there. A highlight made on the web shows in the app.
+4. Search: results arrive while it searches; a tap goes to the hit and marks it.
+5. Contents, slider, links inside the document and to the web, "back to where I was"; a tap on a highlight opens it.
+6. Read aloud: sentences over page borders, the marked sentence, pages turning by themselves, screen off, rotation.
+7. "New PDF view" off and on: the same page both ways.
+8. A password-protected PDF and a broken one (the present messages); a PDF of 500 pages and one of 300 MB (time to the first page, memory in `adb shell dumpsys meminfo`).
+9. Zoom far in and scroll fast; landscape; a tablet.
+10. The release build (R8): all of 1 to 4 once more.
+11. After `adb shell am crash app.moreader` with a PDF on screen, the next opening of that file uses the simple view and says so; "Try the new view again".
 
 - **Marks** are in Room at once and sent through the outbox (`annotation_create/update/delete`); other devices' marks come
   with `/me/changes`. Selecting text opens a panel (not a modal sheet, so the handles keep working): five highlight
@@ -185,6 +201,34 @@ PDF has bookmarks only: Readium 3.4.0's `PdfNavigatorFragment` offers no selecti
 - **Privacy:** translated text stays on the phone, but ML Kit itself reports usage metrics to Google (its terms), and
   models are fetched from Google, not through the app's HTTP client. A voice marked "sends the text to the voice maker's
   server" does that.
+
+## Type, pictures and words (ADR 0039 slice 7)
+
+- **Justified** hyphenates by the book's language. In an EPUB it needs the book's own styles off, like the line spacing
+  (Readium's rule). **Only for this book** keeps all of the type (theme, size, font, spacing, margins, layout) with the book
+  on this phone, for at most 200 books.
+- **Own fonts** (TTF, OTF, WOFF2) are the account's: downloaded into `filesDir/fonts`, there offline, wiped at sign-out. An
+  EPUB gets them from the container Readium serves (`FontContainer`), MOBI and FB2 from the asset loader under `/font/`.
+  An EPUB is opened again when the set of fonts changes: Readium takes them when it opens.
+- **Listen** (ADR 0040, level 2) plays the audiobook from the page: `VoiceFollower` (which sentence, what to save, no views),
+  `VoiceStore` (sentences, `follow.json` beside a download), `VoiceFollow` in the reader (mark, turn, let go). Turn and jump
+  for it only through Readium's navigator, never by scrolling the page from a script.
+- **Volume keys** turn pages when switched on, except while the book is read aloud or something plays. The activity hands
+  the keys no view took to the reader (`ReaderKeys`).
+- **Pictures** open large with a tap. In MOBI and FB2 the page sends only the size and SHA-256 of the tapped picture; the
+  app reads it from the book (`BookPictures`).
+- **Just look** (the Read button's menu) keeps no place, no time and no status until "Keep this place". Not for audiobooks,
+  and not on the page of a book that is only on the phone.
+- **Words**: "Look up" keeps the word and its sentence through the outbox; the Journal's menu has the list.
+
+Only a phone can show:
+
+- Hyphenation: the web view hyphenates only with a dictionary for the book's language.
+- An own font in an EPUB and in a MOBI or FB2, also offline, and a WOFF2.
+- Volume keys on EPUB, PDF, MOBI and FB2, with the volume slider staying away; with music playing they are the volume.
+- A tap on a picture: a plain one, an SVG cover, one inside a link (which follows the link), a small ornament (which turns
+  the page), in a large MOBI and a zipped FB2; pinch, pan, double tap, back, and TalkBack reading the alt text.
+- The system's file picker offering font files.
 
 ## Background downloads
 
@@ -265,6 +309,15 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
 - **A page turns in about 200 ms.** In an EPUB `QuickTurns` puts its slide around two functions of Readium's page script. Readium
   does not know of that slide, so each of its functions that jumps must end it (`QuickTurns.JUMPS`). After an update of Readium look
   at `QuickTurnsTest`.
+- **A script in a page does for the whole chapter only what it can keep.** A chapter can be a whole book in one file, and the page
+  answers no finger while a script runs. `VoiceLook` put the chapter's text together for every sentence, and longer for each letter
+  that was there already: 2 s for 200,000 letters. Now it is made once per chapter and kept with the page's `body`, as the number of
+  its words is; the page does not change while it is shown.
+- **Listen is asked about when it is used.** Every EPUB asks for its map (`InStepStore`): once for the question and for "Listen", after the
+  first page (`afterThePage`), with the `ETag` of the one that is kept (some hundred KB with an anchor for each sentence), and of the book
+  this phone knows the item to be in. The sentences are read when somebody listens (`VoiceStore`). A paused player is not looked at.
+- **What a sync says every time is dealt with once.** The revision of the hidden pages comes with each; `refreshHiddenPages` keeps the
+  one it was done for, and reads no manifest for it again.
 - **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
   and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
   side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
@@ -294,7 +347,20 @@ tools/perf.py --serial <phone> --items                       # ids of the books 
 tools/perf.py --serial <phone> --comic 12 --epub 34 --pdf 56 --compile speed-profile --out /tmp/after
 ```
 
-It acts on the test app only and changes no setting. The phone must be awake and unlocked. Nothing else should keep the
+Some tests run only when they are named (`--only`), because they need something prepared:
+
+| | |
+| --- | --- |
+| `asks` | everything that is asked for until 6 s after the first page, with KB: what an opening costs the network |
+| `listen` | the first `--epub`, which needs an audiobook and sentences ("Follow the voice…"): how soon it speaks, what each sentence costs the page, and the processor's time for the app and for the web page, playing and paused. Turn the sound down |
+| `comic-next` | `--comic A --next B`, with A left three pages before its end, on an unmetered network |
+| `comic-ahead` | see below |
+| `memory` | each book: memory when it is open, after `--swipes` swipes (taps in an EPUB) and 15 s after Home, and the frames of the moving |
+
+A PDF is measured in the view that is chosen in the test app's reading settings: run `pdf`, `turns` and `memory` once with "New PDF view" off and once
+on.
+
+It acts on the test app only and changes no setting (`memory` presses Home). The phone must be awake and unlocked. Nothing else should keep the
 server's machine busy: builds beside a session show up as slow answers. Books that are not on the phone vary most from run
 to run (the line does): give them 5 runs or more; page turns, tabs and scrolling are steady after 2.
 
@@ -314,6 +380,10 @@ What keeps the app running and the user's data whole when something goes wrong, 
 - **A server's answer is old by the time it is stored.** Whether something of ours waits is asked in the transaction that
   stores the answer, not before the request. A position that waits is never replaced, and a later one of this phone never
   gives way to an earlier one (`ProgressStore`, `OutboxHandlers.putProgress`).
+- **Words stay on the page when it is laid out anew** (2027-01-02). Readium keeps the distance from the beginning of the chapter in
+  pixels, so a larger type or a font that came late moved the place by many pages, and that was saved. `KeepPlace` puts a script in each
+  chapter that goes back to the letter the page began with. After an update of Readium look at `KeepPlaceTest` and try a long chapter on a
+  phone: text size up three steps and down again must end on the same page.
 - **The process that draws web views can go at any time.** Android takes it back when memory is short. A web view whose
   client does not answer `onRenderProcessGone` then takes the app with it; Readium's do not, so the reader wraps them
   (`feature/reader/web/WebViews.kt`) and builds the page again where it was. A new `WebView` needs an answer too.
@@ -321,6 +391,8 @@ What keeps the app running and the user's data whole when something goes wrong, 
   app use `collectAll`: one value that fails must not be the last they see. This is a net, not a way to handle errors.
 - **`BadResponseException` is not an `IOException`.** A server of another version answers JSON the app cannot read; whoever
   catches the one almost always wants the other.
+- **`androidx.pdf` parses in an isolated process** that also creates `MoreaderApplication`: whatever `onCreate` and the other callbacks
+  of the application do must come after `if (isolated()) return`.
 - **Settings files** come from `preferencesFile` (a damaged one starts over, it does not stop the app) and, but for the
   token, through `ForgivingPreferences`.
 - **Signing out** takes the token first and the session last, and is finished at the next start if it was cut short. A
@@ -332,6 +404,24 @@ What keeps the app running and the user's data whole when something goes wrong, 
   it fits together (`ZipIndex`); else all bytes are waited for, never the move of the file: whoever holds it waits for himself.
 - **What nobody asked for must not be heard of.** `ContinueAhead` catches everything: a full phone answers a write with an
   exception of Room's, not with an `IOException`.
+- **A visit keeps no place, anywhere** (audit of 2027-01-02, with the points below). The voice is followed also while its reader is under
+  another screen, so `VoiceFollower` looks whether the player visits a moment (`visitReturnS`) before it saves the place in the text.
+  The clipping a book was opened at is gone to once (`spotMark`): a reader that is drawn again would store it as the place.
+- **What was chosen in a reader outlives the process.** The route still says "just look" or names the clipping when Android makes the
+  screen anew. "Keep this place" and the end of a visit are in the `SavedStateHandle`.
+- **A service started by a headset shows a notification at once** (`PlaybackService.onStartCommand`). Android ends the app without one
+  within seconds, and Media3 has one only when there is something to play. Look at this after an update of Media3.
+- **A concurrent collection is copied with `asItIsNow`**, not `toList`, which throws when the last element leaves between its two
+  questions. In a sign-out that left what came after it undone.
+- **Android gives back at most 2 MB in one row** and throws for more. What the server sends is measured before it goes into `journal_cache`
+  (`SeriesCache`, `InStepStore`).
+- **Every page of a book is cleaned, whatever it says it is.** MOBI and AZW3 write their chapters past the events that an EPUB goes through
+  (`cleanBook` in `assets/reader/sanitize.js`), a page of an EPUB can have a type nobody knows, and a web view takes all that ends in
+  `+xml` for a page. The rules are the website's: `SanitizerParityTest` and `sanitizeAndroid.test.ts` on the web hold them together.
+- **A resync replaces what is here only when all of the new is here** (`SyncRepository`), or a server that goes away in the middle leaves the
+  books without their places. A player that only stands there does not store its place again: that would give it today's date.
+- **What another app or a book says of a file is a hint.** A provider can throw anything, a picture in a zip can be a thousand times what it
+  says, an answer can have no end: each is read up to a limit.
 - **What is selected is what is listed.** While a change of a shelf waits, the list is the phone's own; "Select all" and a series
   card then ask the phone too (`SelectionSearch.shelf`). Otherwise "Hide" could reach a book that was not on screen.
 
@@ -584,10 +674,12 @@ feature/reader/          the ebook reader: Readium for EPUB/PDF, foliate-js WebV
 | --- | --- |
 | `Timeline.kt` | the continuous timeline of a multi-file book (global position = start of the track + offset), chapters, resume rule; the same rules as `web/src/lib/player/timeline.ts` |
 | `SleepTimer.kt` | 15/30/45/60 minutes or end of chapter, with a 15-second fade-out (at 2x the chapter fade is in wall-clock time) |
+| `PlaybackRules.kt` | going back after a pause, what counts as a jump, skip silence near a chapter's end, the shake (ADR 0039, slice 1) |
+| `CarLibrary.kt`, `CarIds.kt`, `CarCovers.kt` | what Android Auto lists, read from Room; the media ids; the covers' content provider |
 | `ListeningTracker.kt`, `ListeningOutbox.kt` | wall-clock listening time cut into chunks of 60 s with a UUID `client_id`; each chunk is stored in the app-wide outbox at once (with its book), so closing the player or opening another book loses nothing; a failed upload stays and is re-sent unchanged, so the server counts it once; a 4xx other than 408/429 is dropped |
 | `ProgressSaver.kt`, `ProgressBodies.kt` | the position at most every 15 s while playing, at once on pause/stop/close, the latest one only; `ProgressStore.keep` stores each of them and sends one a minute (ADR 0032); a `409` is not an error: the server's row is reported (the player offers "Jump there") and the position is not sent again |
 | `AudiobookLoader.kt` | item + files + chapters + saved position, track order (track number, then natural file order), a chapter per file when the book has none |
-| `PlaybackManager.kt`, `PlaybackService.kt`, `ControllerPolicy.kt` | the ExoPlayer and the MediaSession around it; who may connect to the session |
+| `PlaybackManager.kt`, `PlaybackService.kt`, `ControllerPolicy.kt` | the ExoPlayer and the MediaLibrarySession around it; who may connect to the session |
 
 **Authenticated streaming.** ExoPlayer reads `/api/v1/files/{id}/content` through `OkHttpDataSource` built from the
 app's one `OkHttpClient`, derived with `forStreaming()` (`data/net/Http.kt`: `newBuilder()` keeps the cleartext guard,
@@ -598,29 +690,53 @@ and checks the token, the `Range` header of a seek, the guard and that the token
 
 **One timeline.** The files of a book are concatenated into a single media item (`ConcatenatingMediaSource2`, with
 the durations the server knows), so the position, duration, seeking and the system seek bar are over the whole book.
-A file without a known length is given an estimate from its size (only seeking is affected). The notification's
-previous/next buttons go to the previous/next chapter (`BookPlayer`, a `ForwardingPlayer`), and skip back/forward use
-the intervals the listener chose (10/15/30 s and 15/30/45/60 s, kept in DataStore).
+A file without a known length is given an estimate from its size (only seeking is affected). "Next" and "previous" of
+a headset, the car and the notification skip the chosen seconds (10/15/30 s back, 15/30/45/60 s forward, kept in
+DataStore), or change chapter when the listener turned that on (`BookPlayer`, a `ForwardingPlayer`); the notification's
+buttons carry the icon of the seconds, or a plain one where Media3 has none (45, 60).
 
-**Who may control the session.** `PlaybackService` is exported (the system must reach it), so `SessionGate`
-(`MediaSession.Callback.onConnect`) accepts only the app itself, controllers the platform vouches for
-(`ControllerInfo.isTrusted`: system UI, the media notification, apps with media control or notification access) and
-the packages in `ControllerPolicy.SYSTEM_PACKAGES` (system UI, Bluetooth, Android Auto when it is declared); any other
-installed app is rejected, so it cannot read the title and cover or press play. Accepted controllers other than the
-app get the player's commands without `SET_MEDIA_ITEM` and `CHANGE_MEDIA_ITEMS`, and `onAddMediaItems` /
-`onSetMediaItems` fail for them: only moreader chooses what plays (items from outside would be fetched with the app's
-HTTP client). Not testable without a device: that Bluetooth and headset buttons really arrive as one of those
-packages on every Android version; if a device's button presses stop working, look at the controller's package in
-`onConnect` and add it to the list.
+**Per book, on the device** (Room 16, `data/db/PlayerData.kt`): speed, skip silence and louder (`LoudnessEnhancer`, in a
+`try`: some devices refuse it). A new book starts with the last speed chosen, with silences and volume as they are.
+"Where I was" keeps the newest 100 jumps and pauses of a book; it goes at sign-out.
+
+**After a pause** playing goes back by its length (under 10 s nothing, under 1 min 3 s, under 5 min 10 s, under 30 min
+20 s, else 30 s), never before the chapter, and not when the place changed meanwhile. Until playing passes the place of
+the pause again nothing is saved, so no other device takes the step back for a wish. The pause is remembered in the
+marks, so it also works after the process died. After more than 5 minutes the server is asked again where the book is.
+
+**Sleep timer.** When it fires the place goes back by the fade. From the fade until 30 s after, a shake or "play" starts
+the same timer again (a chapter timer then waits for the next chapter). The accelerometer is registered only in that
+window, with a wake lock for the part after the pause. Skip silence is off for the last 30 s before the chapter's end.
+
+**Jumps** (to a chapter, a bookmark, along a bar, or more than a minute) offer "Back to ..." for a minute of listening.
+
+**With the app closed**, "play" on a headset or in the car resumes the last book at its place and speed
+(`onPlaybackResumption`, `ResumeButtonReceiver`). Opened from outside the app, where no question can be seen, another
+device's later place is taken when nothing of this phone waits to be sent; "Back to" and "Where I was" keep the old one.
+
+**Who may control the session.** `PlaybackService` is exported (the system must reach it), so `LibraryGate.onConnect`
+accepts only the app itself, controllers the platform vouches for (`ControllerInfo.isTrusted`: system UI, the media
+notification, apps with media control or notification access) and the packages in `ControllerPolicy.SYSTEM_PACKAGES`
+(system UI, Bluetooth, Android Auto); any other installed app is rejected. A package name counts only when Android
+vouches for it (`isPackageNameVerified`): Media3 also lets in an app it cannot see, under any name. Only the app and Android Auto
+(`ControllerPolicy.mayChangeMedia`) may browse the library and choose a book; the others get the player's commands
+without `SET_MEDIA_ITEM` and `CHANGE_MEDIA_ITEMS`. What is chosen is only a name: `PlaybackManager` opens the book, and
+nothing from outside is ever put into the player (it would be fetched with the app's HTTP client). Not testable without
+a device: that Bluetooth and headset buttons really arrive as one of those packages on every Android version; if a
+device's button presses stop working, look at the controller's package in `onConnect` and add it to the list.
 
 **Audio focus and noisy events** are ExoPlayer's: `setAudioAttributes(speech, handleAudioFocus = true)` and
 `setHandleAudioBecomingNoisy(true)`. The player belongs to `PlaybackManager`, which outlives the service; the service
 wraps it in a `MediaSession` and a foreground notification (`mediaPlayback`). Android 13+ asks for the notification
 permission when the first book starts; playback works without it.
 
-**Android Auto is not declared.** It needs a `MediaLibraryService` with a browse tree and a way to turn a media id into
-the concatenated book (the session's `onSetMediaItems` would replace the concatenated source). That is a small,
-separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a change of the base class.
+**Android Auto** (`res/xml/automotive_app_desc.xml`): reading now, recently added, series and what is on the phone,
+search, and the chapters of a book that has several files or, when downloaded, several chapters (such a book opens as a
+list with "Continue" first). All of it is read from Room, without the books the user hid or unticked libraries; without
+the server only what is on the phone is listed. Signed out, the tree is one line asking to sign in. Covers are
+`content://<app>.covers/...` addresses of a provider that is **not exported**: Android Auto is granted each one it is
+handed, and a cover that is not on the phone is fetched by the app, so the token never leaves it. A side-loaded app
+shows in Android Auto only with "Unknown sources" enabled in Android Auto's developer settings.
 
 ## Comics and series
 
@@ -631,13 +747,30 @@ separate piece of work; `PlaybackService` is a `MediaSessionService` so it is a 
   with its own 256 MB disk cache (so reading does not push covers out), cleared on sign-out.
 - **Memory.** A page is decoded to at most 32 MB (8 megapixels, `PageDecode`): its request carries a size box derived
   from the width asked, the shape the server measured and that budget, with `Precision.INEXACT` and `Scale.FIT`, so a
-  tall webtoon strip is scaled down to fit and a page narrower than asked is never enlarged. (A strip of 800x30000 px is
-  decoded at about 480x18000 px: sharpness is traded for not crashing; cutting very tall images into tiles that
-  are decoded on demand would keep all the pixels and is future work.) The two Coil loaders have explicit memory
-  caches (`ImageMemory`): pages 15% and covers 10% of the heap class, 25% together, where Coil's default gives each
-  loader 25%. The pages' one is emptied when the reader is left.
+  page narrower than asked is never enlarged. The two Coil loaders have explicit memory caches (`ImageMemory`): pages
+  15% and covers 10% of the heap class, 25% together. The pages' one is emptied when the reader is left.
+- **Tall pages** (three times as high as wide, or more, and over 32 MB) keep their sharpness: `TallDecoder` decodes
+  them at the width shown, never wider than they are, into immutable strips of at most 8 MB (`StripImage`), of which only
+  those drawn reach the GPU. The limit counts for the whole page (`tallLimitBytes`):
+  half the memory class in bytes, at most 192 MB, 32 MB on a low-RAM device; above it the page is scaled down to it.
+  An 800x30000 page is 92 MiB at its own width (before: 473x17700, 32 MiB).
+  A region of a JPEG or WebP reads all rows above it again (Mihon's warning), so strips are decoded in blocks of at most
+  32 MiB, one region each, cut into strips and freed (`blocks`): 3 regions for those 12 strips, about 2 decodes of work.
+  While it is decoded the page takes its own size plus one region, 124 MiB here; a scaled one also one strip being
+  copied, and its blocks have fewer strips, so that the region stays within 32 MiB. It cannot end the app by itself: the
+  bitmaps are outside the Java heap, no single one is too large to draw, a failed allocation falls back to the usual
+  32 MiB decode, and only the pages composed (on screen and their neighbours) are held, as the memory cache keeps none
+  that large. Preloading only brings such a page to the disk.
+- **What of a page is shown** (ADR 0039 slice 8, paged modes): borders of one even colour are found on a 256 px copy
+  off the main thread (`findContent`, kept for as long as the app runs) and not shown; a wide page is two screens in
+  reading order (`buildSpreads(split = …)`). Bookmarks, clippings and the place stay those of the whole page
+  (`toShown`/`toWhole`). Brightness, warmth and grey are a colour matrix on drawing. The web reader has the same rules
+  (`pageView.ts`); `fixtures/comic-view.json` checks both.
+- **The next volume** is got ready three pages before the end (`ahead/NextVolumeAhead`): its book, page list and first
+  three pages on the disk, once, and only on an unmetered network without data or battery saver.
 - `ComicSettingsStore` keeps the reader settings per series (`series-<id>`, or `work-<id>` without one) in DataStore;
-  the first time, the direction comes from the work's (or its series') `reading_direction`.
+  the first time, it starts from the default made with "Use for all comics" (else the reader's own), and the direction
+  comes from the work's (or its series') `reading_direction`.
 - Progress is `{type:"comic", page, pages}` with `percent = page/pages` through `rememberPageReporter` (2 s debounce)
   and a `ProgressSaver` on the app scope, so the last page is saved even when the reader closes at once. A `409`
   leaves the server's newer position alone. The start page is the saved one (the first one for a finished comic).
@@ -695,7 +828,17 @@ missing keep rule shows as a crash in Readium, Media3 or a serializer on first u
 **Not tested without a device (6b-2):** real audio playback and seeking in real MP3/M4B files, the foreground service
 and its notification, the lock-screen and Bluetooth/headset controls, audio focus and the unplugged-headphones pause,
 the sleep timer fade as heard, the notification permission prompt, the comic reader on real pages and gestures (the
-module has its own tests), image loading through Coil, and Android Auto (not declared).
+module has its own tests), image loading through Coil.
+
+**Only a phone can show (comic reader, ADR 0039 slice 8):** how long a tall page takes to decode in strips and
+whether scrolling stays smooth, what such pages do to a phone short of memory, seams between strips on a real GPU, how
+well borders are found on real scans, and whether a page visibly moves when its borders are found late.
+
+**Only a phone, a headset or a car can show (audio player, Android Auto):** that the app appears in Android Auto at all,
+its lists, search, voice search and covers there; "play" from a headset, Bluetooth or the car with the app not running
+(with the server there and away: the notification says "Loading…" until the book plays or cannot be had); next and previous of real
+buttons; the icons in the notification and the car; the shake's strength and whether the sensor still reports with the
+screen off; `LoudnessEnhancer` and skip silence as heard; going back after a phone call; the sleep timer's last words.
 
 **Not tested without a device (arriving books):** Readium's web views waiting for parts that have not come (how many wait
 at once, what the page shows meanwhile), Android's own zip reader on a file with holes, and all of it on a poor line.
@@ -720,6 +863,7 @@ colours on a real screen, and behaviour on a real tailnet (MagicDNS, `tailscale 
 AGP 9.5.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Material 3 adaptive 1.3.0, Navigation 2.10.2,
 Lifecycle 2.11.1, Room 2.8.5, Paging 3.5.3, DataStore 1.3.0, OkHttp 5.5.1, kotlinx.serialization 1.13.0,
 Coil 3.6.3, Media3 1.11.1, Robolectric 4.18.1, ktlint 1.8.0, Readium 3.4.0 (with webkit 1.17.0, fragment 1.9.0, jsoup 1.23.2 and
-desugar_jdk_libs 2.1.5, which Readium's AARs require). WorkManager 2.12.0 runs the downloads and the periodic sync. Readium's PDF adapter needs two libraries that exist only on JitPack
+desugar_jdk_libs 2.1.5, which Readium's AARs require). The new PDF view is `androidx.pdf` 1.0.0-beta01 (Apache-2.0; `pdf-core`,
+`pdf-viewer`, `pdf-document-service`, with Material Components 1.13.0 and RecyclerView, which the viewer needs). WorkManager 2.12.0 runs the downloads and the periodic sync. Readium's PDF adapter needs two libraries that exist only on JitPack
 (`com.github.marain87`): `settings.gradle.kts` allows that one group from there (ADR 0013). Room schemas are exported to `app/schemas/` and committed: a released
 database version is never edited, change it with a new version and a migration.

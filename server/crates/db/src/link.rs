@@ -106,7 +106,7 @@ const LINKABLE: &str = "EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id)
 
 /// [`LINKABLE`] for a gone work, which has no items: what they were is remembered. Without that
 /// (it could have been a comic) it is not joined by title.
-const GONE_LINKABLE: &str = "w.gone_at IS NOT NULL
+const GONE_LINKABLE: &str = "w.gone_at IS NOT NULL AND w.imported_by IS NULL
      AND EXISTS (SELECT 1 FROM gone_work_kinds g WHERE g.work_id = w.id)
      AND NOT EXISTS (SELECT 1 FROM gone_work_kinds g WHERE g.work_id = w.id AND g.kind = 'comic')";
 
@@ -195,6 +195,7 @@ pub async fn find_by_identifiers(
     let id = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM works
          WHERE ((?1 IS NOT NULL AND isbn = ?1) OR (?2 IS NOT NULL AND asin = ?2))
+           AND imported_by IS NULL
            AND id NOT IN (SELECT work_id FROM unlinked_files
                           WHERE fingerprint IN (SELECT value FROM json_each(?3)))
          ORDER BY {}, id LIMIT 1",
@@ -512,6 +513,19 @@ pub(crate) async fn repoint_splits_tx(
     into: i64,
 ) -> Result<()> {
     copy_pairs_tx(tx, old, into).await?;
+    // What the merged book was said to differ from, the book it is now differs from too. The
+    // pairs of `old` go with it when it is deleted.
+    sqlx::query(
+        "INSERT OR IGNORE INTO different_works
+         SELECT MIN(o, ?2), MAX(o, ?2) FROM
+             (SELECT CASE WHEN work_id = ?1 THEN other_id ELSE work_id END AS o
+              FROM different_works WHERE work_id = ?1 OR other_id = ?1)
+         WHERE o <> ?2",
+    )
+    .bind(old)
+    .bind(into)
+    .execute(&mut **tx)
+    .await?;
     sqlx::query(
         "INSERT OR IGNORE INTO unlinked_files
          SELECT fingerprint, ?2 FROM unlinked_files WHERE work_id = ?1",
@@ -560,13 +574,16 @@ async fn weight(db: &Db, id: i64) -> Result<Weight> {
     Ok(weight)
 }
 
-/// Whether merging the two would throw something of a person's away: a person split them, both
+/// Whether merging the two would throw something of a person's away: a person split them or said
+/// they are different, both
 /// were edited by hand (only one set of edits could stay), or one user rated or reviewed both and
 /// only one of the two could stay. They can stay as one without loss when the rating is the same
 /// and the texts are the same or only one has any.
 async fn kept_apart(conn: &mut SqliteConnection, a: i64, b: i64) -> Result<bool> {
     let apart = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM unlinked_works
+                        WHERE work_id = MIN(?1, ?2) AND other_id = MAX(?1, ?2))
+             OR EXISTS (SELECT 1 FROM different_works
                         WHERE work_id = MIN(?1, ?2) AND other_id = MAX(?1, ?2))
              OR (SELECT COUNT(*) FROM works WHERE id IN (?1, ?2) AND locked_fields <> '[]') = 2
              OR EXISTS (SELECT 1 FROM reviews x JOIN reviews y ON y.user_id = x.user_id
@@ -603,6 +620,45 @@ async fn share_review_text(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Of these pairs of works, those that linking would join by itself: the same book by its rules,
+/// visible to the same users, and nothing a person did keeps them apart.
+pub(crate) async fn would_join(db: &Db, pairs: &[(i64, i64)]) -> Result<BTreeSet<(i64, i64)>> {
+    let mut joined = BTreeSet::new();
+    if pairs.is_empty() {
+        return Ok(joined);
+    }
+    let ids = json_ids(pairs.iter().flat_map(|&(a, b)| [a, b]));
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {ROW_COLUMNS} FROM works w WHERE w.id IN (SELECT value FROM json_each(?))"
+    )))
+    .bind(&ids)
+    .fetch_all(db.pool())
+    .await?;
+    let authors = authors_of(db, &ids).await?;
+    let holdings = Holdings::load(db, &ids).await?;
+    let audiences = Audiences::load(db).await?;
+    let books: HashMap<i64, BookKey> = rows
+        .iter()
+        .map(|row| {
+            let authors = authors.get(&row.id).map_or(&[][..], Vec::as_slice);
+            let key = row.key(authors).in_formats(holdings.kinds(row.id));
+            (row.id, key)
+        })
+        .collect();
+    let mut conn = db.pool().acquire().await?;
+    for &(a, b) in pairs {
+        let same = books
+            .get(&a)
+            .zip(books.get(&b))
+            .is_some_and(|(x, y)| x.same_book(y))
+            && audiences.all_same(holdings.libraries(a), holdings.libraries(b));
+        if same && !kept_apart(&mut conn, a, b).await? {
+            joined.insert((a, b));
+        }
+    }
+    Ok(joined)
 }
 
 /// The groups of works that match each other by title and author.

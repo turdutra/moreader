@@ -2,6 +2,9 @@ package app.moreader.feature.reader
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -24,6 +27,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -55,7 +60,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,6 +82,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.HighlightColor
 import app.moreader.feature.reader.marks.ReaderClips
@@ -82,6 +90,13 @@ import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.bookmarkAt
+import app.moreader.feature.reader.pdf.PdfGuard
+import app.moreader.feature.reader.pdf.PdfReaderHost
+import app.moreader.feature.reader.pdf.PdfSupport
+import app.moreader.feature.reader.pdf.PdfViewFailed
+import app.moreader.feature.reader.pdf.blamesView
+import app.moreader.feature.reader.picture.PictureViewer
+import app.moreader.feature.reader.picture.TappedPicture
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.readium.ReadiumBook
 import app.moreader.feature.reader.readium.ReadiumReaderHost
@@ -91,12 +106,19 @@ import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.webViewsWork
+import app.moreader.marks.VoiceSteering
+import app.moreader.marks.steerVoice
 import app.moreader.marks.timed
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.readium.r2.shared.util.Try
 import java.io.File
 import java.io.IOException
@@ -125,7 +147,17 @@ data class NewerPosition(
     val deviceName: String?,
 )
 
+/** "You listened on, to about here" (ADR 0040). */
+data class InStepQuestion(
+    val position: BookPosition,
+    /** The words of the place; empty when there are none. */
+    val title: String,
+    /** "Read from where you stopped listening" was chosen: gone to without asking. */
+    val asked: Boolean = false,
+)
+
 object ReaderTags {
+    const val IN_STEP_DIALOG = "reader-in-step-dialog"
     const val ROOT = "reader-root"
     const val TOP_BAR = "reader-top-bar"
     const val BOTTOM_BAR = "reader-bottom-bar"
@@ -146,6 +178,13 @@ object ReaderTags {
     const val MARKS = "reader-marks-button"
     const val READ_ALOUD = "reader-read-aloud"
     const val ON_ITS_WAY = "reader-on-its-way"
+    const val WAY_BACK = "reader-way-back"
+    const val LOOKING = "reader-looking"
+    const val KEEP_PLACE = "reader-keep-place"
+    const val NOTE = "reader-footnote"
+    const val GO_TO_NOTE = "reader-go-to-note"
+    const val SIMPLE_PDF_NOTICE = "reader-simple-pdf-notice"
+    const val TRY_NEW_PDF = "reader-try-new-pdf"
 }
 
 /**
@@ -156,8 +195,9 @@ object ReaderTags {
  * saves it), [onFlush] is called when the screen pauses or closes so the last one is not lost, and
  * [newer] is a position another device saved while this one was open.
  *
- * Highlights and bookmarks show when [notes] is given (a PDF takes bookmarks only), the dictionary and translation
- * of a selection when [lookup] is, and "read aloud" when [readAloud] is and the engine can (not for a PDF).
+ * Highlights and bookmarks show when [notes] is given, the dictionary and translation of a selection when [lookup] is,
+ * and "read aloud" when [readAloud] is and the engine can. A PDF has these only in the new view (`pdf/`, ADR 0039, 9);
+ * the simple one (Readium) takes bookmarks only.
  * Clippings are offered when [clips] is given; [spot] is where a clipping was taken, gone to and marked for a moment.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -187,12 +227,38 @@ fun BookReader(
     onReturn: () -> Unit = {},
     /** Read aloud was started on this book. */
     onReadAloud: () -> Unit = {},
+    /** Something failed that the reader got over; the app notes it in the crash reports. */
+    onProblem: (Throwable) -> Unit = {},
+    /** Each screen that is shown, for timing what is read. */
+    onPage: (ReaderPage) -> Unit = {},
+    /** "12 min left in chapter", shown with the place. */
+    timeLeft: String? = null,
+    ownFonts: OwnFonts? = null,
+    /** "Only for this book"; null: not offered. */
+    onlyThisBook: Boolean? = null,
+    onOnlyThisBook: (Boolean) -> Unit = {},
+    /** "Just look": nothing of this sitting is kept, until this is called. Null: it is a normal reading. */
+    onKeepPlace: (() -> Unit)? = null,
+    /** The audiobook of this book was used later and is somewhere else. */
+    inStep: InStepQuestion? = null,
+    onInStepAnswer: (accept: Boolean) -> Unit = {},
+    /** Waved away: no answer. */
+    onInStepDismiss: () -> Unit = {},
+    /** "Listen": the audiobook of this book, with the page going along (EPUB only). */
+    voice: VoiceFollow? = null,
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
     val session = remember(book) { ReaderSession(book.format, book.title) }
     val latestTurn by rememberUpdatedState(onUserTurn)
-    session.userTurn = { latestTurn() }
+    val listening = voice?.takeIf { book.format == BookFormat.Epub }
+    session.userTurn = {
+        latestTurn()
+        listening?.letGo()
+    }
+    session.visitedFrom = returnTo
+    val latestPage by rememberUpdatedState(onPage)
+    LaunchedEffect(session) { snapshotFlow { session.page }.filterNotNull().collect { latestPage(it) } }
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -201,6 +267,8 @@ fun BookReader(
     var noteFor by remember { mutableStateOf<ReaderSelection?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
+    var picture by remember(book) { mutableStateOf<TappedPicture?>(null) }
+    val fonts = ownFonts?.fonts.orEmpty()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val marks by remember(notes) { notes?.marks ?: emptyFlow() }.collectAsStateWithLifecycle(emptyList())
@@ -208,9 +276,32 @@ fun BookReader(
         .collectAsStateWithLifecycle()
     val aloud = aloudState.takeIf { it.bookKey == book.key }
     val clipCount by remember(clips) { clips?.count ?: emptyFlow() }.collectAsStateWithLifecycle(0)
-    var flashing by remember(spot) {
-        mutableStateOf(spot?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
+    val flashing = spotMark(session, spot)
+
+    // Which view shows a PDF (ADR 0039, 9): the simple one, unless the user chose the new one, the phone can run it and it
+    // did not fail with this file.
+    val pdfOffered = book.format == BookFormat.Pdf && remember { PdfSupport.available() }
+    val guard = remember(context) { PdfGuard(File(context.noBackupFilesDir, PDF_GUARD_DIR)) }
+    var verdict by remember(book.file) { mutableStateOf<PdfGuard.Verdict?>(null) }
+    LaunchedEffect(book.file, pdfOffered) {
+        if (pdfOffered) verdict = withContext(Dispatchers.IO) { guard.check(book.file) }
     }
+    var fellBack by remember(book.file) { mutableStateOf(false) }
+    var said by remember(book.file) { mutableStateOf(false) }
+    val simplePdf = !prefs.newPdfView || verdict?.simple == true || fellBack
+    val newPdf = pdfOffered && !simplePdf && verdict != null
+    // Nothing is opened until it is known with which of the two, and with which fonts.
+    val deciding = (pdfOffered && prefs.newPdfView && verdict == null) || ownFonts?.known == false
+
+    fun useNewPdf(new: Boolean) {
+        if (new) {
+            guard.tryAgain(book.file)
+            verdict = PdfGuard.Verdict(simple = false, say = false)
+            fellBack = false
+        }
+        onPrefsChange(prefs.copy(newPdfView = new))
+    }
+    LaunchedEffect(newPdf) { hitIndex = null }
 
     fun save(add: suspend (ReaderNotes) -> String?) {
         val target = notes ?: return
@@ -224,23 +315,41 @@ fun BookReader(
 
     fun showHit(index: Int) {
         val hit = session.search.hits.getOrNull(index) ?: return
-        session.userTurn()
+        session.jump()
         hitIndex = index
         session.commands?.showHit(hit)
     }
 
     LaunchedEffect(session.commands, marks, flashing) { session.commands?.showMarks(marks + listOfNotNull(flashing)) }
-    LaunchedEffect(session.commands != null, session.loading, spot) {
-        val mark = flashing ?: return@LaunchedEffect
+    LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
+    var voiceState by remember(listening) { mutableStateOf(VoiceState()) }
+    // The test app is steered by tools/perf.py; in every other build this is nothing.
+    steerVoice {
+        VoiceSteering(
+            listen = {
+                val offers = voiceState.offered
+                if (offers) listening?.listen(session.position)
+                offers
+            },
+            toggle = { listening?.toggle() },
+        )
+    }
+    val shownIn = LocalLifecycleOwner.current
+    // Only while the reader is shown: with the screen off no page is turned; shown again it goes to the voice.
+    LaunchedEffect(listening, shownIn) {
+        val follow = listening ?: return@LaunchedEffect
+        shownIn.repeatOnLifecycle(Lifecycle.State.STARTED) { follow.state.collect { voiceState = it } }
+    }
+    LaunchedEffect(listening, session.placeOf) { session.placeOf?.let { listening?.opened(it) } }
+    LaunchedEffect(session.commands, session.loading, voiceState.on, voiceState.following, voiceState.sentence) {
         val commands = session.commands ?: return@LaunchedEffect
         if (session.loading) return@LaunchedEffect
-        delay(SPOT_SETTLE_MS)
-        commands.goToMark(mark)
-        session.chromeVisible = false
-        delay(SPOT_FLASH_MS)
-        flashing = null
+        shownIn.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            commands.showVoice(voiceState.sentence.takeIf { voiceState.on }, turn = voiceState.following) {
+                listening?.positionNow() ?: 0.0
+            }
+        }
     }
-    LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
     LaunchedEffect(session.tappedMark) {
         session.tappedMark?.let {
             editing = it
@@ -273,6 +382,7 @@ fun BookReader(
             else -> onExit()
         }
     }
+    VolumeKeysEffect(session, prefs.volumeKeys, speaking = aloud?.speech?.playing == true || voiceState.playing)
     SystemBarsEffect(
         hidden = !session.chromeVisible && !showSettings && !showContents && !showMarks && !showSearch,
         keepScreenOn = prefs.keepScreenOn,
@@ -283,9 +393,12 @@ fun BookReader(
             modifier
                 .fillMaxSize()
                 .background(Color(colors.background))
-                .testTag(ReaderTags.ROOT)
-                // Swipes happen inside the engines' views: a drag over the page is seen here on its way down to them.
-                .pointerInput(session) {
+                .testTag(ReaderTags.ROOT),
+        ) {
+            // Swipes happen inside the engines' views: a drag over the page is seen here on its way down to them. Around
+            // the page only: dragging the slider is not turning a page.
+            Box(
+                Modifier.fillMaxSize().pointerInput(session) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         var dragged = false
@@ -293,25 +406,59 @@ fun BookReader(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val finger = event.changes.firstOrNull { it.id == down.id }
                             if (finger != null && (finger.position - down.position).getDistance() > viewConfiguration.touchSlop * 2) {
-                                session.userTurn()
+                                session.turned()
                                 dragged = true
                             }
                         } while (event.changes.any { it.pressed })
                         if (dragged) session.asked()
                     }
                 },
-        ) {
-            if (!session.gaveUp) {
-                key(session.build) {
-                    // Built again after its web views were gone: where the reader was, not where the book opened.
-                    val from = remember { if (session.build == 0) start else session.position ?: start }
-                    when (book.format.engine) {
-                        ReaderEngine.Readium -> {
-                            ReadiumBookHost(book, from, prefs, session, onPosition)
-                        }
+            ) {
+                if (!session.gaveUp && !deciding) {
+                    // Readium takes the fonts of a book when it opens it: another set of them is another opening.
+                    val served = if (book.format == BookFormat.Epub) fonts.map { it.id } else emptyList()
+                    key(session.build, served, newPdf) {
+                        // Built again (its web views were gone, a font came, the other PDF view was chosen): where the reader was,
+                        // not where the book opened.
+                        val from = remember { session.position ?: start }
+                        when (book.format.engine) {
+                            ReaderEngine.Readium -> {
+                                if (newPdf && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    PdfReaderHost(
+                                        book.file,
+                                        from,
+                                        session,
+                                        colors.background,
+                                        guard,
+                                        onPosition,
+                                        onFailed = { error ->
+                                            if (!fellBack) {
+                                                fellBack = true
+                                                if (blamesView(error)) {
+                                                    guard.failed(book.file)
+                                                    onProblem(PdfViewFailed(error))
+                                                }
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    ReadiumBookHost(book, from, prefs, session, onPosition, fonts) { picture = it }
+                                }
+                            }
 
-                        ReaderEngine.Foliate -> {
-                            FoliateReaderHost(book.file, book.format, book.sourceName, from, prefs, session, onPosition)
+                            ReaderEngine.Foliate -> {
+                                FoliateReaderHost(
+                                    book.file,
+                                    book.format,
+                                    book.sourceName,
+                                    from,
+                                    prefs,
+                                    session,
+                                    onPosition,
+                                    ownFonts = fonts,
+                                    onPicture = { picture = it },
+                                )
+                            }
                         }
                     }
                 }
@@ -331,11 +478,17 @@ fun BookReader(
                 book.arriving?.let { PageOnItsWay(it, session, Modifier.align(Alignment.Center)) }
             }
             session.error?.let { error -> ErrorState(error, onExit, Modifier.align(Alignment.Center)) }
-            if (returnTo != null && !session.loading) {
+            // After a jump the button is over the page until a page is turned, then in the bottom bar.
+            val jumped = session.jumpedFrom?.takeIf { session.justJumped && !session.chromeVisible && it != session.position }
+            if ((returnTo ?: jumped) != null && !session.loading) {
                 OutlinedButton(
                     onClick = {
-                        session.commands?.goTo(returnTo)
-                        onReturn()
+                        if (returnTo != null) {
+                            session.commands?.goTo(returnTo)
+                            onReturn()
+                        } else {
+                            session.wayBack()?.let { session.commands?.goTo(it) }
+                        }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier =
@@ -347,6 +500,10 @@ fun BookReader(
                 ) { Text(stringResource(R.string.reader_return_place)) }
             }
 
+            if (onKeepPlace != null && !session.loading && session.error == null && !session.chromeVisible) {
+                LookingLine(onKeepPlace, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars))
+            }
+
             AnimatedVisibility(
                 visible = session.chromeVisible || session.error != null,
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -354,30 +511,33 @@ fun BookReader(
                 exit = fadeOut(),
             ) {
                 val bookmark = marks.bookmarkAt(session.position)
-                TopBar(
-                    title = session.title,
-                    hasContents = session.toc.isNotEmpty() || session.loading,
-                    bookmarked = bookmark != null,
-                    onBookmark =
-                        if (notes == null || session.position == null) {
-                            null
-                        } else {
-                            {
-                                val at = session.position
-                                if (bookmark != null) {
-                                    scope.launch { notes.remove(bookmark.id) }
-                                } else if (at != null) {
-                                    save { it.bookmark(at.toJson()) }
+                Column {
+                    TopBar(
+                        title = session.title,
+                        hasContents = session.toc.isNotEmpty() || session.loading,
+                        bookmarked = bookmark != null,
+                        onBookmark =
+                            if (notes == null || session.position == null) {
+                                null
+                            } else {
+                                {
+                                    val at = session.position
+                                    if (bookmark != null) {
+                                        scope.launch { notes.remove(bookmark.id) }
+                                    } else if (at != null) {
+                                        save { it.bookmark(at.toJson()) }
+                                    }
                                 }
-                            }
-                        },
-                    onBack = onExit,
-                    onContents = { showContents = true },
-                    onSettings = { showSettings = true },
-                    clips = clips?.takeIf { clipCount > 0 || it.savePage != null },
-                    clipCount = clipCount,
-                    page = session.position?.position?.let { it - 1 },
-                )
+                            },
+                        onBack = onExit,
+                        onContents = { showContents = true },
+                        onSettings = { showSettings = true },
+                        clips = clips?.takeIf { clipCount > 0 || it.savePage != null },
+                        clipCount = clipCount,
+                        page = session.position?.position?.let { it - 1 },
+                    )
+                    onKeepPlace?.let { LookingLine(it) }
+                }
             }
             val selection = session.selection
             Column(Modifier.align(Alignment.BottomCenter)) {
@@ -402,47 +562,76 @@ fun BookReader(
                         onStop = { readAloud?.stop() },
                     )
                 } else {
+                    val away = voiceState.on && !voiceState.following
+                    if (away && !session.chromeVisible && selection == null && session.error == null) {
+                        Surface(
+                            Modifier.align(Alignment.CenterHorizontally).windowInsetsPadding(WindowInsets.navigationBars).padding(8.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            shadowElevation = 4.dp,
+                        ) { BackToVoice(onBack = { listening?.back() }) }
+                    }
                     AnimatedVisibility(
                         visible = session.chromeVisible && session.error == null && selection == null,
                         enter = fadeIn(),
                         exit = fadeOut(),
                     ) {
                         val speech = session.speech
-                        BottomBar(
-                            session = session,
-                            onSearch = if (book.format != BookFormat.Pdf) ({ showSearch = true }) else null,
-                            onMarks = if (notes != null) ({ showMarks = true }) else null,
-                            onReadAloud =
-                                if (readAloud != null && book.format != BookFormat.Pdf) {
-                                    {
-                                        val create =
-                                            if (book.format == BookFormat.Epub) {
-                                                {
-                                                    if (book.isHere()) {
-                                                        ReadiumSpeech.create(
-                                                            context.applicationContext,
-                                                            book.file,
-                                                            session.position,
-                                                            session.title,
-                                                            speed = 1f,
-                                                            onStopRequested = readAloud::stop,
-                                                        )
-                                                    } else {
-                                                        null
+                        Column {
+                            if (voiceState.on) {
+                                VoiceBar(
+                                    state = voiceState,
+                                    onToggle = { listening?.toggle() },
+                                    onSpeed = { listening?.setSpeed(it) },
+                                    onBack = { listening?.back() },
+                                    onStop = { listening?.stop() },
+                                )
+                            }
+                            BottomBar(
+                                session = session,
+                                timeLeft = timeLeft,
+                                onSearch = if (session.searchable) ({ showSearch = true }) else null,
+                                onMarks = if (notes != null) ({ showMarks = true }) else null,
+                                onReadAloud =
+                                    if (readAloud != null && (book.format != BookFormat.Pdf || speech != null)) {
+                                        {
+                                            val create =
+                                                if (book.format == BookFormat.Epub) {
+                                                    {
+                                                        if (book.isHere()) {
+                                                            ReadiumSpeech.create(
+                                                                context.applicationContext,
+                                                                book.file,
+                                                                session.position,
+                                                                session.title,
+                                                                speed = 1f,
+                                                                onStopRequested = readAloud::stop,
+                                                            )
+                                                        } else {
+                                                            null
+                                                        }
                                                     }
+                                                } else {
+                                                    speech
                                                 }
-                                            } else {
-                                                speech
+                                            if (create != null) {
+                                                onReadAloud()
+                                                listening?.stop()
+                                                readAloud.start(book.key, create)
                                             }
-                                        if (create != null) {
-                                            onReadAloud()
-                                            readAloud.start(book.key, create)
                                         }
-                                    }
-                                } else {
-                                    null
-                                },
-                        )
+                                    } else {
+                                        null
+                                    },
+                                onListen =
+                                    listening?.takeIf { voiceState.offered && !voiceState.on }?.let { follow ->
+                                        {
+                                            readAloud?.stop()
+                                            session.chromeVisible = false
+                                            follow.listen(session.position)
+                                        }
+                                    },
+                            )
+                        }
                     }
                 }
             }
@@ -468,6 +657,18 @@ fun BookReader(
                             }
                         },
                     onClose = { session.commands?.clearSelection() },
+                    onListenFrom =
+                        listening?.takeIf { voiceState.offered }?.let { follow ->
+                            {
+                                val text = selection.locator["text"] as? JsonObject
+
+                                fun part(name: String) = (text?.get(name) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                readAloud?.stop()
+                                follow.listenFrom(selection.text, part("before"), part("after"), session.position)
+                                session.commands?.clearSelection()
+                                session.chromeVisible = false
+                            }
+                        },
                     modifier =
                         Modifier
                             .align(if (selection.lowerHalf) Alignment.TopCenter else Alignment.BottomCenter)
@@ -480,7 +681,7 @@ fun BookReader(
         if (showContents) {
             ModalBottomSheet(onDismissRequest = { showContents = false }) {
                 ContentsList(session.toc) { entry ->
-                    session.userTurn()
+                    session.jump()
                     session.commands?.goTo(entry)
                     showContents = false
                     session.chromeVisible = false
@@ -489,7 +690,17 @@ fun BookReader(
         }
         if (showSettings) {
             ModalBottomSheet(onDismissRequest = { showSettings = false }, modifier = Modifier.testTag(ReaderSettingsTags.SHEET)) {
-                ReaderSettingsContent(prefs, book.format, session.fixedLayout, onPrefsChange)
+                ReaderSettingsContent(
+                    prefs,
+                    book.format,
+                    session.fixedLayout,
+                    onPrefsChange,
+                    ownFonts = ownFonts,
+                    onlyThisBook = onlyThisBook,
+                    onOnlyThisBook = onOnlyThisBook,
+                    newPdf = (!simplePdf).takeIf { pdfOffered },
+                    onNewPdf = ::useNewPdf,
+                )
             }
         }
         if (showSearch) {
@@ -515,7 +726,7 @@ fun BookReader(
                     onOpen = {
                         showMarks = false
                         session.chromeVisible = false
-                        session.userTurn()
+                        session.jump()
                         session.commands?.goToMark(it)
                     },
                     onEdit = { editing = it.id },
@@ -566,6 +777,13 @@ fun BookReader(
                     },
             )
         }
+        if (verdict?.say == true && prefs.newPdfView && !said) {
+            SimplePdfNotice(onTryAgain = {
+                said = true
+                useNewPdf(true)
+            }, onClose = { said = true })
+        }
+        session.note?.let { note -> NoteSheet(note, onClose = { session.note = null }) }
         refused?.let { message ->
             AlertDialog(
                 onDismissRequest = { refused = null },
@@ -588,6 +806,39 @@ fun BookReader(
                 },
                 dismissButton = { TextButton(onClick = { session.externalUrl = null }) { Text(stringResource(R.string.reader_cancel)) } },
             )
+        }
+        picture?.let { PictureViewer(it, onClose = { picture = null }) }
+        // One question at a time: another device comes first, and a visit is not interrupted.
+        inStep?.takeIf { newer == null && returnTo == null && session.commands != null && !session.loading }?.let { question ->
+            val go = {
+                session.jump()
+                session.commands?.goTo(question.position)
+                onInStepAnswer(true)
+            }
+            if (question.asked) {
+                LaunchedEffect(question) {
+                    delay(SPOT_SETTLE_MS)
+                    go()
+                }
+            } else {
+                AlertDialog(
+                    modifier = Modifier.testTag(ReaderTags.IN_STEP_DIALOG),
+                    onDismissRequest = onInStepDismiss,
+                    text = {
+                        Text(
+                            if (question.title.isEmpty()) {
+                                stringResource(R.string.reader_in_step_listened_plain)
+                            } else {
+                                stringResource(R.string.reader_in_step_listened, question.title)
+                            },
+                        )
+                    },
+                    confirmButton = { TextButton(onClick = { go() }) { Text(stringResource(R.string.reader_newer_jump)) } },
+                    dismissButton = {
+                        TextButton(onClick = { onInStepAnswer(false) }) { Text(stringResource(R.string.reader_newer_keep)) }
+                    },
+                )
+            }
         }
         newer?.let { offer ->
             val percent = offer.position.percent.toInt()
@@ -612,6 +863,134 @@ fun BookReader(
                 },
                 dismissButton = { TextButton(onClick = { onNewerAnswer(false) }) { Text(stringResource(R.string.reader_newer_keep)) } },
             )
+        }
+    }
+}
+
+/**
+ * The clipping the book was opened at, as a mark for the page, until it has been seen: gone to once. A reader that is shown
+ * again (the phone was turned, another screen came and went) is where it was read on to, and going back to the clipping from
+ * there would store that as the place.
+ */
+@Composable
+internal fun spotMark(
+    session: ReaderSession,
+    spot: JsonObject?,
+): ReaderMark? {
+    var gone by rememberSaveable { mutableStateOf(false) }
+    var flashing by remember(spot) {
+        mutableStateOf(spot?.takeUnless { gone }?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
+    }
+    LaunchedEffect(session.commands != null, session.loading, spot) {
+        val mark = flashing ?: return@LaunchedEffect
+        val commands = session.commands ?: return@LaunchedEffect
+        if (session.loading) return@LaunchedEffect
+        delay(SPOT_SETTLE_MS)
+        commands.goToMark(mark)
+        gone = true
+        session.chromeVisible = false
+        delay(SPOT_FLASH_MS)
+        flashing = null
+    }
+    return flashing
+}
+
+/** The quiet line of "Just look". */
+@Composable
+private fun LookingLine(
+    onKeep: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier.testTag(ReaderTags.LOOKING),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.reader_just_looking),
+                Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = onKeep, modifier = Modifier.testTag(ReaderTags.KEEP_PLACE)) {
+                Text(stringResource(R.string.reader_keep_place), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+/** While the reader is on screen, the volume keys turn its pages, if that is switched on and nothing plays. */
+@Composable
+private fun VolumeKeysEffect(
+    session: ReaderSession,
+    enabled: Boolean,
+    speaking: Boolean,
+) {
+    val context = LocalContext.current
+    val nowSpeaking by rememberUpdatedState(speaking)
+    DisposableEffect(session, enabled) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        var taken = 0
+        val handler: (KeyEvent) -> Boolean = handler@{ event ->
+            val key = event.keyCode
+            // The release of a key we took is ours too, or the phone shows its volume slider.
+            if (event.action == KeyEvent.ACTION_UP) return@handler (taken == key).also { if (it) taken = 0 }
+            val turn = volumeTurn(key, enabled && session.error == null, nowSpeaking || audio?.isMusicActive == true)
+            val commands = session.commands
+            if (turn == null || commands == null) return@handler false
+            taken = key
+            session.turned()
+            if (turn == PageTurn.Forward) commands.next() else commands.previous()
+            true
+        }
+        ReaderKeys.handler = handler
+        onDispose { if (ReaderKeys.handler === handler) ReaderKeys.handler = null }
+    }
+}
+
+/** The book opens in the simple view by itself; said once, with the way back. */
+@Composable
+internal fun SimplePdfNotice(
+    onTryAgain: () -> Unit,
+    onClose: () -> Unit,
+) {
+    AlertDialog(
+        modifier = Modifier.testTag(ReaderTags.SIMPLE_PDF_NOTICE),
+        onDismissRequest = onClose,
+        text = { Text(stringResource(R.string.reader_pdf_failed_note)) },
+        confirmButton = {
+            TextButton(onClick = onTryAgain, modifier = Modifier.testTag(ReaderTags.TRY_NEW_PDF)) {
+                Text(stringResource(R.string.reader_pdf_try_again))
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.reader_ok)) } },
+    )
+}
+
+/** A footnote or endnote, read without leaving the page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NoteSheet(
+    note: BookNote,
+    onClose: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onClose, modifier = Modifier.testTag(ReaderTags.NOTE)) {
+        Column(Modifier.padding(horizontal = 24.dp).windowInsetsPadding(WindowInsets.navigationBars)) {
+            Text(stringResource(R.string.reader_footnote), style = MaterialTheme.typography.titleSmall)
+            Text(
+                note.text,
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            note.go?.let { go ->
+                TextButton(
+                    onClick = {
+                        onClose()
+                        go()
+                    },
+                    modifier = Modifier.testTag(ReaderTags.GO_TO_NOTE),
+                ) { Text(stringResource(R.string.reader_go_to_note)) }
+            }
         }
     }
 }
@@ -666,6 +1045,8 @@ private fun ReadiumBookHost(
     prefs: ReaderPrefs,
     session: ReaderSession,
     onPosition: (BookPosition) -> Unit,
+    ownFonts: List<OwnFont> = emptyList(),
+    onPicture: (TappedPicture) -> Unit = {},
 ) {
     val context = LocalContext.current
     val opened by produceState<ReadiumBook?>(null, book) {
@@ -674,7 +1055,7 @@ private fun ReadiumBookHost(
             session.error = ReaderError.WebViewTooOld
             return@produceState
         }
-        when (val result = timed({ "book.parse" }) { ReadiumBook.open(context, book.file, book.format, book.arriving) }) {
+        when (val result = timed({ "book.parse" }) { ReadiumBook.open(context, book.file, book.format, book.arriving, ownFonts) }) {
             is Try.Success -> {
                 value = result.value
             }
@@ -688,7 +1069,15 @@ private fun ReadiumBookHost(
     val readiumBook = opened
     DisposableEffect(readiumBook) { onDispose { readiumBook?.close() } }
     if (readiumBook != null) {
-        ReadiumReaderHost(readiumBook, start, prefs, session, onPosition, onPageLoaded = { book.arriving?.shown() })
+        ReadiumReaderHost(
+            readiumBook,
+            start,
+            prefs,
+            session,
+            onPosition,
+            onPageLoaded = { book.arriving?.shown() },
+            onPicture = onPicture,
+        )
     }
 }
 
@@ -795,16 +1184,19 @@ private fun ClipsMenu(
     }
 }
 
+private const val PDF_GUARD_DIR = "pdfview"
 private const val SPOT_ID = "clipping-spot"
 private const val SPOT_SETTLE_MS = 400L
 private const val SPOT_FLASH_MS = 3_000L
 
 @Composable
-private fun BottomBar(
+internal fun BottomBar(
     session: ReaderSession,
+    timeLeft: String? = null,
     onSearch: (() -> Unit)?,
     onMarks: (() -> Unit)?,
     onReadAloud: (() -> Unit)?,
+    onListen: (() -> Unit)? = null,
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val value = dragging ?: session.fraction
@@ -827,19 +1219,26 @@ private fun BottomBar(
                 )
                 Text(label, style = MaterialTheme.typography.labelMedium)
             }
+            timeLeft?.let { Text(it, Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall) }
             val description = stringResource(R.string.reader_position)
             Slider(
                 value = value,
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
                     dragging?.let {
-                        session.userTurn()
+                        session.jump()
                         session.commands?.goToFraction(it)
                     }
                     dragging = null
                 },
                 modifier = Modifier.testTag(ReaderTags.SLIDER).semantics { contentDescription = description },
             )
+            if (session.jumpedFrom != null && session.jumpedFrom != session.position && session.visitedFrom == null) {
+                TextButton(
+                    onClick = { session.wayBack()?.let { session.commands?.goTo(it) } },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag(ReaderTags.WAY_BACK),
+                ) { Text(stringResource(R.string.reader_return_place)) }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 onSearch?.let {
                     IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.SEARCH)) {
@@ -849,6 +1248,11 @@ private fun BottomBar(
                 onMarks?.let {
                     IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.MARKS)) {
                         Icon(ReaderIcons.Bookmark, contentDescription = stringResource(R.string.reader_marks))
+                    }
+                }
+                onListen?.let {
+                    IconButton(onClick = it, modifier = Modifier.testTag(VoiceTags.LISTEN)) {
+                        Icon(ReaderIcons.Listen, contentDescription = stringResource(R.string.reader_voice_listen))
                     }
                 }
                 onReadAloud?.let {

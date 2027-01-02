@@ -1,6 +1,7 @@
 // The PDF engine: the only module that imports pdfjs-dist. It shows one page at a time on a canvas.
 // The worker is bundled by Vite and served from our own origin; the data files (CJK character maps,
 // standard fonts, image decoders) are copied to /pdfjs/ by scripts/copy-pdfjs.mjs. No CDN (ADR 0009).
+import { sessionEnded } from '../api/client';
 import { t } from '../i18n/index.svelte';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -44,17 +45,24 @@ export interface PdfEngine {
 }
 
 /** A sentence for the person using the reader. */
-function describe(error: unknown): Error {
-	const name = (error as { name?: string } | null)?.name;
+export function describe(error: unknown): Error {
+	const { name, message, status } = (error ?? {}) as {
+		name?: string;
+		message?: string;
+		status?: number;
+	};
 	if (name === 'PasswordException') return new Error(t('web.reader.pdfPassword'));
 	if (name === 'InvalidPDFException') return new Error(t('web.reader.pdfInvalid'));
-	if (name === 'MissingPDFException') return new Error(t('web.reader.notOnDisk'));
-	if (name === 'ResponseException' || name === 'UnexpectedResponseException') {
+	if (name === 'ResponseException') {
+		if (status === 401) sessionEnded();
+		if (status === 404) return new Error(t('web.reader.notOnDisk'));
 		return new Error(t('web.reader.pdfRefused'));
 	}
-	return new Error(
-		error instanceof Error && error.message ? error.message : t('web.reader.pdfFailed')
-	);
+	// What the browsers say when the server is away.
+	if (/fetch|network|load failed/i.test(message ?? '')) {
+		return new Error(t('common.error.cannotReach'));
+	}
+	return new Error(message || t('web.reader.pdfFailed'));
 }
 
 export function createPdfEngine(): PdfEngine {

@@ -15,7 +15,7 @@
 	import AppliedChips from '../../../lib/components/library/AppliedChips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import GearIcon from '../../../lib/components/GearIcon.svelte';
-	import IdentifyDialog from '../../../lib/components/IdentifyDialog.svelte';
+	import Lazy from '../../../lib/components/Lazy.svelte';
 	import Menu from '../../../lib/components/Menu.svelte';
 	import SeriesAbout from '../../../lib/components/SeriesAbout.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
@@ -26,6 +26,7 @@
 	import { session } from '../../../lib/session.svelte';
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { genreName } from '../../../lib/library/genres';
+	import { completenessLine } from '../../../lib/completeness';
 	import { matchingWorks } from '../../../lib/library/counts';
 	import { applied, currentFilters } from '../../../lib/library/applied.svelte';
 	import { emptyFilters, filtersJson, filtersText, isEmpty } from '../../../lib/library/filters';
@@ -61,6 +62,7 @@
 		note = null;
 		identified = null;
 		identifying = null;
+		repeated = false;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -136,6 +138,7 @@
 		series ? (seriesCoverWorkId(series) ?? series.works[0]?.id ?? null) : null
 	);
 	const byline = $derived((series?.authors ?? []).map((a) => a.name).join(', '));
+	const completeness = $derived(completenessLine(series?.completeness));
 
 	function readHref(work: SeriesWork): string | null {
 		return typeof work.item_id === 'number'
@@ -146,6 +149,16 @@
 	const identifyWork = $derived(
 		series && session.user?.can_identify ? identifyTarget(series.works) : null
 	);
+
+	const mayHidePages = $derived(
+		session.user?.can_identify === true &&
+			(series?.works.some((w) => w.kinds.includes('comic')) ?? false)
+	);
+	let repeated = $state(false);
+	const gearItems = $derived([
+		...(identifyWork ? [{ id: 'identify', label: t('common.identify') }] : []),
+		...(mayHidePages ? [{ id: 'repeated', label: t('common.repeatedPagesMenu') }] : [])
+	]);
 
 	async function identify() {
 		const id = series?.id;
@@ -213,12 +226,15 @@
 	<p class="alert" role="alert">{error}</p>
 {:else if series}
 	<article class="series">
-		{#if identifyWork}
+		{#if gearItems.length > 0}
 			<div class="corner" data-testid="series-gear">
 				<Menu
 					label={t('web.series.menu')}
-					sections={[{ id: 'mine', items: [{ id: 'identify', label: t('common.identify') }] }]}
-					onselect={() => void identify()}
+					sections={[{ id: 'mine', items: gearItems }]}
+					onselect={(id) => {
+						if (id === 'repeated') repeated = true;
+						else void identify();
+					}}
 					buttonClass="btn secondary gear"
 					end
 				>
@@ -243,6 +259,7 @@
 					· {t('web.series.readCount', { count: done })}{/if}
 				{#if byline}· {byline}{/if}
 			</p>
+			{#if completeness}<p class="muted" data-testid="series-completeness">{completeness}</p>{/if}
 			<Chips
 				items={series.age_rating ? [series.age_rating] : []}
 				label={t('web.series.ageRating')}
@@ -274,12 +291,22 @@
 	{#if note}<p class="alert" role="alert">{note}</p>{/if}
 	{#if identified}<p class="alert ok" role="status">{identified}</p>{/if}
 
+	{#if repeated}
+		<Lazy
+			load={() => import('../../../lib/components/RepeatedPagesDialog.svelte')}
+			props={{ seriesId: series.id, onclose: () => (repeated = false) }}
+		/>
+	{/if}
+
 	{#if identifying}
-		<IdentifyDialog
-			work={identifying}
-			admin={session.user?.role === 'admin'}
-			onchanged={changed}
-			onclose={() => (identifying = null)}
+		<Lazy
+			load={() => import('../../../lib/components/IdentifyDialog.svelte')}
+			props={{
+				work: identifying,
+				admin: session.user?.role === 'admin',
+				onchanged: changed,
+				onclose: () => (identifying = null)
+			}}
 		/>
 	{/if}
 

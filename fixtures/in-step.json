@@ -1,0 +1,61 @@
+{
+	"maps": [
+		{
+			"name": "three chapters, with a gap in the audio between the second and the third",
+			"chapters": ["OEBPS/front.xhtml", "OEBPS/ch 1.xhtml", "OEBPS/ch2.xhtml", "OEBPS/ch3.xhtml", "OEBPS/back.xhtml"],
+			"anchors": [[30, 1, 0], [630, 1, 1], [630, 2, 0], [1230, 2, 1], [1290, 3, 0], [1890, 3, 0.5], [2490, 3, 1]],
+			"titles": [
+				{ "seconds": 30, "title": "Chapter 1" },
+				{ "seconds": 630, "title": "Chapter 2" },
+				{ "seconds": 1290, "title": "Chapter 3" }
+			],
+			"to_place": [
+				[29.9, null, 0], [30, 1, 0], [330, 1, 0.5], [630, 2, 0], [930, 2, 0.5], [1230, 2, 1],
+				[1260, 3, 0], [1590, 3, 0.25], [2190, 3, 0.75], [2490, 3, 1], [2490.1, null, 0]
+			],
+			"to_seconds": [
+				["OEBPS/front.xhtml", 0.9, null],
+				["OEBPS/ch 1.xhtml", 0, 30],
+				["OEBPS/ch%201.xhtml#p3", 0.5, 330],
+				["/OEBPS/ch2.xhtml", 0.25, 780],
+				["ch2.xhtml", 0.25, 780],
+				["OEBPS/ch2.xhtml", 1, 1230],
+				["OEBPS/ch3.xhtml", 0, 1290],
+				["OEBPS/ch3.xhtml", 0.75, 2190],
+				["OEBPS/ch3.xhtml", 1, 2490],
+				["OEBPS/back.xhtml", 0, null],
+				["OEBPS/none.xhtml", 0, null],
+				["", 0, null]
+			],
+			"offer": [
+				[30, 100, false], [30, 151, true], [700, 650, false], [900, 600, true], [0, 140, false],
+				[0, 200, true], [100, 2600, false], [100, 10, false], [3000, 2400, false]
+			]
+		},
+		{
+			"name": "a long book with long chapters: 2% of it",
+			"chapters": ["a.xhtml"],
+			"anchors": [[0, 0, 0], [36000, 0, 1]],
+			"titles": [
+				{ "seconds": 0, "title": "One" },
+				{ "seconds": 18000, "title": "Two" }
+			],
+			"to_place": [[9000, 0, 0.25]],
+			"to_seconds": [["a.xhtml", 0.5, 18000]],
+			"offer": [[0, 700, false], [0, 800, true], [9000, 8200, true], [9000, 9700, false]]
+		},
+		{
+			"name": "short chapters: a chapter away is enough",
+			"chapters": ["a.xhtml"],
+			"anchors": [[0, 0, 0], [36000, 0, 1]],
+			"titles": [
+				{ "seconds": 0, "title": "One" },
+				{ "seconds": 400, "title": "Two" },
+				{ "seconds": 800, "title": "Three" }
+			],
+			"to_place": [],
+			"to_seconds": [],
+			"offer": [[0, 380, false], [0, 450, true], [400, 750, false], [400, 850, true]]
+		}
+	]
+}

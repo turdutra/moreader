@@ -183,6 +183,14 @@ pub struct GenreBooks {
     pub books: i64,
 }
 
+/// A book with your rating of it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RatedBook {
+    pub work_id: i64,
+    pub title: String,
+    pub rating_half_stars: i64,
+}
+
 /// The numbers of one scope (the chosen year, or all time).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ScopeInfo {
@@ -192,8 +200,12 @@ pub struct ScopeInfo {
     pub distinct_works: i64,
     /// Pages of the ebooks finished (the page count of the book's EPUB/PDF, where known).
     pub pages_read: i64,
-    /// Hours listened. Always 0 until listening sessions are recorded.
+    /// Hours listened.
     pub hours_listened: f64,
+    /// Hours the readers timed (ADR 0039).
+    pub hours_read: f64,
+    /// Your highest rated books of the scope, best first, at most 3.
+    pub best_rated: Vec<RatedBook>,
     /// Mean of your ratings in stars (0.5 to 5), null without ratings. For a year: the ratings
     /// of the books you finished that year. For all time: every rating you gave.
     pub average_rating: Option<f64>,
@@ -214,6 +226,16 @@ impl From<ScopeStats> for ScopeInfo {
             distinct_works: s.distinct_works,
             pages_read: s.pages_read,
             hours_listened: s.hours_listened,
+            hours_read: s.hours_read,
+            best_rated: s
+                .best_rated
+                .into_iter()
+                .map(|w| RatedBook {
+                    work_id: w.work_id,
+                    title: w.title,
+                    rating_half_stars: w.rating_half_stars,
+                })
+                .collect(),
             average_rating: s.average_rating,
             rating_count: s.rating_count,
             rating_distribution: s.rating_distribution.to_vec(),
@@ -266,6 +288,80 @@ fn counts(c: FormatCounts) -> (i64, i64, i64) {
     (c.ebook, c.audiobook, c.unknown)
 }
 
+/// One day with something read or listened.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityDay {
+    /// `YYYY-MM-DD` in your time zone.
+    pub date: String,
+    /// Seconds read.
+    pub read_s: i64,
+    /// Seconds listened.
+    pub listened_s: i64,
+}
+
+/// The days of a year, and your streaks. A day counts for a streak from one minute read and
+/// listened together.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityInfo {
+    pub year: i32,
+    /// The days of the year with any time, oldest first.
+    pub days: Vec<ActivityDay>,
+    /// Days in a row up to today (today does not break it before it is over). Not about `year`.
+    pub current_streak: i64,
+    /// The longest streak with a day in `year`, counted whole: it may begin the year before.
+    pub longest_streak: i64,
+}
+
+/// The days you read or listened in a year.
+#[utoipa::path(
+    get, path = "/api/v1/me/activity", operation_id = "get_my_activity", tag = "reviews",
+    security(("bearer" = []), ("cookie" = [])),
+    params(StatsQuery),
+    responses(
+        (status = 200, body = ActivityInfo),
+        (status = 400, description = "Bad year or `tz_offset_minutes` (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+    )
+)]
+pub(crate) async fn my_activity(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<StatsQuery>,
+) -> Result<Json<ActivityInfo>, ApiError> {
+    let (year, tz) = year_and_zone(&query)?;
+    let a = stats::activity(&state.db, &user.access, year, tz, unix_now()).await?;
+    Ok(Json(ActivityInfo {
+        year,
+        days: a
+            .days
+            .into_iter()
+            .map(|d| ActivityDay {
+                date: d.date,
+                read_s: d.read_s,
+                listened_s: d.listened_s,
+            })
+            .collect(),
+        current_streak: a.current_streak,
+        longest_streak: a.longest_streak,
+    }))
+}
+
+/// The year and time zone a query asks for, checked.
+fn year_and_zone(query: &StatsQuery) -> Result<(i32, i32), ApiError> {
+    let tz = query.tz_offset_minutes.unwrap_or(0);
+    if !stats::TZ_OFFSET_RANGE_MINUTES.contains(&tz) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "tz_offset_minutes must be between -840 and 840.",
+        ));
+    }
+    let year = match query.year {
+        Some(year) => check_year(year)?,
+        None => dates::year_of_unix(unix_now() + i64::from(tz) * 60).clamp(1000, 9999),
+    };
+    Ok((year, tz))
+}
+
 /// Your reading statistics for a year and for all time.
 #[utoipa::path(
     get, path = "/api/v1/me/stats", operation_id = "get_my_stats", tag = "reviews",
@@ -282,19 +378,7 @@ pub(crate) async fn my_stats(
     user: AuthUser,
     ApiQuery(query): ApiQuery<StatsQuery>,
 ) -> Result<Json<StatsInfo>, ApiError> {
-    let tz_offset_minutes = query.tz_offset_minutes.unwrap_or(0);
-    if !stats::TZ_OFFSET_RANGE_MINUTES.contains(&tz_offset_minutes) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "tz_offset_minutes must be between -840 and 840.",
-        ));
-    }
-    let year = match query.year {
-        Some(year) => check_year(year)?,
-        None => {
-            dates::year_of_unix(unix_now() + i64::from(tz_offset_minutes) * 60).clamp(1000, 9999)
-        }
-    };
+    let (year, tz_offset_minutes) = year_and_zone(&query)?;
     let s = stats::compute_with_offset(&state.db, &user.access, year, tz_offset_minutes).await?;
     Ok(Json(StatsInfo {
         year: s.year,
@@ -416,6 +500,12 @@ pub struct ChangesInfo {
     /// longer fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep
     /// `server_time` as usual. Always false for `since=0`.
     pub resync: bool,
+    /// Set when the server's database was restored from an older copy (ADR 0038) and the `since` you
+    /// sent is from the time that was lost. The answer is complete, as if `since` were 0, but what
+    /// you hold may be the only copy of what was written after `known_until`: look for that before
+    /// you replace it, and send it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored: Option<RestoredInfo>,
     pub reviews: Vec<ReviewChange>,
     pub reads: Vec<ReadChange>,
     pub collections: Vec<CollectionChange>,
@@ -429,8 +519,38 @@ pub struct ChangesInfo {
     /// The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list
     /// every time, not only changes. Books only in these are left out of lists.
     pub hidden_libraries: Vec<i64>,
+    /// Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps
+    /// page lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them
+    /// again when this is another number. Absent from older servers.
+    #[schema(required = false)]
+    pub hidden_pages_revision: i64,
     /// Your account's settings (`GET /api/v1/me/settings`): the current ones every time.
     pub settings: AccountSettings,
+}
+
+/// What the server still knows for sure after its database was restored from an older copy.
+///
+/// Until the client has taken over an answer with this, its writes may name books by ids that are
+/// others' now. A client that sends the `server_time` it synced from last as the header
+/// `moreader-synced` with every write is refused then: `412`, `restored`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RestoredInfo {
+    /// Everything stored up to this time is there (unix seconds). What changed later may be lost.
+    pub known_until: i64,
+    /// Items up to this id are the same books as before. A higher id you hold may be another book's now.
+    pub known_item: i64,
+    /// The same for works.
+    pub known_work: i64,
+}
+
+impl From<db::history::Restored> for RestoredInfo {
+    fn from(r: db::history::Restored) -> Self {
+        Self {
+            known_until: r.known_until,
+            known_item: r.known_item,
+            known_work: r.known_work,
+        }
+    }
 }
 
 /// A clipping in the changes feed.
@@ -461,6 +581,9 @@ pub struct ChangesQuery {
 /// access (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the
 /// answer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed
 /// and replace it. See `resync`.
+///
+/// **A restored database** (ADR 0038): when `since` is from a time that this database does not know,
+/// the answer has `restored` and is complete too. See there.
 #[utoipa::path(
     get, path = "/api/v1/me/changes", operation_id = "get_my_changes", tag = "reviews",
     security(("bearer" = []), ("cookie" = [])),
@@ -483,11 +606,14 @@ pub(crate) async fn changes(
             "since must be 0 or more.",
         ));
     }
-    let server_time = sync_time();
+    // Asked before the new time is given out: that can take a time back from a gap.
+    let restored = state.db.history().lost(since).map(RestoredInfo::from);
+    let server_time = sync_time(&state.db).await;
     let access = &user.access;
-    // A change of access since the client's last read: answer as for `since=0` and say so.
+    // A change of access since the client's last read, or a database that is not the one it was read
+    // from: answer as for `since=0` and say so.
     let resync = access.resync_needed(since);
-    let since = sync_since(since, resync);
+    let since = sync_since(since, resync || restored.is_some());
     let review_rows = reviews::changed_since(&state.db, access, since).await?;
     let read_rows = reads::changed_since(&state.db, access, since).await?;
     let collection_rows = collections::changed_since(&state.db, user.id, since).await?;
@@ -501,7 +627,9 @@ pub(crate) async fn changes(
     Ok(Json(ChangesInfo {
         server_time,
         resync,
+        restored,
         hidden_libraries,
+        hidden_pages_revision: db::repeated::revision(&state.db).await?,
         settings,
         collections: collection_rows
             .into_iter()

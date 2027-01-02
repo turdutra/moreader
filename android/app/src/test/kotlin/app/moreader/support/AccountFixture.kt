@@ -19,6 +19,7 @@ import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.fonts.FontRepository
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.library.AccountLibraryFilters
@@ -34,6 +35,7 @@ import app.moreader.data.phone.DownloadKeeper
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
+import app.moreader.data.reading.ReadingOutbox
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.Mappers
@@ -42,12 +44,14 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.data.sync.LostChanges
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.PositionRule
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncWriter
+import app.moreader.data.words.WordRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -141,11 +145,13 @@ class AccountFixture(
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val db: MoreaderDatabase = MoreaderDatabase.inMemory(context)
+    var restoresHeard = 0
     val http = TestHttp(listOf(fake.baseUrl), timeouts, reachability).also {
         it.auth.credentials =
             AuthState.Credentials(fake.baseUrl, "tok-123")
     }
-    val api: MoreaderApi = http.api(fake.baseUrl)
+    val api: MoreaderApi =
+        http.api(fake.baseUrl, synced = { db.personal().syncState(serverId, userId)?.changesSince ?: 0 }) { restoresHeard++ }
     var now = 1_000_000L
     var seconds = 1_800_000_000L
     var unauthorized = 0
@@ -189,7 +195,12 @@ class AccountFixture(
     val journal =
         JournalRepository(db, serverId, api, mappers, writer, File(filesDir, "cache"), flush = { drain() }, clock = { now })
     val clippings = ClippingRepository(db, writer, userId, api, { seconds }, newId = { "clip-${++ids}" })
+    var keepWords = true
+    val words = WordRepository(db, serverId, api, writer, File(filesDir, "cache"), wanted = { keepWords }, clock = { now })
+    val fontsDir = File(filesDir, "fonts")
+    val fonts = FontRepository(fontsDir, api, db.journal(), serverId)
 
+    val lost = LostChanges(api, db, writer, clock = { now })
     val sync =
         SyncRepository(
             api,
@@ -203,6 +214,9 @@ class AccountFixture(
             afterResync = { afterResync++ },
             onUnauthorized = { unauthorized++ },
             clock = { now },
+            lost = lost,
+            leaveItemsAfter = downloads::leaveItemsAfter,
+            isOpenAfter = { known -> openBooks.open.value.any { it > known } },
         )
 
     fun handlers(): Map<String, OutboxHandler> =
@@ -216,10 +230,13 @@ class AccountFixture(
             { unauthorized++ },
             { seconds },
             onLibrariesSent = libraries::onSent,
-            onFolderCreated = folders::onCreated,
+            onFolderCreated = { temporary, real ->
+                folders.onCreated(temporary, real)
+                lost.onFolderCreated(temporary, real)
+            },
             journal = db.journal(),
             transaction = { block -> db.withTransaction { block() } },
-        ).all()
+        ).all() + (ReadingOutbox.KIND to ReadingOutbox.handler(api))
 
     /** Sends everything that is due (ignoring the backoff, as when the network comes back). */
     suspend fun drain(ignoreBackoff: Boolean = true) = outbox.drain(OutboxTarget(serverId, userId, handlers()), ignoreBackoff)
@@ -274,12 +291,15 @@ fun AccountFixture.services(
             downloads = downloads,
             finished = finished,
             sync = sync,
+            lost = lost,
             mappers = mappers,
             annotations = annotations,
             exporter = AnnotationExporter(api, context.cacheDir) { drain() },
             libraries = libraries,
             journal = journal,
             clippings = clippings,
+            words = words,
+            fonts = fonts,
             phoneBooks = phone,
             localBooks =
                 phone?.let {

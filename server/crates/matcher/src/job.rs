@@ -163,6 +163,8 @@ pub fn spawn(
             if n > 0 {
                 tracing::info!(works = n, "matching round finished");
             }
+            // Chapters of audiobooks whose files have none (ADR 0039).
+            let more_chapters = matcher.fetch_chapters(unix_now(), settings.pause).await;
             // Genres of older books (ADR 0026): one per round, so that new books go first.
             if let Err(e) = crate::fill::from_records(&matcher.db, unix_now()).await {
                 tracing::warn!(error = %e, "cannot fill genres from the stored records");
@@ -176,14 +178,20 @@ pub fn spawn(
                     false
                 }
             };
-            let wait = match db::matching::next_retry_at(&matcher.db).await {
-                Ok(Some(at)) => {
+            let retries = [
+                db::matching::next_retry_at(&matcher.db).await,
+                matcher.next_chapter_retry(unix_now()).await,
+            ];
+            let wait = match retries.into_iter().filter_map(|at| at.ok().flatten()).min() {
+                Some(at) => {
                     Duration::from_secs(u64::try_from((at - unix_now()).max(1)).unwrap_or(1))
                         .min(settings.idle)
                 }
                 _ => settings.idle,
             };
-            let wait = if filling {
+            let wait = if more_chapters {
+                settings.pause
+            } else if filling {
                 wait.min(settings.fill_pause)
             } else {
                 wait

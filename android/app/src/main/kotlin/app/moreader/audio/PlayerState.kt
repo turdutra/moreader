@@ -1,9 +1,18 @@
 package app.moreader.audio
 
+import app.moreader.data.instep.InStepOffer
 import app.moreader.data.repo.LoadError
 import kotlinx.coroutines.flow.StateFlow
 
 enum class PlayerStatus { Idle, Loading, Ready, Error }
+
+/** One entry of "Where I was". */
+data class PlayMark(
+    val positionS: Double,
+    val jump: Boolean,
+    /** Unix milliseconds. */
+    val at: Long,
+)
 
 /** What the mini player and the player screen show. The position is on the whole-book timeline. */
 data class PlayerUiState(
@@ -24,8 +33,18 @@ data class PlayerUiState(
     val sleepRemainingMs: Long? = null,
     val skipBackS: Int = 15,
     val skipForwardS: Int = 30,
+    val skipSilence: Boolean = false,
+    val louder: Boolean = false,
+    val rewindAfterPause: Boolean = true,
+    val chapterButtons: Boolean = false,
+    /** After a jump: where the listener was, offered as "Back to ...". */
+    val undoS: Double? = null,
+    /** "Where I was": the newest jumps and pauses of the book, newest first. */
+    val marks: List<PlayMark> = emptyList(),
     /** The server holds a newer position (another device listened further): where it is, in seconds. */
     val serverPositionS: Double? = null,
+    /** Where reading got to, offered until it is answered or the listener moves (ADR 0040). */
+    val inStep: InStepOffer? = null,
     /**
      * Visiting a moment of the Journal: where the listener really is. While set, no position is saved, until they say
      * "Continue from here" or go back.
@@ -51,6 +70,21 @@ interface PlaybackPort {
         spanS: Double? = null,
     )
 
+    /** "You read on, to about here": go there. */
+    fun acceptInStep() {}
+
+    /** No: not offered again until the other place moves. */
+    fun dismissInStep() {}
+
+    /** Plays [itemId] from [positionS], a place the listener chose (from the ebook's page, ADR 0040). */
+    fun playFrom(
+        itemId: Long,
+        positionS: Double,
+    ) {}
+
+    /** Where playing is this instant; the state follows it a little behind. */
+    fun positionNow(): Double = state.value.positionS
+
     fun play()
 
     fun pause()
@@ -70,6 +104,17 @@ interface PlaybackPort {
     fun goToChapter(index: Int)
 
     fun setSpeed(speed: Float)
+
+    fun setSkipSilence(on: Boolean) {}
+
+    fun setLouder(on: Boolean) {}
+
+    fun setRewindAfterPause(on: Boolean) {}
+
+    fun setChapterButtons(on: Boolean) {}
+
+    /** Back to where the listener was before the last jump. */
+    fun undoJump() {}
 
     fun startSleep(spec: SleepSpec)
 

@@ -12,6 +12,8 @@ import {
 	type Annotation,
 	type HighlightColor
 } from '../api/reader2';
+import { saveWord } from '../api/words';
+import { account } from '../account.svelte';
 import {
 	MAX_HIGHLIGHT_BYTES,
 	byteLength,
@@ -33,12 +35,16 @@ import {
 } from '../dictionary/lookup';
 import { copyText } from './clipboard';
 import { parseLocator, type Locator } from './locator';
+import { chapterLanguage } from './language';
+import { sentenceAround } from './sentence';
 import type { Box } from './popover';
 
 export interface Selected {
 	text: string;
 	rect: Box;
 	locator: Locator;
+	/** The sentence around the words, when the reader can tell. */
+	sentence?: string;
 }
 
 /** Where older versions remembered that the look-up was open; it is not remembered any more. */
@@ -71,6 +77,10 @@ export class ReaderTools {
 	clipError = $state<string | null>(null);
 	clipBusy = $state(false);
 	private busy = false;
+	/** Notes that could not be saved, by highlight: still there when it is opened again. */
+	private unsaved: Record<string, string> = {};
+	/** The selection whose word was kept, so that closing and opening counts once. */
+	private kept: string | null = null;
 	private messageTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly lookups: ReturnType<typeof createLookup>;
 
@@ -168,10 +178,37 @@ export class ReaderTools {
 		const { source, target } = this.languages();
 		if (panel === 'lookup') {
 			this.lookups.ask('dictionary', selected.text, source, target);
+			this.keepWord(selected, source);
 		} else {
 			const known = baseLanguage(this.options.language()) !== null;
 			this.lookups.ask('translation', selected.text, known ? source : 'auto', target);
 		}
+	}
+
+	/** Put the looked-up word on the account's list (ADR 0039). Nobody waits, nothing is said. */
+	private keepWord(selected: Selected, source: string): void {
+		const features = this.options.info?.features as { words?: boolean } | undefined;
+		if (!features?.words || account.settings?.keep_words === false) return;
+		const word = lookupText(selected.text);
+		const key = `${word}\n${JSON.stringify(selected.locator)}`;
+		if (!word || this.kept === key) return;
+		this.kept = key;
+		const language =
+			chapterLanguage(this.options.language()?.replaceAll('_', '-'), null, []) ?? source;
+		const context = selected.locator.text;
+		const sentence =
+			selected.sentence ??
+			sentenceAround(context?.before ?? '', selected.text, context?.after ?? '', language);
+		void saveWord(
+			{
+				word,
+				language,
+				sentence,
+				item_id: this.options.itemId,
+				locator: selected.locator as unknown as Record<string, never>
+			},
+			this.options.client ?? api
+		).catch(() => {});
 	}
 
 	openMark(id: string, rect: Box): void {
@@ -262,6 +299,27 @@ export class ReaderTools {
 		if (!made || this.clip !== clip) return;
 		this.clip = null;
 		this.close();
+	}
+
+	/** What the note's field starts with. */
+	typedNote(a: Annotation): string {
+		return this.unsaved[a.id] ?? a.note ?? '';
+	}
+
+	/** Save the note of a highlight, and say so when that does not work. */
+	async saveNote(id: string, typed: string): Promise<void> {
+		const note = typed.trim();
+		const a = this.store.list.find((x) => x.id === id);
+		// Deleted, or nothing new.
+		const done =
+			!a ||
+			note === (a.note ?? '') ||
+			(await this.store.update(id, { note: note === '' ? null : note })) !== null;
+		if (done) delete this.unsaved[id];
+		else {
+			this.unsaved[id] = typed;
+			this.say(this.store.error ?? '');
+		}
 	}
 
 	async recolor(color: HighlightColor): Promise<void> {

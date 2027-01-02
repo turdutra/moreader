@@ -1,5 +1,6 @@
 package app.moreader.reader
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
@@ -89,6 +90,8 @@ class ReaderViewModelTest {
         store: ViewModelStore? = null,
         visit: (suspend () -> BookPosition?)? = null,
         clock: () -> Long = System::currentTimeMillis,
+        look: Boolean = false,
+        handle: SavedStateHandle? = null,
     ): ReaderViewModel {
         fake.start()
         val http = TestHttp(listOf(fake.baseUrl))
@@ -125,7 +128,19 @@ class ReaderViewModelTest {
         val repo = BookRepository(http.api(fake.baseUrl), folder.newFolder(), {}, clock = { now })
 
         fun build() =
-            ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0, visit = visit, clock = clock)
+            ReaderViewModel(
+                repo,
+                5,
+                ItemKind.Epub,
+                "Dune",
+                prefs,
+                saveScope,
+                saveDelayMs = 0,
+                visit = visit,
+                clock = clock,
+                look = look,
+                handle = handle,
+            )
         // In a store the view model is cleared like a screen's: its own scope is cancelled with it.
         return if (store == null) {
             build().also { models += it }
@@ -181,6 +196,54 @@ class ReaderViewModelTest {
             withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
             assertTrue("ch2.xhtml" in puts().single().body!!.utf8())
             assertEquals(null, vm.returnTo.value)
+        }
+
+    @Test fun `just looking saves nothing until the place is kept`() =
+        runBlocking {
+            val vm = viewModel(look = true)
+            vm.ready()
+            vm.userTurned()
+            vm.onPosition(BookPosition("ch2.xhtml", totalProgression = 0.2))
+            vm.readHere()
+            vm.flush()
+            delay(200)
+            assertTrue(puts().isEmpty())
+
+            vm.keepPlace()
+
+            withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
+            assertTrue("ch2.xhtml" in puts().first().body!!.utf8())
+            assertEquals(false, vm.looking.value)
+        }
+
+    @Test fun `a place that was kept stays kept when Android ends the process`() =
+        runBlocking {
+            val handle = SavedStateHandle()
+            val first = viewModel(look = true, handle = handle)
+            first.ready()
+            first.keepPlace()
+            // The same route, which still says "just look", and what was saved.
+            val again = viewModel(look = true, handle = handle)
+            assertEquals(false, again.looking.value)
+            again.ready()
+            again.userTurned()
+            again.onPosition(BookPosition("ch3.xhtml", totalProgression = 0.3))
+            withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
+            assertTrue("ch3.xhtml" in puts().first().body!!.utf8())
+        }
+
+    @Test fun `a visit that is over stays over when Android ends the process`() =
+        runBlocking {
+            val mine =
+                """{"item_id":5,"locator":{"href":"ch9.xhtml","locations":{"totalProgression":0.9}},""" +
+                    """"percent":90.0,"updated_at":5,"changed_at":5}"""
+            val handle = SavedStateHandle()
+            val spot = BookPosition("ch1.xhtml", totalProgression = 0.1)
+            val first = viewModel(mine, visit = { spot }, handle = handle)
+            assertEquals(spot, first.ready().start)
+            first.endVisit()
+            val again = viewModel(mine, visit = { spot }, handle = handle).ready()
+            assertEquals("where the book was read to, not the clipping", "ch9.xhtml", again.start!!.href)
         }
 
     @Test fun `starting to read aloud ends a visit where the reader is`() =

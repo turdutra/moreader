@@ -19,13 +19,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.reader.BookReader
+import app.moreader.feature.reader.OwnFonts
 import app.moreader.feature.reader.ReaderBook
 import app.moreader.feature.reader.SelectionLookup
 import app.moreader.feature.reader.marks.ReaderClips
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.ReadingClock
 import app.moreader.ui.common.message
+import app.moreader.ui.common.timeLeftText
 import kotlinx.serialization.json.JsonObject
 
 object ReaderScreenTags {
@@ -44,11 +47,17 @@ fun ReaderScreen(
     clips: ReaderClips? = null,
     /** The locator of the clipping the book was opened at: marked for a moment. */
     spot: JsonObject? = null,
+    ownFonts: OwnFonts? = null,
+    /** The reader got over a failure: for the crash reports. */
+    onProblem: (Throwable) -> Unit = {},
 ) {
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val newer by viewModel.newer.collectAsStateWithLifecycle()
     val returnTo by viewModel.returnTo.collectAsStateWithLifecycle()
+    val looking by viewModel.looking.collectAsStateWithLifecycle()
+    val onlyThisBook by viewModel.onlyThisBook.collectAsStateWithLifecycle()
+    val inStep by viewModel.inStepQuestion.collectAsStateWithLifecycle()
     when (val state = load) {
         is ReaderLoad.Loading -> {
             Column(
@@ -78,7 +87,10 @@ fun ReaderScreen(
 
         is ReaderLoad.Ready -> {
             val start = remember(state) { viewModel.resumeAt(state.start) }
+            val left by viewModel.timeLeft.collectAsStateWithLifecycle()
+            ReadingClock(onHidden = viewModel::readingHidden, onShown = viewModel::readingShown)
             BookReader(
+                onProblem = onProblem,
                 book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName, state.book.arriving),
                 start = start,
                 onUserTurn = viewModel::userTurned,
@@ -99,6 +111,16 @@ fun ReaderScreen(
                 readAloud = readAloud,
                 clips = clips,
                 spot = spot,
+                ownFonts = ownFonts,
+                onlyThisBook = onlyThisBook,
+                onOnlyThisBook = viewModel::setOnlyThisBook,
+                onKeepPlace = if (looking) viewModel::keepPlace else null,
+                onPage = viewModel::onPage,
+                timeLeft = timeLeftText(left),
+                inStep = inStep,
+                onInStepAnswer = viewModel::answerInStep,
+                onInStepDismiss = viewModel::dismissInStep,
+                voice = viewModel.voice,
             )
         }
     }

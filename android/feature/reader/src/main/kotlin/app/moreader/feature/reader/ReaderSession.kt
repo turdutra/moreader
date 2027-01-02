@@ -52,6 +52,16 @@ internal interface ReaderCommands {
 
     /** Follows reading aloud: marks the sentence being spoken (null: nothing is). */
     fun showSentence(sentence: JsonObject?) {}
+
+    /**
+     * Follows the audiobook: marks the sentence it speaks and, when [turn], keeps the words spoken at [now] on the
+     * screen until cancelled (EPUB only).
+     */
+    suspend fun showVoice(
+        sentence: VoiceSentence?,
+        turn: Boolean,
+        now: () -> Double,
+    ) {}
 }
 
 /** Why the book is not shown. */
@@ -71,6 +81,14 @@ internal sealed interface ReaderError {
     data object WebViewTooOld : ReaderError
 }
 
+/** The footnote or endnote behind a link that was tapped, shown over the page. */
+internal data class BookNote(
+    /** Its words, one line per paragraph. */
+    val text: String,
+    /** Goes to the note's own place in the book; null when the page does not show it. */
+    val go: (() -> Unit)?,
+)
+
 /**
  * The state the reader chrome shows (title, contents, progress) and the handle to the engine behind
  * it. One per open book; the engine host fills it in, the screen reads it.
@@ -82,6 +100,9 @@ internal class ReaderSession(
 ) {
     var title by mutableStateOf(initialTitle)
     var toc by mutableStateOf<List<TocEntry>>(emptyList())
+
+    /** The engine can search the book: not the simple PDF view. */
+    var searchable by mutableStateOf(format != BookFormat.Pdf)
 
     /** Position in the whole book, 0 to 1. */
     var fraction by mutableFloatStateOf(0f)
@@ -128,7 +149,10 @@ internal class ReaderSession(
     /** The book's language (`en`, `pt-BR`), when it says. */
     var language by mutableStateOf<String?>(null)
 
-    /** Reads this book aloud from where it is, when the engine can (not a PDF). */
+    /** How a place of one of its files is a place in the whole book, once the book is open (EPUB only). */
+    var placeOf by mutableStateOf<((String, Double) -> BookPosition?)?>(null)
+
+    /** Reads this book aloud from where it is, when the engine can (not the simple PDF view). */
     var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
 
     /**
@@ -157,6 +181,7 @@ internal class ReaderSession(
         commands = null
         selection = null
         speech = null
+        placeOf = null
         if (goneAt.size > MAX_REBUILDS) {
             gaveUp = true
             loading = false
@@ -170,8 +195,89 @@ internal class ReaderSession(
     /** The user is moving through the book themselves (not a layout change): ends a visit to a clipping. */
     var userTurn: () -> Unit = {}
 
+    var note by mutableStateOf<BookNote?>(null)
+
+    /** What is on screen, once the engine has measured it. */
+    var page by mutableStateOf<ReaderPage?>(null)
+        private set
+    private var pageTurned = false
+    private var typicalShare: Double? = null
+
+    /** The engine shows [key]: an ebook's screen. */
+    fun showed(
+        key: String,
+        words: Int?,
+        screen: Screen?,
+        scrolled: Boolean,
+    ) {
+        if (screen?.full == true) typicalShare = screen.to - screen.from
+        val left = screen?.left(typicalShare)
+        val window = if (scrolled && screen != null) screen.from..screen.to else null
+        showed(ReaderPage(key, words, window, chapterLeft = left?.first, bookLeft = left?.second))
+    }
+
+    /** The engine shows page [number] of [count] of a PDF. */
+    fun showedPage(
+        number: Int,
+        count: Int,
+    ) = showed(ReaderPage(number.toString(), words = null, bookLeft = (count - number).coerceAtLeast(0)))
+
+    private fun showed(next: ReaderPage) {
+        // A second look at the same page keeps how it was reached.
+        val turned = if (next.key == page?.key) page?.turned == true else pageTurned.also { pageTurned = false }
+        page = next.copy(turned = turned)
+    }
+
+    /** While visiting a clipping: where the user really is. */
+    var visitedFrom: BookPosition? = null
+
+    /**
+     * Where the reader was before the last jump (contents, link, slider, search, highlight). A jump counts as reading
+     * there, but the way back stays, also after turning pages, until it is taken or the book is closed.
+     */
+    var jumpedFrom by mutableStateOf<BookPosition?>(null)
+        private set
+
+    /** No page was turned since the jump: the reader may still be looking for the place. */
+    var justJumped by mutableStateOf(false)
+        private set
+
+    /**
+     * The user goes somewhere else in the book. Jumping again without reading there (another try with the slider) keeps
+     * the first place: that is where they were.
+     */
+    fun jump() {
+        val from = visitedFrom ?: jumpedFrom?.takeIf { justJumped } ?: position
+        pageTurned = false
+        userTurn()
+        if (from == null) return
+        jumpedFrom = from
+        justJumped = true
+    }
+
+    /** The user turned the page: they read on where they are. */
+    fun turned() {
+        justJumped = false
+        pageTurned = true
+        userTurn()
+    }
+
+    /** "Back to where I was": the place, which is then used up. Going there is the user's own move, as the jump was. */
+    fun wayBack(): BookPosition? =
+        jumpedFrom?.also {
+            jumpedFrom = null
+            justJumped = false
+            userTurn()
+        }
+
+    /** A tapped link inside the book: its note is shown, or (null) the reader goes there, which the caller does. */
+    fun followed(note: BookNote?) {
+        this.note = note
+        if (note == null) jump()
+    }
+
     fun handle(action: PageAction) {
-        if (action != PageAction.ToggleChrome) userTurn()
+        if (action != PageAction.ToggleChrome) turned()
         when (action) {
             PageAction.Next -> if (rtl) commands?.previous() else commands?.next()
             PageAction.Previous -> if (rtl) commands?.next() else commands?.previous()

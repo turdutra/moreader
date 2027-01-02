@@ -9,6 +9,7 @@ import app.moreader.data.download.EnqueueResult
 import app.moreader.data.download.RunResult
 import app.moreader.data.download.isNoSpace
 import app.moreader.support.AccountFixture
+import app.moreader.support.Broken
 import app.moreader.support.FakeServer
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -120,14 +121,17 @@ class DownloadManagerTest {
         )
         fake.json("GET", "/api/v1/items/30", itemJson(30, 7, "comic", 1))
         fake.json("GET", "/api/v1/items/30/files", "[${fileJson(4, "Manga/v1.cbz", 9000, "application/vnd.comicbook+zip")}]")
+        comicPages()
+        for (i in 0..2) fake.on("GET", "/api/v1/items/30/pages/$i", bytes(ByteArray(500 + i) { i.toByte() }, "\"p$i\""))
+        fake.on("GET", "/api/v1/works/7/cover", bytes(byteArrayOf(7), "\"c\""))
+    }
+
+    private fun comicPages() =
         fake.json(
             "GET",
             "/api/v1/items/30/pages",
             """{"count":3,"pages":[{"index":0,"name":"a.jpg","width":800,"height":1200},{"index":1,"name":"b.jpg"},{"index":2,"name":"c.jpg"}]}""",
         )
-        for (i in 0..2) fake.on("GET", "/api/v1/items/30/pages/$i", bytes(ByteArray(500 + i) { i.toByte() }, "\"p$i\""))
-        fake.on("GET", "/api/v1/works/7/cover", bytes(byteArrayOf(7), "\"c\""))
-    }
 
     private suspend fun download(
         workId: Long,
@@ -263,6 +267,93 @@ class DownloadManagerTest {
             assertEquals(502, File(dir, "p2").length())
             val pageRequests = fake.requests.filter { it.url.encodedPath.startsWith("/api/v1/items/30/pages/") }
             assertEquals(listOf("1200", "1200", "1200"), pageRequests.map { it.url.queryParameter("width") })
+        }
+
+    // --- hidden pages (ADR 0039 slice 13) ---
+
+    /** The server's list of comic 30 with page 1 hidden, at [revision]. */
+    private fun hiddenList(
+        revision: Int,
+        pages: Int = 3,
+    ) = fake.json(
+        "GET",
+        "/api/v1/items/30/pages",
+        """{"count":$pages,"hidden_revision":$revision,"pages":[""" +
+            (0 until pages).joinToString(",") { """{"index":$it,"name":"$it.jpg","hidden":${it == 1}}""" } + "]}",
+    )
+
+    private fun listRequests() = fake.requests.count { it.url.encodedPath == "/api/v1/items/30/pages" }
+
+    private suspend fun downloadedComic() {
+        download(7)
+        assertEquals(RunResult.Complete, a.downloads.run(30))
+        fake.requests.clear()
+    }
+
+    @Test fun `a downloaded comic takes the hidden pages and the revision at the next sync`() =
+        runBlocking {
+            downloadedComic()
+            hiddenList(revision = 4)
+            a.downloads.refreshHiddenPages(4)
+            val manifest = a.downloads.manifest(30)!!
+            assertEquals(listOf(false, true, false), manifest.pages.map { it.hidden })
+            assertEquals(4L, manifest.hiddenRevision)
+            // The files and their numbers are as they were.
+            assertEquals(listOf(0, 1, 2), manifest.pages.map { it.index })
+            assertEquals(800, manifest.pages.first().width)
+            // The same revision again: nothing is asked.
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+        }
+
+    @Test fun `a list of another length leaves the manifest as it is`() =
+        runBlocking {
+            downloadedComic()
+            val before = a.downloads.manifest(30)!!
+            hiddenList(revision = 4, pages = 2)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+            assertEquals(before, a.downloads.manifest(30))
+            // Every sync tells the revision: what came of it once is not asked for again.
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+        }
+
+    @Test fun `a revision that was dealt with costs nothing, until a comic comes whose list is older`() =
+        runBlocking {
+            hiddenList(revision = 4)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals("there is no comic yet", 0, listRequests())
+            // Its list is made without hidden pages, as if it had been asked for before they were hidden.
+            comicPages()
+            downloadedComic()
+            hiddenList(revision = 4)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+            assertEquals(4L, a.downloads.manifest(30)!!.hiddenRevision)
+            // The manifests are not even read: an older one that lies there is not noticed.
+            a.downloads
+                .manifest(30)!!
+                .copy(hiddenRevision = 0)
+                .write(a.downloads.directory(30)!!)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+            hiddenList(revision = 5)
+            a.downloads.refreshHiddenPages(5)
+            assertEquals(2, listRequests())
+        }
+
+    @Test fun `with the server away the manifest waits for the next sync`() =
+        runBlocking {
+            downloadedComic()
+            val before = a.downloads.manifest(30)!!
+            hiddenList(revision = 4)
+            fake.broken = Broken.Closed
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(before, a.downloads.manifest(30))
+            fake.broken = null
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(4L, a.downloads.manifest(30)!!.hiddenRevision)
         }
 
     @Test fun `a page that goes missing from the disk makes the download incomplete`() =

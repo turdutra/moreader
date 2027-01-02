@@ -1,0 +1,70 @@
+{
+	"about": "Hidden pages (ADR 0039 slice 13): what the web and the Android reader skip. Page numbers are 0-based.",
+	"cases": [
+		{
+			"name": "nothing hidden",
+			"count": 5,
+			"hidden": [],
+			"show": false,
+			"peek": null,
+			"order": [0, 1, 2, 3, 4],
+			"open": [[0, 0], [4, 4], [9, 4]],
+			"store": [[3, 3]],
+			"percent": [[0, 20], [4, 100]],
+			"left": [[0, 4], [4, 0]],
+			"double": [[0], [1, 2], [3, 4]]
+		},
+		{
+			"name": "a credit page and the advertisement at the end",
+			"count": 8,
+			"hidden": [1, 6, 7],
+			"show": false,
+			"peek": null,
+			"order": [0, 2, 3, 4, 5],
+			"open": [[1, 2], [6, 5], [7, 5], [3, 3]],
+			"store": [[1, 2], [7, 5]],
+			"percent": [[0, 20], [2, 40], [5, 100]],
+			"left": [[0, 4], [5, 0]],
+			"double": [[0], [2, 3], [4, 5]]
+		},
+		{
+			"name": "hidden pages shown",
+			"count": 5,
+			"hidden": [2],
+			"show": true,
+			"peek": null,
+			"order": [0, 1, 2, 3, 4],
+			"open": [[2, 2]],
+			"store": [[2, 3]],
+			"percent": [[2, 75], [4, 100]],
+			"left": [[0, 3]],
+			"double": [[0], [1, 2], [3, 4]]
+		},
+		{
+			"name": "a bookmark on a hidden page opens it",
+			"count": 6,
+			"hidden": [2, 3],
+			"show": false,
+			"peek": 2,
+			"order": [0, 1, 2, 4, 5],
+			"open": [[2, 2]],
+			"store": [[2, 4]],
+			"percent": [[2, 75]],
+			"left": [[5, 0]],
+			"double": [[0], [1, 2], [4, 5]]
+		},
+		{
+			"name": "everything would be hidden, so nothing is",
+			"count": 3,
+			"hidden": [0, 1, 2],
+			"show": false,
+			"peek": null,
+			"order": [0, 1, 2],
+			"open": [[1, 1]],
+			"store": [[1, 1]],
+			"percent": [[2, 100]],
+			"left": [[0, 2]],
+			"double": [[0], [1, 2]]
+		}
+	]
+}

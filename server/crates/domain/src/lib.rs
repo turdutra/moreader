@@ -2,10 +2,20 @@
 
 pub mod age;
 pub mod author;
+pub mod chapters;
+pub mod completeness;
+pub mod duplicate;
+pub mod font;
 pub mod genre;
+pub mod import;
+pub mod in_step;
 pub mod link;
 pub mod manga;
+pub mod repeated;
+mod sentences;
 pub mod similar;
+pub mod words;
+pub mod xpointer;
 
 use std::fmt;
 

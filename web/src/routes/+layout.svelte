@@ -5,7 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import ClipToast from '../lib/components/ClipToast.svelte';
-	import MiniPlayer from '../lib/components/MiniPlayer.svelte';
+	import Lazy from '../lib/components/Lazy.svelte';
 	import UserMenu from '../lib/components/UserMenu.svelte';
 	import { t } from '../lib/i18n/index.svelte';
 	import { needsSetup } from '../lib/account.svelte';
@@ -13,6 +13,7 @@
 	import { withoutFilters } from '../lib/library/filters';
 	import { viewMemory } from '../lib/library/view';
 	import { closePlayer, player } from '../lib/player/player.svelte';
+	import { clearMarks as clearPlayMarks } from '../lib/player/playerStore';
 	import { guardRedirect } from '../lib/url';
 	import { resetFolders } from '../lib/organise/folders.svelte';
 	import { loadSession, session, startSession } from '../lib/session.svelte';
@@ -88,8 +89,10 @@
 
 	// Signing out (or an expired session) stops the audio: the next person must not hear it.
 	$effect(() => {
-		if (session.phase === 'ready' && session.user === null && player.itemId !== null) {
-			void closePlayer();
+		if (session.phase === 'ready' && session.user === null) {
+			if (player.itemId !== null) void closePlayer();
+			// After the close, which notes its pause at once.
+			clearPlayMarks();
 		}
 	});
 
@@ -139,7 +142,13 @@
 			</button>
 		{/if}
 		<a class="brand" href={resolve('/')}>
-			<img src="/logo.png" alt="" width="30" height="30" />
+			<img
+				src="/favicon-64.png"
+				srcset="/favicon-64.png 2x, /logo.png 3x"
+				alt=""
+				width="30"
+				height="30"
+			/>
 			<span class="wordmark">moreader</span>
 		</a>
 		{#if !bare && session.user}
@@ -154,7 +163,7 @@
 				{#if isAdmin}
 					<a
 						href={resolve('/admin')}
-						aria-current={page.url.pathname === '/admin' ? 'page' : undefined}
+						aria-current={page.url.pathname.startsWith(resolve('/admin')) ? 'page' : undefined}
 					>
 						{t('common.admin')}
 					</a>
@@ -169,7 +178,7 @@
 	</main>
 
 	{#if session.user && player.itemId !== null}
-		<MiniPlayer />
+		<Lazy load={() => import('../lib/components/MiniPlayer.svelte')} props={{}} />
 	{/if}
 	{#if session.user}<ClipToast />{/if}
 {/if}

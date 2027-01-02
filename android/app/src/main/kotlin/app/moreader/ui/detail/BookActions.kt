@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.download.DownloadState
+import app.moreader.data.instep.InStepEntry
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
@@ -96,6 +97,9 @@ internal fun BookActions(
      */
     onJournal: ((edit: Boolean) -> Unit)? = null,
     onClippings: () -> Unit = {},
+    onLook: ((WorkItem) -> Unit)? = null,
+    inStep: InStepEntry? = null,
+    onAskInStep: (Long) -> Unit = {},
 ) {
     var dialog by openDialog
     // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
@@ -117,7 +121,7 @@ internal fun BookActions(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            ReadButton(formats, work, onListen, onRead)
+            ReadButton(formats, work, onListen, onRead, onLook, inStep, onAskInStep)
             if (mine != null && actions != null) {
                 DownloadMenu(formats, files, mine.downloads, actions.onDownload)
                 if (onJournal ==
@@ -253,6 +257,8 @@ internal fun BookGear(
     offline: Boolean,
     onRetry: () -> Unit,
     onJournal: ((edit: Boolean) -> Unit)?,
+    /** Opens "Follow the voice…"; null for who may not, and where nothing can be done. */
+    onFollowVoice: (() -> Unit)? = null,
 ) {
     var dialog by openDialog
     val mine = personal?.takeIf { actions != null }
@@ -266,11 +272,16 @@ internal fun BookGear(
             onIdentify != null,
             onDelete != null,
             shelved = LocalShelved.current,
+            followVoice = onFollowVoice != null,
         ),
         offline = offline,
         onOpen = { if (offline && (onIdentify != null || onDelete != null)) onRetry() },
     ) { entry ->
         when (entry) {
+            GearEntry.FollowVoice -> {
+                onFollowVoice?.invoke()
+            }
+
             GearEntry.Folders -> {
                 dialog = BookDialog.Folders
             }
@@ -383,6 +394,9 @@ private fun ReadButton(
     work: WorkDetail,
     onListen: (Long) -> Unit,
     onRead: ((WorkItem) -> Unit)?,
+    onLook: ((WorkItem) -> Unit)?,
+    inStep: InStepEntry?,
+    onAskInStep: (Long) -> Unit,
 ) {
     fun open(format: Format) {
         if (format.audio) onListen(format.item.id) else onRead?.invoke(format.item)
@@ -399,7 +413,9 @@ private fun ReadButton(
         return
     }
     var menu by remember { mutableStateOf(false) }
-    val choose = usable.size > 1
+    // Books and comics can be looked at without moving the place; an audiobook cannot.
+    val lookable = if (onLook == null) emptyList() else usable.filter { !it.audio && !it.item.missing }
+    val choose = usable.size > 1 || lookable.isNotEmpty()
     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
         Button(
             onClick = { open(primary) },
@@ -410,7 +426,7 @@ private fun ReadButton(
         }
         if (choose) {
             Box {
-                val spoken = stringResource(R.string.detail_choose_format)
+                val spoken = stringResource(if (usable.size > 1) R.string.detail_choose_format else R.string.detail_read_options)
                 Button(
                     onClick = { menu = true },
                     shape = RoundedCornerShape(4.dp, 20.dp, 20.dp, 4.dp),
@@ -429,6 +445,46 @@ private fun ReadButton(
                                 open(format)
                             },
                             modifier = Modifier.testTag(DetailTags.format(format.item.id)),
+                        )
+                    }
+                    val target = usable.firstOrNull { it.item.id == inStep?.itemId }
+                    if (inStep != null && target != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (inStep.read) {
+                                            R.string.in_step_read_from_listening
+                                        } else {
+                                            R.string.in_step_listen_from_reading
+                                        },
+                                    ),
+                                )
+                            },
+                            onClick = {
+                                menu = false
+                                onAskInStep(inStep.itemId)
+                                open(target)
+                            },
+                            modifier = Modifier.testTag(DetailTags.IN_STEP),
+                        )
+                    }
+                    for (format in lookable) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (lookable.size > 1) {
+                                        stringResource(R.string.detail_just_look_format, format.name())
+                                    } else {
+                                        stringResource(R.string.detail_just_look)
+                                    },
+                                )
+                            },
+                            onClick = {
+                                menu = false
+                                onLook?.invoke(format.item)
+                            },
+                            modifier = Modifier.testTag(DetailTags.look(format.item.id)),
                         )
                     }
                 }
@@ -608,6 +664,7 @@ private fun GearEntry.tag() =
         GearEntry.WriteReview, GearEntry.EditReview -> PersonalTags.REVIEW
         GearEntry.Notes -> PersonalTags.NOTES
         GearEntry.FileDetails -> DetailTags.FILE_DETAILS
+        GearEntry.FollowVoice -> DetailTags.FOLLOW_VOICE
         GearEntry.Identify -> DetailTags.IDENTIFY
         GearEntry.OpenInBrowser -> DetailTags.OPEN_IN_BROWSER
         GearEntry.Delete -> DetailTags.DELETE
@@ -622,6 +679,7 @@ private fun GearEntry.title() =
         GearEntry.EditReview -> R.string.gear_edit_review
         GearEntry.Notes -> R.string.gear_notes
         GearEntry.FileDetails -> R.string.gear_file_details
+        GearEntry.FollowVoice -> R.string.gear_follow_voice
         GearEntry.Identify -> R.string.gear_identify
         GearEntry.OpenInBrowser -> R.string.gear_open_in_browser
         GearEntry.Delete -> R.string.gear_delete

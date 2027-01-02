@@ -8,8 +8,9 @@
 // reaches the network, and neither can the book (CSP + the app's request policy).
 import '../foliate/view.js'
 import { Overlayer } from '../foliate/overlayer.js'
-import { isMarkupType, sanitizeMarkup } from './sanitize.js'
+import { cleanBook } from './sanitize.js'
 import { contextOf, findQuote, sentencesOf } from './marks.js'
+import { noteBehind } from './notes.js'
 
 const host = document.getElementById('host')
 // The sentence for a chapter that cannot be cleaned; `open` brings it in the app's language.
@@ -285,6 +286,8 @@ function onSectionLoaded(doc, index) {
     clearTimeout(timer)
     timer = setTimeout(() => reportSelection(doc, index), 200)
   })
+  const language = view?.book && languageOf(view.book)
+  if (language && !doc.documentElement.getAttribute('lang')) doc.documentElement.setAttribute('lang', language)
   doc.addEventListener('pointerdown', () => {
     tappedWithSelection = !(doc.defaultView?.getSelection()?.isCollapsed ?? true)
   })
@@ -311,11 +314,94 @@ function onSectionLoaded(doc, index) {
     const frame = doc.defaultView?.frameElement
     if (!frame) return
     const x = frame.getBoundingClientRect().left + event.clientX - host.getBoundingClientRect().left
-    post({ type: 'action', action: actionForTap(x, host.getBoundingClientRect().width) })
+    const page = host.getBoundingClientRect().width
+    const action = actionForTap(x, page)
+    // A picture opens large; one that fills the page still turns it from its outer quarters (a cover).
+    const img = event.target?.closest?.('img')
+    const box = img?.getBoundingClientRect()
+    if (box && box.width >= MIN_PICTURE && box.height >= MIN_PICTURE
+      && (action === 'toggle-chrome' || page <= 0 || box.width / page < 0.8)) {
+      void reportPicture(img)
+      return
+    }
+    post({ type: 'action', action })
   })
 }
 
-function relocation(v, sectionFraction, loc) {
+// A picture smaller than this either way is decoration: a tap on it turns the page (CSS px are about dp).
+const MIN_PICTURE = 48
+const MAX_PICTURE = 32 * 1024 * 1024
+
+async function bytesOf(src) {
+  // The page's policy does not let `fetch` read `data:` addresses (FB2 pictures are such).
+  if (src.startsWith('data:')) {
+    const comma = src.indexOf(',')
+    if (comma < 0 || !src.slice(0, comma).endsWith(';base64')) return null
+    return Uint8Array.from(atob(src.slice(comma + 1).replace(/\s/g, '')), c => c.charCodeAt(0))
+  }
+  if (!src.startsWith('blob:')) return null
+  return new Uint8Array(await (await fetch(src)).arrayBuffer())
+}
+
+// Which picture was tapped, told by its size and hash: the app reads it from the book itself.
+async function reportPicture(img) {
+  try {
+    const bytes = await bytesOf(img.currentSrc || img.src)
+    if (!bytes || !bytes.length || bytes.length > MAX_PICTURE) return
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    const sha256 = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')
+    post({ type: 'picture', size: bytes.length, sha256, alt: img.getAttribute('alt')?.slice(0, 500) || null })
+  } catch (e) {
+    console.warn('Cannot show the picture', e)
+  }
+}
+
+// The footnote or endnote behind a link, read from its chapter: shown now, or parsed for this.
+async function noteOf(a, href) {
+  const doc = a.ownerDocument
+  const from = contents().find(c => c.doc === doc)?.index
+  if (from === undefined) return null
+  try {
+    const at = await view.book.resolveHref(href)
+    if (!at || typeof at.anchor !== 'function') return null
+    const there = at.index === from ? doc : await view.book.sections[at.index]?.createDocument?.()
+    const target = there && at.anchor(there)
+    if (target?.nodeType !== 1) return null
+    const after = at.index === from
+      ? (a.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      : at.index > from
+    return noteBehind(a, target, after)
+  } catch (e) {
+    console.warn('Cannot read the note of a link', e)
+    return null
+  }
+}
+
+let pressed = null
+
+// The app shows the note, or goes there and keeps the way back.
+async function onLink({ a, href }) {
+  pressed = a
+  const found = await noteOf(a, href)
+  if (pressed !== a) return
+  post({ type: 'link', href: String(href), note: found?.text ?? null, hidden: found?.hidden ?? false })
+}
+
+// For timing what is read: the screen's share of its chapter, the chapter's place in the book and the words shown.
+function screenOf(v, index, size) {
+  const r = v.renderer
+  const sections = v.getSectionFractions()
+  const text = v.lastLocation?.range?.toString()
+  return {
+    screenSize: size ?? (r.size && r.viewSize ? r.size / r.viewSize : null),
+    sectionStart: sections[index] ?? null,
+    sectionEnd: sections[index + 1] ?? null,
+    words: text ? text.split(/\s+/).filter(Boolean).length : null,
+    scrolled: !!r.scrolled,
+  }
+}
+
+function relocation(v, sectionFraction, loc, size) {
   const index = loc.section.current
   return {
     type: 'relocate',
@@ -328,6 +414,7 @@ function relocation(v, sectionFraction, loc) {
       ? Math.min(1, Math.max(0, sectionFraction)) : null,
     cfi: loc.cfi ?? null,
     title: loc.tocItem?.label ?? null,
+    ...screenOf(v, index, size),
   }
 }
 
@@ -402,15 +489,7 @@ async function open({ url, fileName, mimeType, restore: target, settings, unsafe
     fixed = v.isFixedLayout
 
     // Layer 1 of 2 (the CSP is the other): refuse script files, clean every chapter.
-    book.transformTarget?.addEventListener('load', event => {
-      if (event.detail.isScript) event.detail.allow = false
-    })
-    book.transformTarget?.addEventListener('data', event => {
-      const detail = event.detail
-      if (!isMarkupType(detail.type)) return
-      const type = detail.type
-      detail.data = Promise.resolve(detail.data).then(data => (typeof data === 'string' ? sanitizeMarkup(data, type, note) : data))
-    })
+    cleanBook(book, note)
 
     v.addEventListener('load', event => onSectionLoaded(event.detail.doc, event.detail.index))
     v.addEventListener('create-overlay', () => setTimeout(drawMarks, 0))
@@ -418,11 +497,15 @@ async function open({ url, fileName, mimeType, restore: target, settings, unsafe
       event.preventDefault()
       post({ type: 'external', url: String(event.detail.href_ ?? '') })
     })
+    v.addEventListener('link', event => {
+      event.preventDefault()
+      void onLink(event.detail)
+    })
     // foliate's own `relocate` has the position in the whole book but not inside the chapter; the
     // renderer's has the chapter fraction. The view's handler runs first, so `lastLocation` is current.
     v.renderer.addEventListener('relocate', event => {
       const loc = v.lastLocation
-      if (loc) post(relocation(v, event.detail.fraction, loc))
+      if (loc) post(relocation(v, event.detail.fraction, loc, event.detail.size))
     })
 
     apply(settings)

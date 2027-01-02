@@ -138,13 +138,26 @@ describe('SaveQueue', () => {
 		release();
 	});
 
-	it('takePending hands the value to the caller (page is closing) and cancels the timer', async () => {
-		const { queue, sent } = setup();
+	it('says what may not have arrived when the page closes: waiting, or on its way', async () => {
+		let arrive = () => {};
+		const queue = new SaveQueue<number>({
+			delayMs: 1000,
+			maxWaitMs: 5000,
+			save: () => new Promise((done) => (arrive = () => done('saved')))
+		});
+		expect(queue.unsent).toBeUndefined();
 		queue.schedule(9);
-		expect(queue.takePending()).toBe(9);
-		expect(queue.takePending()).toBeUndefined();
-		await vi.advanceTimersByTimeAsync(10_000);
-		expect(sent).toEqual([]);
+		expect(queue.unsent).toBe(9);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(queue.pending).toBeUndefined();
+		expect(queue.unsent).toBe(9);
+		queue.schedule(10);
+		expect(queue.unsent).toBe(10);
+		arrive();
+		await vi.advanceTimersByTimeAsync(1000);
+		arrive();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(queue.unsent).toBeUndefined();
 	});
 
 	it('does nothing after dispose', async () => {

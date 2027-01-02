@@ -124,4 +124,10 @@ class BookRequestPolicyTest {
         assertTrue("http" !in csp)
         assertEquals(true, directives["connect-src"]!!.split(' ').all { it == "'self'" || it == "blob:" })
     }
+
+    @Test fun `the user's fonts are served from their own folder`() {
+        assertEquals(BookRequestPolicy.Verdict.Allow, BookRequestPolicy.decide("${BookRequestPolicy.ORIGIN}/font/abc.ttf"))
+        assertEquals(BookRequestPolicy.Verdict.Block, BookRequestPolicy.decide("https://elsewhere.example/font/abc.ttf"))
+        assertTrue("font-src 'self'" in BookRequestPolicy.PAGE_CSP)
+    }
 }

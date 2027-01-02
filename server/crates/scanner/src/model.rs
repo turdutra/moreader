@@ -2,6 +2,7 @@
 
 use crate::clues::Clue;
 use domain::MediaKind;
+use domain::repeated::Content;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -86,6 +87,9 @@ pub struct ScannedItem {
     /// Hints from file and folder names, strongest first. Not merged: scoring is phase 3.
     pub clues: Vec<Clue>,
     pub cover: Option<Cover>,
+    /// A comic that was read: the checksums of its first and last pages, as far as it has any
+    /// (`domain::repeated`).
+    pub page_marks: Option<Vec<(u32, Content)>>,
     /// `cover.jpg`, `metadata.opf`, `desc.txt` found next to the item.
     pub companion: Companion,
     /// The scanner could not decide by itself: the item belongs in the Inbox.
@@ -157,6 +161,11 @@ pub struct Metadata {
 /// What only comics have.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComicMeta {
+    /// The last volume and chapter of a file that holds a range.
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
+    /// How many numbers the series has (`ComicInfo` `Count`).
+    pub count: Option<u32>,
     pub volume: Option<f64>,
     pub chapter: Option<f64>,
     /// `Some(Rtl)` when `ComicInfo.xml` says `YesAndRightToLeft`; `None` leaves it to the reader.
@@ -333,6 +342,7 @@ fn item_bytes(item: &ScannedItem) -> usize {
         metadata,
         clues,
         cover,
+        page_marks,
         companion,
         needs_review: _,
         review_reasons,
@@ -363,6 +373,9 @@ fn item_bytes(item: &ScannedItem) -> usize {
                     }
                 }
         })
+        + page_marks
+            .as_ref()
+            .map_or(0, |marks| std::mem::size_of_val(marks.as_slice()))
         + companion.opf_metadata.as_ref().map_or(0, metadata_bytes)
         + text_bytes(&companion.description)
         + review_reasons.len()

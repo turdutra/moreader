@@ -7,7 +7,9 @@ import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.serverErrorRes
+import app.moreader.data.asItIsNow
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
@@ -219,6 +221,9 @@ interface LocalDownloads {
 
     /** The directory of a complete download (its files and pages), or null. */
     suspend fun directory(itemId: Long): File?
+
+    /** Asks the server for a downloaded comic's page list again; what the phone has after that. */
+    suspend fun refreshPages(itemId: Long): DownloadManifest? = manifest(itemId)
 }
 
 /** Where the download of a book the server deleted goes (ADR 0030): the books of the phone. */
@@ -268,9 +273,14 @@ class DownloadManager(
     private val deletedCopies: DeletedCopies? = null,
     /** Where the books that were only opened are cached ([BookCache]); those of deleted books go. */
     private val copiesDir: File? = null,
+    /** An item has arrived: what goes with a download besides its files (the map of ADR 0040). */
+    private val onComplete: suspend (itemId: Long, kind: String) -> Unit = { _, _ -> },
+    /** An item's files are gone: what was kept with them elsewhere goes too. */
+    private val onRemoved: suspend (itemId: Long) -> Unit = {},
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
+    private val journal = db.journal()
 
     /** One at a time decides which item of a request goes next. */
     private val queueLock = Mutex()
@@ -716,8 +726,8 @@ class DownloadManager(
      */
     suspend fun close() {
         closed = true
-        running.keys.toList().forEach(::stopTransfer)
-        for (lock in itemLocks.values.toList()) lock.withLock { }
+        running.keys.asItIsNow().forEach(::stopTransfer)
+        for (lock in itemLocks.values.asItIsNow()) lock.withLock { }
     }
 
     private suspend fun transfer(
@@ -736,6 +746,8 @@ class DownloadManager(
             val now = clock()
             val bytes = DownloadLayout.sizeOf(dir)
             if (dao.complete(serverId, userId, itemId, bytes, completedAt = now) == 0) return RunResult.Gone
+            noteHiddenPages(manifest)
+            onComplete(itemId, row.kind)
             RunResult.Complete
         } catch (e: CancellationException) {
             requeueStopped(itemId)
@@ -829,6 +841,7 @@ class DownloadManager(
             throw ApiException(404, "file_missing", "The server has no file for this item right now.")
         }
         val previous = withContext(Dispatchers.IO) { DownloadManifest.read(dir) }
+        val listed = if (kind == ItemKind.Comic) api.pages(itemId) else null
         val manifest =
             DownloadManifest(
                 itemId = itemId,
@@ -845,7 +858,8 @@ class DownloadManager(
                     } else {
                         emptyList()
                     },
-                pages = if (kind == ItemKind.Comic) api.pages(itemId).pages else emptyList(),
+                pages = listed?.pages.orEmpty(),
+                hiddenRevision = listed?.hiddenRevision ?: 0,
                 pageWidth = row.pageWidth,
                 savedAt = clock(),
             )
@@ -911,6 +925,58 @@ class DownloadManager(
         dao.progress(serverId, userId, itemId, base, total)
         onProgress(base, total)
         return null
+    }
+
+    /**
+     * The hidden pages changed on the server (its [revision] is another): the downloaded comics take their page lists
+     * again. The pages themselves keep their numbers and files. One that cannot be asked now is asked at the next sync.
+     * Every sync tells the revision, so what was done for one is kept: the manifests are not read again for it, nor is a comic
+     * whose answer could not be used asked again and again.
+     */
+    suspend fun refreshHiddenPages(revision: Long) {
+        val done = journal.cache(serverId, HIDDEN_PAGES_KEY)?.json
+        if (done == revision.toString()) return
+        val comics = dao.all(serverId, userId).filter { it.kind == ItemKind.Comic.wire && it.state == DownloadState.COMPLETE }
+        for (row in comics) {
+            val manifest = withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(row.itemId)) } ?: continue
+            if (manifest.hiddenRevision == revision) continue
+            try {
+                refreshPages(row.itemId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                return
+            } catch (_: ApiException) {
+                // Gone or not this user's any more: that is for the access check to see to.
+            }
+        }
+        journal.putCache(JournalCacheEntity(serverId, HIDDEN_PAGES_KEY, revision.toString(), clock()))
+    }
+
+    /** A comic whose list was made before the last look at the hidden pages: the next sync looks at all of them again. */
+    private suspend fun noteHiddenPages(manifest: DownloadManifest) {
+        if (manifest.kind != ItemKind.Comic.wire) return
+        val done = journal.cache(serverId, HIDDEN_PAGES_KEY)?.json ?: return
+        if (done != manifest.hiddenRevision.toString()) journal.deleteCache(serverId, HIDDEN_PAGES_KEY)
+    }
+
+    override suspend fun refreshPages(itemId: Long): DownloadManifest? {
+        if (manifest(itemId) == null) return null
+        val listed = api.pages(itemId)
+        return lockOf(itemId).withLock {
+            withContext(Dispatchers.IO) {
+                val dir = dirOf(itemId)
+                val manifest = DownloadManifest.read(dir) ?: return@withContext null
+                // A file that was replaced on the server has other pages than those on the phone.
+                if (listed.pages.size != manifest.pages.size) return@withContext manifest
+                val hidden = listed.pages.associate { it.index to it.hidden }
+                manifest
+                    .copy(
+                        pages = manifest.pages.map { it.copy(hidden = hidden[it.index] == true) },
+                        hiddenRevision = listed.hiddenRevision ?: 0,
+                    ).also { it.write(dir) }
+            }
+        }
     }
 
     // ---- what is on disk ----
@@ -1025,6 +1091,7 @@ class DownloadManager(
                         completedAt = now,
                     ),
                 )
+                noteHiddenPages(manifest)
                 AdoptResult.Adopted
             }
         }
@@ -1152,6 +1219,25 @@ class DownloadManager(
         }
     }
 
+    /**
+     * The server was restored from an older copy and may have given the ids after [known] to other books (ADR 0038): no
+     * download or copy keeps one. A complete download becomes a book of the phone, as after a deletion, and is linked again
+     * when the server finds its file; the others go. Returns the items whose position and marks the phone's books have now.
+     * Not while one of them is open.
+     */
+    suspend fun leaveItemsAfter(known: Long): Set<Long> {
+        val rows = dao.all(serverId, userId).filter { it.itemId > known }
+        for (row in rows) {
+            takeDeleted(row.itemId)
+            // No room to keep it: the server's file can be downloaded again, under its id.
+            if (dao.get(serverId, userId, row.itemId) != null) removeLocal(row.itemId)
+        }
+        val copies = withContext(Dispatchers.IO) { copiesDir?.let(BookCache::items).orEmpty() }
+        for (id in copies.filter { it > known }) dropCopy(id)
+        // All of them, not those of this run: one that was cut short is run again.
+        return deletedCopies?.keptItems().orEmpty().filterTo(HashSet()) { it > known }
+    }
+
     private suspend fun takeDeleted(itemId: Long) {
         val row = dao.get(serverId, userId, itemId) ?: return
         // Removal asked for by the user stands, and an unfinished download is no book yet.
@@ -1223,6 +1309,7 @@ class DownloadManager(
 
     private suspend fun deleteFiles(itemId: Long) {
         withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
+        onRemoved(itemId)
     }
 
     /**
@@ -1272,6 +1359,9 @@ class DownloadManager(
         /** Room left on the device after the downloads. */
         const val MIN_FREE_BYTES = 100L * 1024 * 1024
         private const val REPORT_MS = 500L
+
+        /** In `journal_cache`: the revision of the hidden pages that every downloaded comic was looked at for. */
+        private const val HIDDEN_PAGES_KEY = "hidden_pages"
         private const val ASK_AT_ONCE = 500
     }
 }

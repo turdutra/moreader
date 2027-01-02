@@ -156,6 +156,11 @@ dependencies {
     implementation(libs.readium.adapter.pdfium.document)
     implementation(libs.readium.adapter.pdfium.navigator)
     compileOnly(libs.pdf.viewer)
+    // The new PDF view (ADR 0039, 9): the view, and the isolated service that parses the file.
+    implementation(libs.androidx.pdf.core)
+    implementation(libs.androidx.pdf.viewer)
+    implementation(libs.androidx.pdf.document.service)
+    implementation(libs.google.material)
     // Read aloud (ADR 0020): Readium's TTS navigator on the Android voices.
     api(libs.readium.navigator.media.tts)
     // The player a speech engine presents to the media session.

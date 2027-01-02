@@ -1,19 +1,32 @@
 <script lang="ts">
 	// While visiting a clipping: says the saved place is kept, and offers the way back (and, for
-	// audio, "Continue from here").
+	// audio, "Continue from here"). While looking ("Just look"): says nothing is kept, and offers
+	// "Keep this place".
 	import { t } from '../i18n/index.svelte';
-	import { goBack, visiting } from '../reader/visit.svelte';
+	import { goBack, keepPlace, looking, visiting } from '../reader/visit.svelte';
 
 	interface Props {
 		itemId: number | null;
 		/** Audio: listening on from here has to be said. */
 		oncontinue?: () => void;
+		/** "Just look" ended with "Keep this place": save where the user is. */
+		onkeep?: () => void;
 	}
 
-	let { itemId, oncontinue }: Props = $props();
+	let { itemId, oncontinue, onkeep }: Props = $props();
+
+	function keep() {
+		keepPlace(itemId);
+		onkeep?.();
+	}
 </script>
 
-{#if visiting(itemId)}
+{#if looking(itemId)}
+	<div class="visit" data-testid="look-banner">
+		<span role="status">{t('common.justLookNote')}</span>
+		<button class="btn small" type="button" onclick={keep}>{t('common.keepThisPlace')}</button>
+	</div>
+{:else if visiting(itemId)}
 	<div class="visit" data-testid="visit-banner">
 		<span role="status">{t('web.clippings.visiting')}</span>
 		{#if oncontinue}

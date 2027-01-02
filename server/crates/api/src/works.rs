@@ -140,6 +140,12 @@ pub struct WorkSummary {
     pub author_sort: Option<String>,
     /// Comics: the chapter this work is, if it is one.
     pub chapter_number: Option<f64>,
+    /// The last volume and chapter of a file that holds a range (`v01-03`). Absent from older
+    /// servers.
+    #[schema(required = false)]
+    pub volume_end: Option<f64>,
+    #[schema(required = false)]
+    pub chapter_end: Option<f64>,
     /// The formats this work is available in, without repeats.
     pub kinds: Vec<ItemKind>,
     /// The libraries holding at least one item of this work that you may access, ascending. Never
@@ -244,6 +250,12 @@ pub struct WorkDetail {
     pub volume_number: Option<f64>,
     /// Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
     pub chapter_number: Option<f64>,
+    /// The last volume and chapter of a file that holds a range (`v01-03`). Absent from older
+    /// servers.
+    #[schema(required = false)]
+    pub volume_end: Option<f64>,
+    #[schema(required = false)]
+    pub chapter_end: Option<f64>,
     /// Comics: how it is read; null means left to right (`ltr`).
     pub reading_direction: Option<crate::series::ReadingDirection>,
     /// Free text from ComicInfo, e.g. `Teen`.
@@ -556,6 +568,8 @@ pub(crate) async fn summaries_for(
             subtitle: s.work.subtitle,
             volume_number: s.work.volume_number,
             chapter_number: s.work.chapter_number,
+            volume_end: s.work.volume_end,
+            chapter_end: s.work.chapter_end,
             authors: s.authors.into_iter().map(Into::into).collect(),
             kinds: s.kinds.into_iter().map(Into::into).collect(),
             library_ids: s.library_ids,
@@ -587,9 +601,9 @@ pub(crate) async fn get(
 }
 
 /// A comic made of a folder of loose images (its path has no archive's extension).
-fn is_image_folder(item: &items::Item) -> bool {
-    item.kind == db::ItemKind::Comic
-        && crate::files::content_type_for(&item.root_path) == "application/octet-stream"
+pub(crate) fn is_image_folder(kind: db::ItemKind, root_path: &str) -> bool {
+    kind == db::ItemKind::Comic
+        && crate::files::content_type_for(root_path) == "application/octet-stream"
 }
 
 /// The detail of one work as `user_id` sees it (also what the editing routes answer with).
@@ -639,7 +653,8 @@ pub(crate) async fn load_detail(
             duration_s: item.duration_s,
             pages: item.pages,
             missing: item.missing_since.is_some(),
-            deletable: delete_allowed.contains(&item.library_id) && !is_image_folder(&item),
+            deletable: delete_allowed.contains(&item.library_id)
+                && !is_image_folder(item.kind, &item.root_path),
             added_at: item.added_at,
         });
     }
@@ -692,6 +707,8 @@ pub(crate) async fn load_detail(
         published_year: work.published_year,
         volume_number: work.volume_number,
         chapter_number: work.chapter_number,
+        volume_end: work.volume_end,
+        chapter_end: work.chapter_end,
         reading_direction,
         age_rating: work.age_rating,
         genres,

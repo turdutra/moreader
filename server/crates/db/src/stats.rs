@@ -15,8 +15,10 @@
 //! **Ratings** of a year are those of the works finished in that year; the all-time scope covers
 //! every rating the user gave, read or not.
 //!
-//! **Hours listened** come from `listening_sessions`, which does not exist yet:
-//! see [`listening_seconds`].
+//! **Hours listened** come from `listening_sessions` and **hours read** from `reading_sessions`:
+//! see [`listening_seconds`] and [`reading_seconds`].
+//!
+//! The days of [`activity`] are the days of both together.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +29,10 @@ use crate::{Db, Result, dates};
 
 /// How many authors [`Stats::top_authors`] lists.
 pub const TOP_AUTHORS: i64 = 10;
+/// How many books [`ScopeStats::best_rated`] lists.
+pub const BEST_RATED: i64 = 3;
+/// A day counts for a streak from this many seconds read and listened together.
+pub const STREAK_DAY_SECS: i64 = 60;
 
 /// Finished reads of a period, by format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,6 +71,9 @@ pub struct ScopeStats {
     pub distinct_works: i64,
     pub pages_read: i64,
     pub hours_listened: f64,
+    pub hours_read: f64,
+    /// The books rated highest, best first, at most [`BEST_RATED`].
+    pub best_rated: Vec<RatedWork>,
     /// Mean rating in stars (0.5 to 5), `None` without ratings.
     pub average_rating: Option<f64>,
     pub rating_count: i64,
@@ -74,6 +83,13 @@ pub struct ScopeStats {
     pub top_authors: Vec<AuthorCount>,
     /// Finished reads per genre slug, most first (a book counts in each of its genres).
     pub genres: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RatedWork {
+    pub work_id: i64,
+    pub title: String,
+    pub rating_half_stars: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,18 +109,127 @@ pub struct Stats {
 /// summed from `listening_sessions` (migration 0003). Callers pass `i64::MIN..i64::MAX` for all
 /// time.
 pub async fn listening_seconds(db: &Db, access: &Access, from: i64, to: i64) -> Result<f64> {
-    let (seconds,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT COALESCE(SUM(ls.seconds), 0) FROM listening_sessions ls
-         JOIN items i ON i.id = ls.item_id
-         WHERE ls.user_id = ? AND ls.started_at >= ? AND ls.started_at < ? AND {}",
+    session_seconds(db, access, "listening_sessions", from, to).await
+}
+
+/// Like [`listening_seconds`], for reading (`reading_sessions`, migration 0027).
+pub async fn reading_seconds(db: &Db, access: &Access, from: i64, to: i64) -> Result<f64> {
+    session_seconds(db, access, "reading_sessions", from, to).await
+}
+
+/// The seconds of a user between two times. Every chunk they ever read is gone through, so only in
+/// the index (migration 0035).
+fn seconds_sql(access: &Access, table: &str) -> String {
+    format!(
+        "SELECT COALESCE(SUM(s.seconds), 0) FROM {table} s
+         JOIN items i ON i.id = s.item_id
+         WHERE s.user_id = ? AND s.started_at >= ? AND s.started_at < ? AND {}",
         access.kept_item_cond("i")
-    )))
-    .bind(access.user_id)
-    .bind(from)
-    .bind(to)
-    .fetch_one(db.pool())
-    .await?;
+    )
+}
+
+/// The seconds of a user by day, the clock moved by the first parameter.
+fn days_sql(access: &Access, table: &str) -> String {
+    format!(
+        "SELECT (s.started_at + ?) / 86400, SUM(s.seconds) FROM {table} s
+         JOIN items i ON i.id = s.item_id
+         WHERE s.user_id = ? AND {} GROUP BY 1",
+        access.kept_item_cond("i")
+    )
+}
+
+async fn session_seconds(db: &Db, access: &Access, table: &str, from: i64, to: i64) -> Result<f64> {
+    let (seconds,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(seconds_sql(access, table)))
+        .bind(access.user_id)
+        .bind(from)
+        .bind(to)
+        .fetch_one(db.pool())
+        .await?;
     Ok(seconds as f64)
+}
+
+/// One day with something read or listened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day {
+    /// `YYYY-MM-DD` on the reader's clock.
+    pub date: String,
+    pub read_s: i64,
+    pub listened_s: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    /// The days of the year that have any time, oldest first.
+    pub days: Vec<Day>,
+    /// Days in a row up to today; a day that is not over yet does not break it.
+    pub current_streak: i64,
+    /// The longest run with a day in the year, counted whole (it may begin the year before).
+    pub longest_streak: i64,
+}
+
+/// The days of `year` for a reader `tz_offset_minutes` east of UTC, and the streaks at `now`.
+/// A chunk belongs to the day on which it started.
+pub async fn activity(
+    db: &Db,
+    access: &Access,
+    year: i32,
+    tz_offset_minutes: i32,
+    now: i64,
+) -> Result<Activity> {
+    let shift = i64::from(tz_offset_minutes) * 60;
+    // Days since 1970 => (read, listened).
+    let mut all: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+    for (table, read) in [("reading_sessions", true), ("listening_sessions", false)] {
+        let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(days_sql(access, table)))
+            .bind(shift)
+            .bind(access.user_id)
+            .fetch_all(db.pool())
+            .await?;
+        for (day, seconds) in rows {
+            let entry = all.entry(day).or_default();
+            if read {
+                entry.0 += seconds;
+            } else {
+                entry.1 += seconds;
+            }
+        }
+    }
+    let (from, to) = dates::year_bounds(year);
+    let (first, end) = (unix_of_date(&from) / 86_400, unix_of_date(&to) / 86_400);
+    let days = all
+        .range(first..end)
+        .map(|(&day, &(read_s, listened_s))| Day {
+            date: dates::date_of_unix(day * 86_400),
+            read_s,
+            listened_s,
+        })
+        .collect();
+
+    let today = (now + shift).div_euclid(86_400);
+    let (mut longest, mut current, mut run, mut start, mut last) = (0, 0, 0, 0, None);
+    for (&day, &(read_s, listened_s)) in &all {
+        if read_s + listened_s < STREAK_DAY_SECS {
+            continue;
+        }
+        if last == Some(day - 1) {
+            run += 1;
+        } else {
+            (run, start) = (1, day);
+        }
+        last = Some(day);
+        if start < end && day >= first {
+            longest = longest.max(run);
+        }
+        // A clock that is ahead does not end a streak.
+        if day >= today - 1 {
+            current = run;
+        }
+    }
+    Ok(Activity {
+        days,
+        current_streak: current,
+        longest_streak: longest,
+    })
 }
 
 /// The format of a read, as SQL over `reads r`: its hint, else what the work has (only the items
@@ -211,8 +336,9 @@ pub async fn compute_with_offset(
 
     // After the commit: the in-memory test database has one connection, which the transaction
     // held until now.
-    selected.hours_listened = hours_of_year(db, access, year, tz_offset_minutes).await?;
+    hours_of_year(db, access, &mut selected, year, tz_offset_minutes).await?;
     all_time.hours_listened = listening_seconds(db, access, i64::MIN, i64::MAX).await? / 3600.0;
+    all_time.hours_read = reading_seconds(db, access, i64::MIN, i64::MAX).await? / 3600.0;
 
     Ok(Stats {
         year,
@@ -239,16 +365,25 @@ pub async fn year_with_offset(
         .filter(|read| (&from..&to).contains(&&read.finished_on));
     let mut stats = scope(&mut tx, access, of_year, true).await?;
     tx.commit().await?;
-    stats.hours_listened = hours_of_year(db, access, year, tz_offset_minutes).await?;
+    hours_of_year(db, access, &mut stats, year, tz_offset_minutes).await?;
     Ok(stats)
 }
 
-/// Hours listened between the midnights of a reader `tz_offset_minutes` east of UTC.
-async fn hours_of_year(db: &Db, access: &Access, year: i32, tz_offset_minutes: i32) -> Result<f64> {
+/// Fill in the hours listened and read between the midnights of a reader `tz_offset_minutes` east
+/// of UTC.
+async fn hours_of_year(
+    db: &Db,
+    access: &Access,
+    stats: &mut ScopeStats,
+    year: i32,
+    tz_offset_minutes: i32,
+) -> Result<()> {
     let (from, to) = dates::year_bounds(year);
     let shift = i64::from(tz_offset_minutes) * 60;
     let (from, to) = (unix_of_date(&from) - shift, unix_of_date(&to) - shift);
-    Ok(listening_seconds(db, access, from, to).await? / 3600.0)
+    stats.hours_listened = listening_seconds(db, access, from, to).await? / 3600.0;
+    stats.hours_read = reading_seconds(db, access, from, to).await? / 3600.0;
+    Ok(())
 }
 
 /// The numbers of one scope: of these finished reads. Ratings: of the works among them
@@ -277,6 +412,22 @@ async fn scope<'a>(
     .fetch_one(&mut *tx)
     .await?;
 
+    let scoped =
+        only_read.then(|| serde_json::to_string(&works).unwrap_or_else(|_| "[]".to_owned()));
+    let best: Vec<(i64, String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.id, w.title, rv.rating_half_stars FROM reviews rv
+         JOIN works w ON w.id = rv.work_id
+         WHERE {} AND rv.user_id = ?1 AND rv.deleted_at IS NULL AND rv.rating_half_stars IS NOT NULL
+           AND (?2 IS NULL OR rv.work_id IN (SELECT value FROM json_each(?2)))
+         ORDER BY rv.rating_half_stars DESC, rv.updated_at DESC, w.id LIMIT ?3",
+        access.kept_row_cond("rv")
+    )))
+    .bind(access.user_id)
+    .bind(&scoped)
+    .bind(BEST_RATED)
+    .fetch_all(&mut *tx)
+    .await?;
+
     let rated: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT rv.rating_half_stars, COUNT(*) FROM reviews rv
          WHERE {} AND rv.user_id = ?1 AND rv.deleted_at IS NULL AND rv.rating_half_stars IS NOT NULL
@@ -285,7 +436,7 @@ async fn scope<'a>(
         access.kept_row_cond("rv")
     )))
     .bind(access.user_id)
-    .bind(only_read.then(|| serde_json::to_string(&works).unwrap_or_else(|_| "[]".to_owned())))
+    .bind(&scoped)
     .fetch_all(&mut *tx)
     .await?;
     let mut rating_distribution = [0_i64; 10];
@@ -332,6 +483,15 @@ async fn scope<'a>(
         distinct_works,
         pages_read,
         hours_listened: 0.0, // filled in by `compute`, after the transaction
+        hours_read: 0.0,
+        best_rated: best
+            .into_iter()
+            .map(|(work_id, title, rating_half_stars)| RatedWork {
+                work_id,
+                title,
+                rating_half_stars,
+            })
+            .collect(),
         average_rating,
         rating_count,
         rating_distribution,
@@ -359,4 +519,28 @@ pub(crate) fn unix_of_date(date: &str) -> i64 {
     let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     (era * 146_097 + doe - 719_468) * 86_400
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::plan_tests::{plan, viewers};
+
+    /// A chunk a minute for years: the statistics read them from an index that has all they need.
+    #[tokio::test]
+    async fn the_time_spent_is_added_up_in_an_index() {
+        let db = Db::open_in_memory().await.unwrap();
+        for access in viewers() {
+            for (table, index) in [
+                ("reading_sessions", "reading_times"),
+                ("listening_sessions", "listening_times"),
+            ] {
+                for sql in [seconds_sql(&access, table), days_sql(&access, table)] {
+                    let steps = plan(&db, &sql).await;
+                    let wanted = format!("SEARCH s USING COVERING INDEX {index} (user_id=?");
+                    assert!(steps[0].what.starts_with(&wanted), "{steps:#?}\n{sql}");
+                }
+            }
+        }
+    }
 }

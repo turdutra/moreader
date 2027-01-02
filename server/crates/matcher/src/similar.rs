@@ -214,10 +214,14 @@ impl Matcher {
         query.isbn = None;
         query.asin = None;
         let ranked = metadata::rank(&query, found);
-        Ok(
-            plan::decide(&ranked, self.config.threshold, self.config.margin)
-                .and_then(|i| ranked[i].1.external_id.parse().ok()),
+        let held_back = |c: &metadata::Candidate| metadata::score::held_back(&query, c);
+        Ok(plan::decide(
+            &ranked,
+            self.config.threshold,
+            self.config.margin,
+            held_back,
         )
+        .and_then(|i| ranked[i].1.external_id.parse().ok()))
     }
 
     async fn store(&self, id: i64, list: Option<SimilarList>, now: i64) -> db::Result<()> {

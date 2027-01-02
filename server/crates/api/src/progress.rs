@@ -1,6 +1,6 @@
 //! Reading and listening progress: `GET`/`PUT /api/v1/items/{id}/progress`,
-//! `GET /api/v1/progress?since=`, `POST /api/v1/items/{id}/listening`, `GET /api/v1/continue`
-//! and `GET /api/v1/items/{id}/chapters`.
+//! `GET /api/v1/progress?since=`, `POST /api/v1/items/{id}/listening` and `.../reading`,
+//! `GET /api/v1/continue` and `GET /api/v1/items/{id}/chapters`.
 //!
 //! Every route works on the signed-in user's own rows only: there is no way to name another user.
 //!
@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use db::progress::{self, NewListening, NewProgress, PutOutcome};
+use db::progress::{self, NewListening, NewProgress, NewReading, PutOutcome};
 use db::{items, progress::Progress};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -29,6 +29,7 @@ use crate::works::{ContributorInfo, ItemKind};
 const MAX_LOCATOR_BYTES: usize = 16 * 1024;
 const MAX_LISTENING_SECONDS: i64 = 3600;
 const MAX_CLIENT_ID_CHARS: usize = 64;
+const MAX_READING_WORDS: i64 = 100_000;
 const DEFAULT_CONTINUE: i64 = 12;
 const MAX_CONTINUE: i64 = 50;
 
@@ -308,9 +309,10 @@ pub(crate) async fn list(
             "since must be unix seconds (0 or more).",
         ));
     }
-    let server_time = sync_time();
+    let server_time = sync_time(&state.db).await;
     let resync = user.access.resync_needed(since);
-    let since = sync_since(since, resync);
+    let restored = state.db.history().lost(since).is_some();
+    let since = sync_since(since, resync || restored);
     let rows = progress::changed_since(&state.db, &user.access, since).await?;
     Ok(Json(ProgressSync {
         server_time,
@@ -340,6 +342,27 @@ pub struct ListeningInfo {
     pub seconds: i64,
 }
 
+/// The checks a chunk of listening or reading time shares, and the start it is stored with.
+fn check_chunk(
+    seconds: i64,
+    started_at: Option<i64>,
+    client_id: Option<&str>,
+    now: i64,
+) -> Result<i64, ApiError> {
+    let invalid = |message: &str| ApiError::bad_request("invalid_request", message);
+    if !(1..=MAX_LISTENING_SECONDS).contains(&seconds) {
+        return Err(invalid("seconds must be between 1 and 3600."));
+    }
+    if client_id.is_some_and(|id| id.is_empty() || id.chars().count() > MAX_CLIENT_ID_CHARS) {
+        return Err(invalid("client_id must have 1 to 64 characters."));
+    }
+    let started_at = started_at.unwrap_or(now - seconds);
+    if started_at < 0 {
+        return Err(invalid("started_at must be unix seconds."));
+    }
+    Ok(started_at.min(now))
+}
+
 /// Add a chunk of listening time (for the hours-listened stats).
 #[utoipa::path(
     post, path = "/api/v1/items/{id}/listening", operation_id = "add_listening", tag = "progress",
@@ -361,30 +384,15 @@ pub(crate) async fn add_listening(
     ApiJson(body): ApiJson<ListeningRequest>,
 ) -> Result<(StatusCode, Json<ListeningInfo>), ApiError> {
     item_kind(&state, &user.access, item_id).await?;
-    if !(1..=MAX_LISTENING_SECONDS).contains(&body.seconds) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "seconds must be between 1 and 3600.",
-        ));
-    }
-    if let Some(id) = &body.client_id
-        && (id.is_empty() || id.chars().count() > MAX_CLIENT_ID_CHARS)
-    {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "client_id must have 1 to 64 characters.",
-        ));
-    }
     let now = unix_now();
-    let started_at = body.started_at.unwrap_or(now - body.seconds);
-    if started_at < 0 {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "started_at must be unix seconds.",
-        ));
-    }
+    let started_at = check_chunk(
+        body.seconds,
+        body.started_at,
+        body.client_id.as_deref(),
+        now,
+    )?;
     let new = NewListening {
-        started_at: started_at.min(now),
+        started_at,
         seconds: body.seconds,
         device_id: Some(user.device_id),
         client_id: body.client_id,
@@ -402,6 +410,92 @@ pub(crate) async fn add_listening(
             item_id: row.item_id,
             started_at: row.started_at,
             seconds: row.seconds,
+        }),
+    ))
+}
+
+/// A chunk of reading time.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ReadingRequest {
+    /// How long the chunk lasted, 1 to 3600 seconds.
+    pub seconds: i64,
+    /// When the chunk started, unix seconds (default: `seconds` before now). A time in the
+    /// future is stored as now.
+    pub started_at: Option<i64>,
+    /// How many words the pages read in it had, 0 to 100,000; null where the text is not known
+    /// (comics).
+    pub words: Option<i64>,
+    /// Chosen by the client, at most 64 characters, as for listening.
+    pub client_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadingInfo {
+    pub id: i64,
+    pub item_id: i64,
+    pub started_at: i64,
+    pub seconds: i64,
+    pub words: Option<i64>,
+}
+
+/// Add a chunk of reading time (for the hours-read stats and the calendar).
+#[utoipa::path(
+    post, path = "/api/v1/items/{id}/reading", operation_id = "add_reading", tag = "progress",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Item id")),
+    request_body = ReadingRequest,
+    responses(
+        (status = 201, description = "Stored", body = ReadingInfo),
+        (status = 200, description = "Already stored (same `client_id`)", body = ReadingInfo),
+        (status = 400, description = "`seconds`, `words`, `started_at` or `client_id` out of bounds (`invalid_request`)", body = ErrorBody),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such item", body = ErrorBody),
+    )
+)]
+pub(crate) async fn add_reading(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(item_id): ApiPath<i64>,
+    ApiJson(body): ApiJson<ReadingRequest>,
+) -> Result<(StatusCode, Json<ReadingInfo>), ApiError> {
+    item_kind(&state, &user.access, item_id).await?;
+    let now = unix_now();
+    let started_at = check_chunk(
+        body.seconds,
+        body.started_at,
+        body.client_id.as_deref(),
+        now,
+    )?;
+    if body
+        .words
+        .is_some_and(|w| !(0..=MAX_READING_WORDS).contains(&w))
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "words must be between 0 and 100000.",
+        ));
+    }
+    let new = NewReading {
+        started_at,
+        seconds: body.seconds,
+        words: body.words,
+        device_id: Some(user.device_id),
+        client_id: body.client_id,
+    };
+    let (row, created) = progress::add_reading(&state.db, user.id, item_id, &new).await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((
+        status,
+        Json(ReadingInfo {
+            id: row.id,
+            item_id: row.item_id,
+            started_at: row.started_at,
+            seconds: row.seconds,
+            words: row.words,
         }),
     ))
 }

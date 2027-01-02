@@ -1,12 +1,16 @@
 //! Manga metadata (ADR 0029, migration 0022): one match per comic series, or per comic without
 //! one, and what it filled in each volume. The `matcher` crate decides; this module stores.
 
+use std::collections::HashSet;
+
 use domain::genre::Source;
+use domain::manga::{self, STRIP_RATIO};
 use sqlx::{FromRow, Sqlite, Transaction};
 
 use crate::access::Access;
 use crate::matching::{self, LOOKUPS_ALLOWED, MatchState};
-use crate::{ContributorRole, Db, Result, genres};
+use crate::works::NewWork;
+use crate::{ContributorRole, Db, ReadingDirection, Result, genres};
 
 /// How long an answer is kept before it is asked for again.
 pub const KEEP_SECS: i64 = 90 * 86_400;
@@ -455,6 +459,8 @@ pub struct Fill {
     /// Genres and tags as the provider writes them.
     pub terms: Vec<String>,
     pub adult: bool,
+    /// Where it was made (`JP`, `KR`...), which says how it is read (ADR 0039).
+    pub country: Option<String>,
 }
 
 /// The age rating of an adult title that has none.
@@ -496,12 +502,16 @@ async fn apply_tx(
     };
     let locked = crate::edit::parse_locked(&locked);
     let free = |field: &str| !locked.iter().any(|l| l == field);
-    let before: Option<(Option<String>, String, Option<String>)> =
-        sqlx::query_as("SELECT description, authors, age_rating FROM comic_fill WHERE work_id = ?")
-            .bind(work_id)
-            .fetch_optional(&mut **tx)
-            .await?;
-    let (was_description, was_authors, was_rating) = before.clone().unwrap_or_default();
+    type Filled = (Option<String>, String, Option<String>, Option<String>);
+    let before: Option<Filled> = sqlx::query_as(
+        "SELECT description, authors, age_rating, reading_direction FROM comic_fill
+         WHERE work_id = ?",
+    )
+    .bind(work_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (was_description, was_authors, was_rating, was_direction) =
+        before.clone().unwrap_or_default();
     let was_authors: Vec<String> = serde_json::from_str(&was_authors).unwrap_or_default();
 
     let mut changed = false;
@@ -566,6 +576,29 @@ async fn apply_tx(
             changed = true;
         }
     }
+    // How it is read: a person's choice (locked) before the file's before the match's. A value
+    // that is not what a match filled earlier is the file's, and stays.
+    let direction: Option<String> =
+        sqlx::query_scalar("SELECT reading_direction FROM works WHERE id = ?")
+            .bind(work_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let mut filled_direction = None;
+    if free("reading_direction") && (direction.is_none() || direction == was_direction) {
+        let wanted = match &fill.country {
+            Some(country) => manga::direction(country, long_strips(tx, work_id).await?),
+            None => None,
+        };
+        filled_direction = wanted.map(ReadingDirection::as_str).map(str::to_owned);
+        if direction != filled_direction {
+            sqlx::query("UPDATE works SET reading_direction = ? WHERE id = ?")
+                .bind(&filled_direction)
+                .bind(work_id)
+                .execute(&mut **tx)
+                .await?;
+            changed = true;
+        }
+    }
     genres::set_source(tx, work_id, Source::Anilist, &fill.terms).await?;
     genres::recompute(tx, work_id, now).await?;
     genres::filled(tx, work_id).await?;
@@ -576,8 +609,9 @@ async fn apply_tx(
             matching::set_match_conn(tx, work_id, m.state, m.score, now).await?;
             sqlx::query(
                 "INSERT OR REPLACE INTO comic_fill
-                     (work_id, match_id, revision, description, authors, age_rating)
-                 VALUES (?, ?, ?, ?, ?, ?)",
+                     (work_id, match_id, revision, description, authors, age_rating,
+                      reading_direction)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(work_id)
             .bind(m.id)
@@ -585,6 +619,7 @@ async fn apply_tx(
             .bind(&filled_description)
             .bind(crate::works::string_array_json(&filled_authors))
             .bind(&filled_rating)
+            .bind(&filled_direction)
             .execute(&mut **tx)
             .await?;
         }
@@ -612,6 +647,228 @@ async fn apply_tx(
         .execute(&mut **tx)
         .await?;
         changed = true;
+    }
+    if changed {
+        sqlx::query("UPDATE works SET updated_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(work_id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Are the pages of this comic (and of the others of its series) long strips?
+///
+/// The server keeps no page sizes. What it knows without opening a file is the size of the covers
+/// it took from the files (`covers.width` and `height`, source `embedded` or `companion`): a
+/// comic's cover is its first page. Most of the series' covers decide.
+async fn long_strips(tx: &mut Transaction<'_, Sqlite>, work_id: i64) -> Result<bool> {
+    let (tall, known): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FILTER (WHERE c.height >= c.width * {STRIP_RATIO}), COUNT(*)
+         FROM covers c JOIN works w ON w.id = c.work_id
+         WHERE c.work_id IN (
+                 SELECT ?1 UNION SELECT s.id FROM works s WHERE s.series_id =
+                     (SELECT series_id FROM works WHERE id = ?1))
+           AND c.source IN ('embedded', 'companion') AND c.width > 0 AND c.height > 0
+           AND {IS_COMIC}"
+    )))
+    .bind(work_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(tall * 2 > known)
+}
+
+/// A person handed the reading direction back: theirs goes, the match is filled again and the file
+/// is read again at the next scan.
+pub(crate) async fn direction_back_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    work_id: i64,
+) -> Result<()> {
+    for sql in [
+        "UPDATE works SET reading_direction = NULL WHERE id = ?",
+        "UPDATE comic_fill SET reading_direction = NULL, revision = -1 WHERE work_id = ?",
+        "INSERT OR IGNORE INTO comic_reread (item_id)
+         SELECT id FROM items WHERE work_id = ? AND kind = 'comic'",
+        "UPDATE item_files SET mtime_ns = NULL WHERE item_id IN
+             (SELECT id FROM items WHERE work_id = ? AND kind = 'comic')",
+    ] {
+        sqlx::query(sql).bind(work_id).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
+/// The comic items of a library whose file is to be read again for what it says (migration 0026).
+pub async fn to_reread(db: &Db, library_id: i64) -> Result<HashSet<i64>> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT r.item_id FROM comic_reread r JOIN items i ON i.id = r.item_id
+         WHERE i.library_id = ?",
+    )
+    .bind(library_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// A comic that is in the library already was read again: take what its file and names say now.
+/// `said` and `series` are what a new work would be made of.
+///
+/// Numbers are the file's alone. Title, subtitle, series and position follow them only when the
+/// numbers changed, and never over what a person locked. A work that also has other items was put
+/// together by somebody and is left as it is.
+pub async fn reread(
+    db: &Db,
+    item_id: i64,
+    said: &NewWork,
+    series: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let work_id: Option<i64> = sqlx::query_scalar(
+        "SELECT work_id FROM items i WHERE i.id = ?
+           AND (SELECT COUNT(*) FROM items o WHERE o.work_id = i.work_id) = 1",
+    )
+    .bind(item_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(work_id) = work_id {
+        reread_tx(&mut tx, work_id, said, series, now).await?;
+    }
+    sqlx::query("DELETE FROM comic_reread WHERE item_id = ?")
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn reread_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    work_id: i64,
+    said: &NewWork,
+    series: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    #[derive(FromRow)]
+    struct Stored {
+        locked_fields: String,
+        volume_number: Option<f64>,
+        volume_end: Option<f64>,
+        chapter_number: Option<f64>,
+        chapter_end: Option<f64>,
+        series_count: Option<i64>,
+        reading_direction: Option<String>,
+        series_id: Option<i64>,
+        filled_direction: Option<String>,
+        /// A provider's record was applied, or a person chose a match for this comic alone.
+        described: bool,
+        own_match: bool,
+    }
+    let stored: Stored = sqlx::query_as(
+        "SELECT w.locked_fields, w.volume_number, w.volume_end, w.chapter_number, w.chapter_end,
+                w.series_count, w.reading_direction, w.series_id,
+                (SELECT reading_direction FROM comic_fill f WHERE f.work_id = w.id)
+                    AS filled_direction,
+                EXISTS (SELECT 1 FROM metadata_sources m
+                        WHERE m.work_id = w.id AND m.applied_at IS NOT NULL) AS described,
+                EXISTS (SELECT 1 FROM comic_match m
+                        WHERE m.work_id = w.id AND m.state IN ('confirmed', 'no_match'))
+                    AS own_match
+         FROM works w WHERE w.id = ?",
+    )
+    .bind(work_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let locked = crate::edit::parse_locked(&stored.locked_fields);
+    let free = |field: &str| !locked.iter().any(|l| l == field);
+    let renumbered = (
+        stored.volume_number,
+        stored.volume_end,
+        stored.chapter_number,
+        stored.chapter_end,
+    ) != (
+        said.volume_number,
+        said.volume_end,
+        said.chapter_number,
+        said.chapter_end,
+    );
+    let mut changed = renumbered;
+    if renumbered || stored.series_count != said.series_count {
+        sqlx::query(
+            "UPDATE works SET volume_number = ?, volume_end = ?, chapter_number = ?,
+                 chapter_end = ?, series_count = ? WHERE id = ?",
+        )
+        .bind(said.volume_number)
+        .bind(said.volume_end)
+        .bind(said.chapter_number)
+        .bind(said.chapter_end)
+        .bind(said.series_count)
+        .bind(work_id)
+        .execute(&mut **tx)
+        .await?;
+        changed = true;
+    }
+    if renumbered && !stored.described {
+        if free("title") {
+            sqlx::query("UPDATE works SET title = ?, title_key = ?, sort_title = ? WHERE id = ?")
+                .bind(&said.title)
+                .bind(domain::link::title_key(&said.title))
+                .bind(crate::sort_key(&said.title))
+                .bind(work_id)
+                .execute(&mut **tx)
+                .await?;
+        }
+        if free("subtitle") {
+            sqlx::query("UPDATE works SET subtitle = ? WHERE id = ?")
+                .bind(&said.subtitle)
+                .bind(work_id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+    if renumbered
+        && free("series")
+        && !(stored.series_id.is_none() && stored.own_match)
+        && let Some(name) = series
+    {
+        let id = crate::edit::series_get_or_create_tx(tx, name).await?;
+        sqlx::query("UPDATE works SET series_id = ?, series_index = ? WHERE id = ?")
+            .bind(id)
+            .bind(said.series_index)
+            .bind(work_id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    if free("reading_direction") {
+        match said.reading_direction.map(ReadingDirection::as_str) {
+            Some(direction) => {
+                if stored.reading_direction.as_deref() != Some(direction) {
+                    changed = true;
+                }
+                sqlx::query("UPDATE works SET reading_direction = ? WHERE id = ?")
+                    .bind(direction)
+                    .bind(work_id)
+                    .execute(&mut **tx)
+                    .await?;
+                sqlx::query("UPDATE comic_fill SET reading_direction = NULL WHERE work_id = ?")
+                    .bind(work_id)
+                    .execute(&mut **tx)
+                    .await?;
+            }
+            // The file says nothing and no match did: an `rtl` from before was somebody's.
+            None if stored.reading_direction.is_some()
+                && stored.reading_direction != stored.filled_direction =>
+            {
+                sqlx::query(
+                    "UPDATE works SET locked_fields =
+                         json_insert(locked_fields, '$[#]', 'reading_direction') WHERE id = ?",
+                )
+                .bind(work_id)
+                .execute(&mut **tx)
+                .await?;
+            }
+            None => {}
+        }
     }
     if changed {
         sqlx::query("UPDATE works SET updated_at = ? WHERE id = ?")

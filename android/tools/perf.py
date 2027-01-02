@@ -27,7 +27,12 @@ RECEIVER = f"{PACKAGE}/app.moreader.marks.SteeringReceiver"
 PROFILE_RECEIVER = f"{PACKAGE}/androidx.profileinstaller.ProfileInstallReceiver"
 TAG = "moreader.marks"
 THUMBNAIL = "200"
-TESTS = ("start", "comic", "comic-away", "comic-ahead", "epub", "epub-away", "pdf", "pdf-away", "turns", "scroll", "tabs")
+TESTS = (
+    "start", "comic", "comic-away", "comic-ahead", "comic-next", "epub", "epub-away", "pdf", "pdf-away", "asks", "turns", "scroll",
+    "tabs", "listen", "memory",
+)
+# Not in a run that names no tests: they need something prepared (see the README), or press Home.
+ASKED = ("comic-ahead", "comic-next", "asks", "listen", "memory")
 
 
 class Trouble(Exception):
@@ -156,6 +161,45 @@ class Phone:
 
     def forget_frames(self):
         self.shell("dumpsys", "gfxinfo", PACKAGE, "reset")
+
+    def processes(self):
+        """The test app's process and those that draw web pages (Android's own, for all apps; only ours is on screen)."""
+        found = {}
+        for line in self.shell("ps", "-A", "-o", "PID,NAME").splitlines()[1:]:
+            pid, _, name = line.strip().partition(" ")
+            name = name.strip()
+            if name == PACKAGE:
+                found[pid] = "app"
+            elif "sandboxed_process" in name:
+                found[pid] = "page"
+        return found
+
+    def cpu(self):
+        """Milliseconds of processor time each of [processes] has had since it began."""
+        taken = {}
+        for pid, what in self.processes().items():
+            try:
+                fields = self.shell("cat", f"/proc/{pid}/stat").rpartition(")")[2].split()
+            except Trouble:
+                continue  # it ended meanwhile
+            # utime and stime, in hundredths of a second.
+            taken[pid] = (what, (int(fields[11]) + int(fields[12])) * 10)
+        return taken
+
+    def memory(self):
+        """What Android counts for the app, in MB; empty when its process is gone."""
+        text = self.shell("dumpsys", "meminfo", PACKAGE)
+        found = {}
+        for key, pattern in {
+            "MB in all": r"TOTAL PSS:\s+(\d+)",
+            "MB graphics": r"Graphics:\s+(\d+)",
+            "MB native heap": r"Native Heap:\s+(\d+)",
+            "MB Java heap": r"Java Heap:\s+(\d+)",
+        }.items():
+            match = re.search(pattern, text)
+            if match:
+                found[key] = int(match.group(1)) / 1024
+        return found
 
 
 class Results:
@@ -298,6 +342,8 @@ class Session:
             self.turn("comic", self.options.comic[0], "comic.turn", "comic.at", "comic.drawn")
         if self.options.epub:
             self.turn("epub", self.options.epub[0], "book.turn", "book.at", None)
+        if self.options.pdf:
+            self.turn("pdf", self.options.pdf[0], "book.turn", "book.at", None)
 
     def turn(self, kind, item, tap, arrive, image):
         test = f"turn {kind}"
@@ -372,6 +418,136 @@ class Session:
                 self.pause()
         self.phone.stop()
 
+    def asks(self, item, kind):
+        """All that is asked for until some seconds after the first page: what an opening costs the network."""
+        test = f"asks {kind}"
+        for run in range(self.options.runs):
+            self.phone.stop()
+            self.phone.start()
+            # The sync of the start is not the book's.
+            time.sleep(5)
+            marks, drawn = self.tapped(item, kind)
+            time.sleep(6)
+            tap = first(marks, "open.tap")
+            marks = [m for m in self.phone.since(0) if m.at >= tap.at]
+            asked = requests(marks)
+            self.results.add(test, "requests until the page", len([m for m in asked if m.at <= drawn.at]))
+            self.results.add(test, "requests after it", len([m for m in asked if m.at > drawn.at]))
+            self.results.add(test, "KB after it", sum(m.number("bytes") for m in asked if m.at > drawn.at) / 1024)
+            for name, label in (
+                ("instep.offer", "the audiobook's place looked up, ms"),
+                ("voice.offered", "page to Listen offered"),
+                ("pdf.open", "PDF parsed by the other process, ms"),
+                ("pdf.contents", "PDF's contents read, ms"),
+            ):
+                m = first(marks, name)
+                if m:
+                    self.results.add(test, label, m.number("ms") if "ms" in m.fields else m.at - drawn.at)
+            if run == 0:
+                self.results.notes += [f"  {test} {item}: {told(m)}" for m in asked]
+            self.phone.stop()
+
+    def following(self, item, _):
+        """"Listen" from the page: how soon, what each sentence costs the page, and what it takes while paused. Needs sound off."""
+        for _ in range(min(self.options.runs, 2)):
+            self.phone.stop()
+            self.phone.start()
+            self.pause()
+            marks, _ = self.tapped(item, "epub")
+            if not first(marks, "voice.offered"):
+                self.phone.wait(lambda m: m.name == "voice.offered", self.phone.seen(), 15, "Listen (has the book sentences?)")
+            begin = self.phone.seen()
+            self.phone.steer(what="listen")
+
+            def drawn(m):
+                if m.name == "steer.refused":
+                    raise Trouble("the reader offers no Listen")
+                return m.name == "voice.draw"
+
+            shown = self.phone.wait(drawn, begin, 30, "the first sentence")
+            tap = first(self.phone.since(begin), "voice.tap")
+            self.results.add("listen", "tap to first sentence marked", shown.at - tap.at)
+            self.phone.forget_frames()
+            self.spend("listen", "playing", self.options.seconds)
+            marks = self.phone.since(begin)
+            self.results.add("listen", "sentences", len([m for m in marks if m.name == "voice.draw"]))
+            self.results.add("listen", "turns with the voice", len([m for m in marks if m.name == "voice.turn"]))
+            for name, label in (("voice.draw", "marking a sentence, ms"), ("voice.look", "looking for it on the page, ms")):
+                for m in marks:
+                    if m.name == name:
+                        self.results.add("listen", label, m.number("ms"))
+            for key, value in self.phone.frames().items():
+                self.results.add("listen", key, value)
+            self.phone.steer(what="voice-toggle")
+            time.sleep(3)
+            self.spend("listen", "paused", self.options.seconds / 2)
+            self.phone.stop()
+
+    def spend(self, test, how, seconds):
+        """The processor time of [seconds] as they are, for each second."""
+        before = self.phone.cpu()
+        began = time.monotonic()
+        time.sleep(seconds)
+        after = self.phone.cpu()
+        passed = time.monotonic() - began
+        for what in ("app", "page"):
+            taken = sum(ms - before[pid][1] for pid, (kind, ms) in after.items() if kind == what and pid in before)
+            self.results.add(test, f"{how}: ms of CPU a second, {what}", taken / passed)
+
+    def next_volume(self, item, _):
+        """The comic [item], left within three pages of its end, and then --next: what was made ready for it."""
+        for _ in range(self.options.runs):
+            self.phone.stop()
+            begin, _ = self.phone.start()
+            self.phone.steer(what="forget", name="pages")
+            self.phone.wait(lambda m: m.name == "steer.forgot", begin, 15, "the copies to be dropped")
+            self.pause()
+            self.tapped(item, "comic")
+            self.phone.wait(
+                lambda m: m.name == "ahead.next" and m.fields.get("item") == str(self.options.next), begin, 40,
+                "the next volume to be made ready (is the place near the end, and the network unmetered?)",
+            )
+            time.sleep(3)
+            # Nobody can open a comic over another: the page on screen would be taken along.
+            self.phone.steer(what="back")
+            self.pause()
+            marks, drawn = self.tapped(self.options.next, "comic")
+            tap = first(marks, "open.tap")
+            self.results.add("comic next", "tap to page drawn", drawn.at - tap.at)
+            self.results.add("comic next", "requests answered by then", len([m for m in requests(marks) if m.at <= drawn.at]))
+            self.phone.stop()
+
+    def remember(self, item, kind):
+        """Memory with a book open, after moving through it, and in the background; and the frames of the moving."""
+        test = f"memory {kind} {item}"
+        self.phone.stop()
+        self.phone.start()
+        time.sleep(3)
+        self.kept(test, "Library")
+        self.tapped(item, kind)
+        time.sleep(4)
+        self.kept(test, "open")
+        self.phone.forget_frames()
+        x, low, high = self.width // 2, int(self.height * 0.75), int(self.height * 0.25)
+        for _ in range(self.options.swipes):
+            if kind == "epub":
+                self.phone.tap(self.width * 0.92, self.height * 0.5)
+            else:
+                self.phone.shell("input", "swipe", str(x), str(low), str(x), str(high), "200")
+            time.sleep(0.5)
+        for key, value in self.phone.frames().items():
+            self.results.add(test, f"moving: {key}", value)
+        time.sleep(2)
+        self.kept(test, "after moving")
+        self.phone.shell("input", "keyevent", "KEYCODE_HOME")
+        time.sleep(15)
+        self.kept(test, "in the background")
+        self.phone.stop()
+
+    def kept(self, test, when):
+        for key, value in self.phone.memory().items():
+            self.results.add(test, f"{when}: {key}", value)
+
     def all(self):
         o = self.options
         plan = {
@@ -379,6 +555,10 @@ class Session:
             "comic": [(self.open, ("comic", i, "comic")) for i in o.comic],
             "comic-away": [(self.open, ("comic away", i, "comic", "pages")) for i in o.comic],
             "comic-ahead": [(self.open, ("comic ahead", i, "comic", "pages", True)) for i in o.comic],
+            "comic-next": [(self.next_volume, (o.comic[0], "comic"))] if o.comic and o.next else [],
+            "asks": [(self.asks, (i, kind)) for kind in ("comic", "epub", "pdf") for i in getattr(o, kind)],
+            "listen": [(self.following, (i, "epub")) for i in o.epub[:1]],
+            "memory": [(self.remember, (i, kind)) for kind in ("comic", "epub", "pdf") for i in getattr(o, kind)],
             "epub": [(self.open, ("epub", i, "epub")) for i in o.epub],
             "epub-away": [(self.open, ("epub away", i, "epub", "books")) for i in o.epub],
             "pdf": [(self.open, ("pdf", i, "pdf")) for i in o.pdf],
@@ -388,8 +568,9 @@ class Session:
             "tabs": [(self.tabs, (None,))],
         }
         plan["start"] = [(self.start, (None,))]
-        # Only when asked: a comic that is not in the Continue row is never made ready.
-        for name in o.only or [t for t in TESTS if t != "comic-ahead"]:
+        for name in o.only or [t for t in TESTS if t not in ASKED]:
+            if not plan[name]:
+                self.results.notes.append(f"  {name}: no item was given for it")
             for test, args in plan[name]:
                 print(f"… {name} {args[1] if len(args) > 1 else ''}", file=sys.stderr, flush=True)
                 try:
@@ -419,6 +600,9 @@ def main():
     parser.add_argument("--comic", type=int, nargs="*", default=[], metavar="ITEM", help="comics on the server, not downloaded")
     parser.add_argument("--epub", type=int, nargs="*", default=[], metavar="ITEM")
     parser.add_argument("--pdf", type=int, nargs="*", default=[], metavar="ITEM")
+    parser.add_argument("--next", type=int, metavar="ITEM", help="the volume after the first --comic, for comic-next")
+    parser.add_argument("--seconds", type=float, default=60, help="how long `listen` listens")
+    parser.add_argument("--swipes", type=int, default=30, help="how far `memory` moves through a book")
     parser.add_argument("--only", nargs="*", choices=TESTS, metavar="TEST", help=f"of: {' '.join(TESTS)}")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--turns", type=int, default=12, help="pages turned in each book")
@@ -438,6 +622,7 @@ def main():
         phone.listen()
         try:
             if options.items:
+                phone.stop()
                 begin, _ = phone.start()
                 phone.steer(what="items")
                 phone.wait(lambda m: m.name == "steer.listed", begin, 15, "the list")

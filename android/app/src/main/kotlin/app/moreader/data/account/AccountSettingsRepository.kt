@@ -43,6 +43,7 @@ data class SettingsChange(
     /** The server has shelves: the filter says its shelves and tags, also when there are none. */
     val shelved: Boolean = false,
     val librarySort: String? = null,
+    val keepWords: Boolean? = null,
 ) {
     /** The body of `PATCH /me/settings`: only what changes. */
     fun toJson(): JsonObject =
@@ -53,6 +54,7 @@ data class SettingsChange(
             dictionaries?.let { list -> put("dictionaries", JsonArray(list.map(::JsonPrimitive))) }
             setupDone?.let { put("setup_done", JsonPrimitive(it)) }
             librarySort?.let { put("library_sort", JsonPrimitive(it)) }
+            keepWords?.let { put("keep_words", JsonPrimitive(it)) }
             libraryFilter?.let { put("library_filter", ApiJson.encodeToJsonElement(LibraryFilterDto.serializer(), it.toDto(shelved))) }
         }
 
@@ -65,6 +67,7 @@ data class SettingsChange(
             setupDone = setupDone ?: settings.setupDone,
             libraryFilter = libraryFilter?.toDto(shelved) ?: settings.libraryFilter,
             librarySort = librarySort ?: settings.librarySort,
+            keepWords = keepWords ?: settings.keepWords,
         )
 }
 

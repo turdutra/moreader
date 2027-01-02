@@ -12,8 +12,8 @@ export default ts.config(
 			'test-results/',
 			'playwright-report/',
 			'src/lib/api/schema.d.ts',
-			'src/lib/api/schema.d.ts',
 			'src/lib/i18n/messages.ts',
+			'src/lib/i18n/messages/',
 			'src/vendor/',
 			'static/pdfjs/'
 		]

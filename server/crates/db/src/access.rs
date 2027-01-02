@@ -30,6 +30,9 @@
 //! the row at hand is what they keep). The library and age rules still apply,
 //! the former to the libraries its files were in.
 //!
+//! A work that an import made (`works.imported_by`, ADR 0039) never had a file: it is a gone work
+//! that only its importer sees, under the age rule alone.
+//!
 //! # The trash (ADR 0030)
 //! A deleted item (`items.trashed_at`) is in no catalogue either, for admins neither:
 //! [`Access::item_cond`] and [`Access::work_cond`] leave it out, and a work whose items are all in
@@ -267,18 +270,24 @@ impl Access {
 
     /// The gone works (`w`), or those in the trash, that satisfy `keeps` and that this user may see.
     fn gone_cond(&self, w: &str, keeps: String) -> String {
-        let mut parts = vec![gone_sql(w), keeps];
+        let user = self.user_id;
+        // An imported book is its importer's alone, for admins too.
+        let mine = format!("({w}.imported_by IS NULL OR {w}.imported_by = {user})");
+        let mut parts = vec![gone_sql(w), keeps, mine];
         if let Some(list) = self.library_list() {
-            parts.push(if list.is_empty() {
+            // It never had a file, so no library restriction applies to it: it shows only what
+            // its importer uploaded.
+            let libraries = if list.is_empty() {
                 "0".to_owned()
             } else {
                 format!(
-                    "(EXISTS (SELECT 1 FROM gone_work_libraries gl WHERE gl.work_id = {w}.id \
+                    "EXISTS (SELECT 1 FROM gone_work_libraries gl WHERE gl.work_id = {w}.id \
                      AND gl.library_id IN ({list})) \
                      OR EXISTS (SELECT 1 FROM items gi WHERE gi.work_id = {w}.id \
-                     AND gi.library_id IN ({list})))"
+                     AND gi.library_id IN ({list}))"
                 )
-            });
+            };
+            parts.push(format!("({w}.imported_by IS {user} OR {libraries})"));
         }
         if let Some(age) = self.age_cond(&format!("{w}.age_rating")) {
             parts.push(age);

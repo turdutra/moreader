@@ -67,11 +67,13 @@ suspend fun saveTo(
 fun ExportDialog(
     state: ExportState,
     onDismiss: () -> Unit,
+    /** What "Save to" offers the file as. */
+    mime: String = MARKDOWN,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val save =
-        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(MARKDOWN)) { target ->
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mime)) { target ->
             val file = (state as? ExportState.Ready)?.file
             if (target != null && file != null) {
                 scope.launch {
@@ -108,7 +110,7 @@ fun ExportDialog(
                     ) { Text(stringResource(R.string.export_save)) }
                     TextButton(
                         onClick = {
-                            context.startActivity(shareIntent(context, state.file))
+                            context.startActivity(shareIntent(context, state.file, mime))
                             onDismiss()
                         },
                         modifier = Modifier.testTag(ExportTags.SHARE),

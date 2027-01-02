@@ -92,6 +92,11 @@ pub struct Page {
     pub size: u64,
     /// Where its bytes are, for [`read_place`]. `None`: it can only be read through the archive.
     pub place: Option<Place>,
+    /// The CRC-32 of the page as the directory (zip, 7z) or the header (RAR) gives it. `None`:
+    /// the archive has none (tar, RAR5 with another hash). What repeated pages are found by
+    /// (ADR 0039 slice 13).
+    #[serde(default)]
+    pub crc32: Option<u32>,
     /// Where the backend finds it (an entry index, or a position in the entry list).
     #[serde(skip)]
     id: usize,
@@ -161,6 +166,7 @@ struct RawEntry {
     id: usize,
     is_file: bool,
     place: Option<Place>,
+    crc32: Option<u32>,
 }
 
 /// What reads the entries that have no [`Place`].
@@ -453,6 +459,8 @@ impl ComicArchive {
                 name: e.name,
                 size: e.size,
                 place: e.place,
+                // An empty entry's checksum says nothing.
+                crc32: e.crc32.filter(|_| e.size > 0),
                 id: e.id,
             })
             .collect();
@@ -714,6 +722,7 @@ fn list_zip<R: Read + Seek>(
                     crc32: entry.crc32(),
                     deflated,
                 }),
+            crc32: Some(entry.crc32()),
         });
     }
     Ok((entries, zip))
@@ -744,6 +753,7 @@ fn list_tar(file: File) -> Result<(Vec<RawEntry>, Inner), String> {
                 at: entry.raw_file_position(),
                 size,
             }),
+            crc32: None,
         });
     }
     Ok((entries, Inner::Tar))
@@ -781,6 +791,7 @@ fn list_7z(file: &File) -> Result<(Vec<RawEntry>, Inner), String> {
             id: i,
             is_file: !f.is_directory() && f.has_stream(),
             place: None,
+            crc32: f.has_crc.then(|| u32::try_from(f.crc).ok()).flatten(),
         })
         .collect();
     Ok((entries, Inner::SevenZ))
@@ -817,6 +828,7 @@ fn list_rar(file: File) -> Result<(Vec<RawEntry>, Inner), String> {
             id: i,
             is_file: meta.has_payload() && !meta.is_redirection,
             place: None,
+            crc32: member.crc32(),
         });
     }
     Ok((entries, Inner::Rar(Box::new(archive))))
@@ -879,6 +891,12 @@ mod tests {
             "natural order, junk left out ({format:?})"
         );
         assert_eq!(archive.pages()[1].size, page_bytes(1).len() as u64);
+        // Every format but tar says a checksum, and it is the page's.
+        assert_eq!(
+            archive.pages()[1].crc32,
+            (format != ArchiveFormat::Tar).then(|| crc(&page_bytes(1))),
+            "{format:?}"
+        );
         assert_eq!(
             archive.comic_info().as_deref(),
             Some(&b"<ComicInfo><Series>S</Series></ComicInfo>"[..]),

@@ -65,6 +65,7 @@ fn fill_of(found: &ComicMatch) -> Fill {
     match candidate {
         Some(c) => Fill {
             adult: anilist::is_adult(&c),
+            country: anilist::country(&c),
             description: c.description,
             authors: c.authors,
             terms: c.genres.into_iter().chain(c.tags).collect(),

@@ -6,6 +6,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
+import app.moreader.feature.reader.OwnFont
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -86,6 +87,22 @@ internal class BookFileHandler(
                 return notFoundResponse()
             }
         return WebResourceResponse(mimeType, null, 200, "OK", COMMON_HEADERS + ("Content-Length" to file.length().toString()), stream)
+    }
+}
+
+/** Serves the user's own fonts at `/font/<id>.<ext>`: only those of [fonts], and only under their own names. */
+internal class FontHandler(
+    private val fonts: () -> List<OwnFont>,
+) : WebViewAssetLoader.PathHandler {
+    override fun handle(path: String): WebResourceResponse? {
+        val font = fonts().firstOrNull { it.path == path && OwnFont.isSafe(it) } ?: return null
+        val stream: InputStream =
+            try {
+                FileInputStream(font.file)
+            } catch (_: IOException) {
+                return notFoundResponse()
+            }
+        return WebResourceResponse(font.mimeType, null, 200, "OK", COMMON_HEADERS, stream)
     }
 }
 

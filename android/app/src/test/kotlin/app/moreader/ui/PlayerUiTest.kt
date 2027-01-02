@@ -12,9 +12,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import app.moreader.R
 import app.moreader.audio.Chapter
+import app.moreader.audio.PlayMark
 import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.SleepSpec
@@ -179,6 +181,40 @@ class PlayerUiTest {
         assertEquals(listOf("skip 10 45"), port.calls)
         state = playing.copy(skipBackS = 10, skipForwardS = 45)
         rule.onNodeWithContentDescription(string(R.string.player_skip_forward, 45)).assertIsDisplayed()
+    }
+
+    @Test fun `skip silence and louder are in the speed sheet, and the two switches with the skip buttons`() {
+        val calls = mutableListOf<String>()
+        val all =
+            actions(FakePlayback(playing)).copy(
+                onSkipSilence = { calls += "silence $it" },
+                onLouder = { calls += "louder $it" },
+                onRewindAfterPause = { calls += "rewind $it" },
+                onChapterButtons = { calls += "chapters $it" },
+            )
+        rule.setContent { MoreaderTheme { PlayerScreen(playing.copy(rewindAfterPause = true), all) } }
+        rule.onNodeWithTag(PlayerTags.SPEED).performClick()
+        rule.onNodeWithTag(PlayerTags.SKIP_SILENCE).performScrollTo().performClick()
+        rule.onNodeWithTag(PlayerTags.LOUDER).performScrollTo().performClick()
+        rule.onNodeWithText(string(R.string.player_close_dialog)).performClick()
+        rule.onNodeWithText(string(R.string.player_skip_settings)).performClick()
+        rule.onNodeWithTag(PlayerTags.REWIND).performScrollTo().performClick()
+        rule.onNodeWithTag(PlayerTags.CHAPTER_BUTTONS).performScrollTo().performClick()
+        assertEquals(listOf("silence true", "louder true", "rewind false", "chapters true"), calls)
+    }
+
+    @Test fun `after a jump the player offers the way back, and lists where I was`() {
+        val port = FakePlayback(playing)
+        var undone = 0
+        val state = playing.copy(undoS = 5_025.0, marks = listOf(PlayMark(600.0, jump = true, at = System.currentTimeMillis())))
+        rule.setContent { MoreaderTheme { PlayerScreen(state, actions(port).copy(onUndoJump = { undone++ })) } }
+        rule.onNodeWithText(string(R.string.player_undo, "1:23:45")).performClick()
+        assertEquals(1, undone)
+        rule.onNode(hasScrollAction()).performScrollToNode(hasTestTag(PlayerTags.HISTORY))
+        rule.onNodeWithTag(PlayerTags.HISTORY).performClick()
+        rule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("${PlayerTags.HISTORY}-0"))
+        rule.onNodeWithTag("${PlayerTags.HISTORY}-0").performClick()
+        assertEquals(listOf("seek 600.0"), port.calls)
     }
 
     @Test fun `a book that cannot be played says why and offers a retry`() {

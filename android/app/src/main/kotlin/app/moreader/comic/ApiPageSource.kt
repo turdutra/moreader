@@ -1,6 +1,7 @@
 package app.moreader.comic
 
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.PageInfoDto
 import app.moreader.feature.comic.PageInfo
 import app.moreader.feature.comic.PageSource
 import app.moreader.marks.timed
@@ -9,6 +10,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** The server's page as the reader knows it. */
+fun PageInfoDto.toPageInfo() = PageInfo(index = index, name = name, width = width, height = height, hidden = hidden)
 
 /**
  * The comic reader's pages from the server (ADR 0012). The page model is the URL as a string: the same
@@ -38,6 +42,11 @@ class ApiPageSource(
         count = pages?.takeIf { it > 0 && it >= startPage }
     }
 
+    /** The list was got before the comic was opened: it is not asked for again. */
+    fun have(pages: List<PageInfo>) {
+        known.value = pages
+    }
+
     /** The reader goes to [page]: with fewer pages counted, the list is waited for. */
     fun reach(page: Int) = expect(count, page)
 
@@ -46,7 +55,7 @@ class ApiPageSource(
         asking.withLock {
             known.value ?: timed({ "comic.list item=$itemId" }) { api.pages(itemId) }
                 .pages
-                .map { PageInfo(index = it.index, name = it.name, width = it.width, height = it.height) }
+                .map { it.toPageInfo() }
                 .also { known.value = it }
         }
 

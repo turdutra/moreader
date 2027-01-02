@@ -5,6 +5,7 @@
 	import { highlightColor, placeLabel, textOf } from '../annotations/list';
 	import { formatTimestamp } from '../format';
 	import { t } from '../i18n/index.svelte';
+	import { savesItself } from '../savesItself';
 
 	interface Props {
 		list: Annotation[];
@@ -106,7 +107,7 @@
 							maxlength="4000"
 							placeholder={t('web.reader.addNote')}
 							value={a.note ?? ''}
-							onchange={(e) => saveNote(a, e.currentTarget.value)}></textarea>
+							{@attach savesItself(a.note ?? '', (text) => saveNote(a, text))}></textarea>
 					</label>
 					<div class="date muted">
 						{a.kind === 'bookmark' ? t('common.bookmark') : t('common.highlight')} · {formatTimestamp(

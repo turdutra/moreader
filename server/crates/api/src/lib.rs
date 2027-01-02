@@ -10,6 +10,7 @@
 //! groups are added in [`routes`] with `.merge(..)`, and their handlers go into [`ApiDoc`].
 
 mod access;
+mod alignment;
 mod annotations;
 mod appauth;
 mod auth;
@@ -21,12 +22,16 @@ mod covers;
 mod decoding;
 mod dictionaries;
 mod dictionary_jobs;
+mod duplicates;
 mod editing;
 mod error;
 mod export;
 mod files;
+mod fonts;
 mod genres;
 mod hidden;
+mod imports;
+mod in_step;
 mod invites;
 mod item;
 mod journal;
@@ -41,7 +46,9 @@ mod me;
 mod opds;
 mod pages;
 mod password;
+mod places;
 mod progress;
+mod repeated;
 mod resize;
 mod reviews;
 mod scan;
@@ -57,6 +64,8 @@ mod token;
 mod translate;
 mod trash;
 mod users;
+mod voice_models;
+mod words;
 mod works;
 
 use axum::extract::State;
@@ -66,6 +75,9 @@ use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi, ToSchema};
 
+pub use alignment::{
+    AlignerConfig, AlignmentState, AlignmentStatus, clean_up_follow_voice_leftovers,
+};
 pub use annotations::{
     AnnotationColor, AnnotationEntry, AnnotationInfo, AnnotationKind, AnnotationPage,
     CreateAnnotationRequest, UpdateAnnotationRequest,
@@ -95,6 +107,7 @@ pub use dictionary_jobs::{
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
+pub use fonts::FontInfo;
 pub use genres::{Facets, FormatCount, GenreCount, GenreList, LanguageCount};
 pub use hidden::{HideRequest, HideResponse, MyLibraries, ShowResponse};
 pub use invites::{
@@ -120,13 +133,16 @@ pub use matching::{
 };
 pub use me::{
     AnnotationChange, ChangesInfo, ClippingChange, CollectionChange, CollectionWorkChange,
-    HiddenChange, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
-    StatsInfo, TopAuthor, YearCount,
+    HiddenChange, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, RestoredInfo,
+    ReviewChange, ScopeInfo, StatsInfo, TopAuthor, YearCount,
 };
 pub use pages::{DEFAULT_CACHE_BYTES, PageInfo, PagesResponse};
 pub use progress::{
     ChapterInfo, ContinueEntry, ListeningInfo, ListeningRequest, ProgressConflict, ProgressInfo,
     ProgressSync, PutProgressRequest,
+};
+pub use repeated::{
+    PageChange, PageRef, RepeatedGroup, RepeatedPage, RepeatedPages, fill_page_marks,
 };
 pub use reviews::{
     CreateReadRequest, DatePrecision, ReadFormat, ReadInfo, ReadStatus, ReviewInfo, ReviewRequest,
@@ -155,6 +171,8 @@ pub use users::{
     CreateUserRequest, LibraryAccess, ResetPasswordRequest, SignOutRequest, SignedOut,
     UpdateUserRequest, UserDetail,
 };
+pub use voice_models::{VoiceFile, VoiceModel, VoiceSpec, voice_catalogue};
+pub use words::{CreateWordRequest, UpdateWordRequest, WordInfo, WordPage};
 pub use works::{
     CollectionRef, ContributorInfo, ContributorRole, IdList, ItemInfo, ItemKind, SeriesRef,
     ValidateFilterRequest, ValidateFilterResponse, WorkDetail, WorkPage, WorkSummary,
@@ -201,6 +219,27 @@ pub struct Features {
     /// admin. Always sent; optional here because older servers do not have it.
     #[schema(required = false)]
     pub shelves: bool,
+    /// `/api/v1/me/words`: the words that are looked up are kept (ADR 0039 slice 7). Always sent;
+    /// optional here because older servers do not have it.
+    #[schema(required = false)]
+    pub words: bool,
+    /// `/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because
+    /// older servers do not have it.
+    #[schema(required = false)]
+    pub fonts: bool,
+    /// `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
+    /// Always sent; optional here because older servers do not have it.
+    #[schema(required = false)]
+    pub import: bool,
+    /// `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
+    /// older servers do not have it (absent means false).
+    #[schema(required = false)]
+    pub in_step: bool,
+    /// Sentences in step: `GET /api/v1/works/{id}/in-step/sentences`, the alignment of a book and
+    /// the voice models (ADR 0040, level 2). Always sent; optional here because older servers do
+    /// not have it (absent means false).
+    #[schema(required = false)]
+    pub follow_voice: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -224,6 +263,11 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             translate: state.translator().is_some(),
             library_entries: true,
             shelves: true,
+            words: true,
+            fonts: true,
+            import: true,
+            in_step: true,
+            follow_voice: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -301,6 +345,15 @@ impl Modify for SecurityAddon {
         works::validate_filter,
         genres::list,
         genres::facets,
+        in_step::get,
+        in_step::sentences,
+        alignment::get,
+        alignment::start,
+        alignment::accept,
+        alignment::remove,
+        voice_models::list,
+        voice_models::install,
+        voice_models::remove,
         similar::similar,
         similar::similar_to_series,
         similar::recommendations,
@@ -344,6 +397,10 @@ impl Modify for SecurityAddon {
         journal::get_goal,
         journal::put_goal,
         journal::export,
+        imports::preview,
+        imports::create,
+        imports::list,
+        imports::undo,
         dictionaries::list,
         dictionaries::file,
         dictionaries::lookup,
@@ -368,6 +425,8 @@ impl Modify for SecurityAddon {
         editing::merge,
         editing::split,
         link::link_duplicates,
+        duplicates::list,
+        duplicates::different,
         trash::list,
         trash::delete_items,
         trash::restore,
@@ -384,14 +443,27 @@ impl Modify for SecurityAddon {
         reviews::delete_read,
         me::history,
         me::my_stats,
+        me::my_activity,
         me::changes,
         settings::get,
         settings::update,
+        words::list,
+        words::save,
+        words::update,
+        words::delete,
+        words::export,
+        fonts::list,
+        fonts::upload,
+        fonts::delete,
+        fonts::file,
         item::get,
         item::by_fingerprint,
         item::deleted,
         pages::list,
         pages::page,
+        repeated::list,
+        repeated::hide,
+        repeated::show,
         works::ids,
         series::list,
         series::ids,
@@ -401,6 +473,7 @@ impl Modify for SecurityAddon {
         progress::put,
         progress::list,
         progress::add_listening,
+        progress::add_reading,
         progress::continue_list,
         progress::chapters,
     ),
@@ -421,6 +494,8 @@ impl Modify for SecurityAddon {
         FileInfo, covers::CoverSize, MatchState, CandidateInfo, MatchItem, WorkMatchInfo,
         MatchResult, MatchResponse, CandidateList, ApplyRequest, SeriesEdit, WorkEdit,
         editing::CoverUpload, MergeRequest, SplitResponse,
+        duplicates::DuplicatePage, duplicates::DuplicateGroup, duplicates::DuplicateWork,
+        duplicates::DuplicateItem, duplicates::DuplicateReason, duplicates::DifferentRequest,
         FileInfo, covers::CoverSize, AppPurpose, AppPasswordInfo, CreateAppPasswordRequest,
         CreatedAppPassword, KoreaderProgress,
         PagesResponse, PageInfo, ReadingDirection, SeriesPage, SeriesSummary, SeriesDetail, SeriesWork,
@@ -444,6 +519,10 @@ impl Modify for SecurityAddon {
         JournalEntry, JournalPage, JournalProgress, JournalSummary, UnreadReview,
         PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest,
         GenreCount, GenreList, FormatCount, LanguageCount, Facets, LibraryFilter, FilterStatus,
+        WordInfo, WordPage, CreateWordRequest, UpdateWordRequest, FontInfo, fonts::FontUpload,
+        imports::ImportSource, imports::ImportState, imports::ImportProblem, imports::ImportLine,
+        imports::ImportCounts, imports::ImportPreview, imports::ImportResult, imports::ImportInfo,
+        imports::ImportUndone,
         me::GenreBooks, journal::ClippingPreview, journal::ClippedBook, clippings::ClippingOrder
     )),
     modifiers(&SecurityAddon),
@@ -453,6 +532,8 @@ impl Modify for SecurityAddon {
         (name = "invites", description = "One-time links to create an account (ADR 0021)"),
         (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
         (name = "trash", description = "Deleting books, and the trash they stay in for 30 days (admin only, ADR 0030)"),
+        (name = "words", description = "The words you looked up (ADR 0039). Private"),
+        (name = "fonts", description = "Fonts of your own for the reader (ADR 0039)"),
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content"),
         (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
@@ -463,6 +544,7 @@ impl Modify for SecurityAddon {
         (name = "clippings", description = "Quotes, page regions, pages and audiobook moments you keep (ADR 0023)"),
         (name = "journal", description = "Your timeline of reads with reviews, the reading goal and the journal export (ADR 0023)"),
         (name = "dictionaries", description = "Offline dictionaries, lookups and translation (ADR 0020)"),
+        (name = "follow-the-voice", description = "Sentences in step: the alignment of a book and the voice models (ADR 0040)"),
         (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
         (name = "metadata", description = "Metadata matching and editing works (admin only)")
     )
@@ -586,6 +668,26 @@ pub fn routes() -> Router<AppState> {
                 .patch(clippings::update)
                 .delete(clippings::delete),
         )
+        .route("/api/v1/works/{id}/in-step", get(in_step::get))
+        .route(
+            "/api/v1/works/{id}/in-step/sentences",
+            get(in_step::sentences),
+        )
+        .route(
+            "/api/v1/works/{id}/alignment",
+            get(alignment::get)
+                .post(alignment::start)
+                .delete(alignment::remove),
+        )
+        .route(
+            "/api/v1/works/{id}/alignment/accept",
+            post(alignment::accept),
+        )
+        .route("/api/v1/voice-models", get(voice_models::list))
+        .route(
+            "/api/v1/voice-models/{language}",
+            post(voice_models::install).delete(voice_models::remove),
+        )
         .route("/api/v1/works/{id}/similar", get(similar::similar))
         .route(
             "/api/v1/series/{id}/similar",
@@ -596,6 +698,12 @@ pub fn routes() -> Router<AppState> {
             get(similar::cover),
         )
         .route("/api/v1/me/recommendations", get(similar::recommendations))
+        .route("/api/v1/me/imports/preview", post(imports::preview))
+        .route(
+            "/api/v1/me/imports",
+            get(imports::list).post(imports::create),
+        )
+        .route("/api/v1/me/imports/{id}", delete(imports::undo))
         .route("/api/v1/me/journal", get(journal::timeline))
         .route("/api/v1/me/journal/summary", get(journal::summary))
         .route("/api/v1/me/journal/export.md", get(journal::export))
@@ -635,6 +743,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/deleted", post(item::deleted))
         .route("/api/v1/works/merge", post(editing::merge))
         .route("/api/v1/works/link-duplicates", post(link::link_duplicates))
+        .route("/api/v1/works/duplicates", get(duplicates::list))
+        .route(
+            "/api/v1/works/duplicates/different",
+            post(duplicates::different),
+        )
         .route(
             "/api/v1/trash",
             get(trash::list)
@@ -681,7 +794,22 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/me/reads", get(me::history))
         .route("/api/v1/me/stats", get(me::my_stats))
+        .route("/api/v1/me/activity", get(me::my_activity))
         .route("/api/v1/me/changes", get(me::changes))
+        .route("/api/v1/me/words", get(words::list).post(words::save))
+        .route("/api/v1/me/words/export", get(words::export))
+        .route(
+            "/api/v1/me/words/{id}",
+            patch(words::update).delete(words::delete),
+        )
+        .route(
+            "/api/v1/me/fonts",
+            get(fonts::list)
+                .post(fonts::upload)
+                .layer(fonts::upload_limit()),
+        )
+        .route("/api/v1/me/fonts/{id}", delete(fonts::delete))
+        .route("/api/v1/me/fonts/{id}/file", get(fonts::file))
         .route(
             "/api/v1/me/settings",
             get(settings::get).patch(settings::update),
@@ -694,9 +822,19 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/items/{id}/listening",
             post(progress::add_listening),
         )
+        .route("/api/v1/items/{id}/reading", post(progress::add_reading))
         .route("/api/v1/items/{id}/chapters", get(progress::chapters))
         .route("/api/v1/items/{id}/pages", get(pages::list))
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
+        .route(
+            "/api/v1/items/{id}/pages/{index}/hide",
+            post(repeated::hide),
+        )
+        .route(
+            "/api/v1/items/{id}/pages/{index}/show",
+            post(repeated::show),
+        )
+        .route("/api/v1/series/{id}/repeated-pages", get(repeated::list))
         .route("/api/v1/series", get(series::list))
         .route("/api/v1/series/ids", get(series::ids))
         .route("/api/v1/series/works", post(series::works))

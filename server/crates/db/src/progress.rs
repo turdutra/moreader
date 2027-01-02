@@ -56,7 +56,8 @@ pub struct NewProgress {
 pub enum PutOutcome {
     /// The position was stored (it was new, or at least as new as the stored one).
     Stored(Progress),
-    /// The stored position is newer: nothing changed. Holds the stored row.
+    /// The stored position is newer, or KOReader's is behind it: nothing changed. Holds the stored
+    /// row.
     Stale(Progress),
 }
 
@@ -85,6 +86,54 @@ pub async fn put(
     new: &NewProgress,
     now: i64,
 ) -> Result<PutOutcome> {
+    write(db, user_id, item_id, new, None, now).await
+}
+
+/// A push of KOReader, for [`put_from_koreader`].
+#[derive(Debug, Clone, Copy)]
+pub struct KoreaderPush<'a> {
+    /// The device's name, as in the `koreader.device` of the locator it writes.
+    pub device: &'a str,
+    /// The book is somewhere else in KOReader than at its previous push (or this is the first).
+    pub moved: bool,
+    /// Both places are known in the book: which is further on is told by them, not by the percent.
+    pub compared: Option<Compared<'a>>,
+}
+
+/// A stored position that was compared, by its place in the book, with the one being pushed.
+#[derive(Debug, Clone, Copy)]
+pub struct Compared<'a> {
+    /// The stored locator the comparison was made with. When the row holds another by the time of
+    /// the write, the percent decides.
+    pub locator_json: &'a str,
+    /// The pushed place is before the stored one.
+    pub behind: bool,
+}
+
+/// [`put`] for a position KOReader pushed (ADR 0011, amendment "never backwards"). KOReader cannot
+/// ask its reader, and it pushes whenever a book is closed: a place that is further on, and that
+/// another device or client wrote, stays ([`PutOutcome::Stale`]). A finished book can be read
+/// again: there the push counts once the reader has moved in KOReader.
+pub async fn put_from_koreader(
+    db: &Db,
+    user_id: i64,
+    item_id: i64,
+    new: &NewProgress,
+    push: KoreaderPush<'_>,
+    now: i64,
+) -> Result<PutOutcome> {
+    write(db, user_id, item_id, new, Some(push), now).await
+}
+
+/// The check and the write in one statement, so that no other write comes between them.
+async fn write(
+    db: &Db,
+    user_id: i64,
+    item_id: i64,
+    new: &NewProgress,
+    koreader: Option<KoreaderPush<'_>>,
+    now: i64,
+) -> Result<PutOutcome> {
     let stored: Option<Progress> = sqlx::query_as(
         "INSERT INTO progress
              (user_id, item_id, locator_json, percent, position_s, updated_at, changed_at, device_id)
@@ -96,7 +145,12 @@ pub async fn put(
              updated_at   = excluded.updated_at,
              changed_at   = excluded.changed_at,
              device_id    = excluded.device_id
-         WHERE excluded.updated_at >= progress.updated_at OR progress.updated_at > ?7 + 60
+         WHERE (excluded.updated_at >= progress.updated_at OR progress.updated_at > ?7 + 60)
+           AND (?9 IS NULL
+                OR CASE WHEN progress.locator_json IS ?12 THEN NOT ?13
+                        ELSE progress.percent <= excluded.percent END
+                OR json_extract(progress.locator_json, '$.koreader.device') IS ?9
+                OR (progress.percent >= ?11 AND ?10))
          RETURNING *",
     )
     .bind(user_id)
@@ -107,6 +161,11 @@ pub async fn put(
     .bind(new.updated_at)
     .bind(now)
     .bind(new.device_id)
+    .bind(koreader.map(|k| k.device))
+    .bind(koreader.is_some_and(|k| k.moved))
+    .bind(FINISHED_PERCENT)
+    .bind(koreader.and_then(|k| k.compared).map(|c| c.locator_json))
+    .bind(koreader.and_then(|k| k.compared).is_some_and(|c| c.behind))
     .fetch_all(db.pool())
     .await?
     .pop();
@@ -324,6 +383,80 @@ pub async fn listening_for_item(
 ) -> Result<Vec<ListeningSession>> {
     let rows = sqlx::query_as(
         "SELECT * FROM listening_sessions WHERE user_id = ? AND item_id = ?
+         ORDER BY started_at, id",
+    )
+    .bind(user_id)
+    .bind(item_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct ReadingSession {
+    pub id: i64,
+    pub user_id: i64,
+    pub item_id: i64,
+    pub started_at: i64,
+    pub seconds: i64,
+    pub words: Option<i64>,
+    pub device_id: Option<i64>,
+    pub client_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewReading {
+    pub started_at: i64,
+    /// 1 to 3600 (the database rejects other values).
+    pub seconds: i64,
+    /// 0 to 100,000, or not known.
+    pub words: Option<i64>,
+    pub device_id: Option<i64>,
+    /// As [`NewListening::client_id`].
+    pub client_id: Option<String>,
+}
+
+/// Append a chunk of reading time. Returns the stored row and whether it is new, as
+/// [`add_listening`].
+pub async fn add_reading(
+    db: &Db,
+    user_id: i64,
+    item_id: i64,
+    new: &NewReading,
+) -> Result<(ReadingSession, bool)> {
+    let inserted: Option<ReadingSession> = sqlx::query_as(
+        "INSERT INTO reading_sessions
+             (user_id, item_id, started_at, seconds, words, device_id, client_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING
+         RETURNING *",
+    )
+    .bind(user_id)
+    .bind(item_id)
+    .bind(new.started_at)
+    .bind(new.seconds)
+    .bind(new.words)
+    .bind(new.device_id)
+    .bind(&new.client_id)
+    .fetch_all(db.pool())
+    .await?
+    .pop();
+    if let Some(row) = inserted {
+        return Ok((row, true));
+    }
+    let existing: ReadingSession =
+        sqlx::query_as("SELECT * FROM reading_sessions WHERE user_id = ? AND client_id = ?")
+            .bind(user_id)
+            .bind(&new.client_id)
+            .fetch_one(db.pool())
+            .await?;
+    Ok((existing, false))
+}
+
+/// The reading chunks of a user on an item, oldest first.
+pub async fn reading_for_item(db: &Db, user_id: i64, item_id: i64) -> Result<Vec<ReadingSession>> {
+    let rows = sqlx::query_as(
+        "SELECT * FROM reading_sessions WHERE user_id = ? AND item_id = ?
          ORDER BY started_at, id",
     )
     .bind(user_id)

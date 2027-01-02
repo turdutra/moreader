@@ -1,6 +1,50 @@
 # Progress
 
+## In progress: what similar apps do better (ADR 0039, 0040)
+Branch `feature/similar-apps`, on top of #80 (on #78). The list with sources is in `logs/similar-apps-2027-01-01.md` of the main checkout. Pull requests
+of the slices go into this branch; the owner merges it, #78 and #80 into `main`. Agents take turns with builds (memory of the machine:
+`.toolchains/AGENT-WORKFLOW.md`).
+
+| Slice (ADR 0039) | State |
+|---|---|
+| 1 Audio player and Android Auto: app, then web | merged (#81, #84; not tried on a phone, in a car or with a real headset) |
+| 2 Manga and series: server, then one line in web and app | merged (#83; not tried on a real library: the first scan reads every comic again) |
+| 3 Time spent reading, time left, streak, "Your year" | merged (#86; nothing seen in a browser or on a phone) |
+| 4 KOReader places | merged (#82; 1,507 places compared with the real engine, not tried on a device) |
+| 5 Audiobook matching, chapters, watching folders | merged (#89; not tried on the NAS, ZFS or a network share, nor against the real Audnexus) |
+| 6 Import from Goodreads and StoryGraph | merged (#92 in #96; no real export was read yet) |
+| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | merged (#88, and the app's half #93 in #96; not tried on a phone) |
+| 8 Comic readers: margins, wide pages, colours, tall pages, next volume | merged (#85; decoding times and seams of tall pages, and borders of real scans, not seen on a phone) |
+| 9 PDF in the app (androidx.pdf), a switch, off by default (the owner, 2027-01-02) | merged (#87; the new view was never seen on a phone) |
+| 10 Voices from one's own speech server | left out (the owner, 2027-01-02; built in #91, closed) |
+| 11 Ebook and audiobook in step (ADR 0040), in the one container | merged: chapters (#95 in #96; *Dom Casmurro* 148 of 148 chapters, *Brás Cubas* 155 of 160), sentences and "Listen" (#97, #99, #100, #101 in #102; the whole of *Dom Casmurro*: 95.9 % of 4,732 sentences in 18 minutes, 311 MB). "Listen" not yet tried with sound, in a browser or on a phone |
+| 12 Finding duplicates (the owner, later the same day) | merged (#90; not timed with 20,000 books) |
+| 13 Repeated pages in comics (the same) | merged (#94 in #96; counting the pages of a library of RAR comics may take hours once, in the background) |
+
+**Tried on a Pixel 9 (2027-01-02, #98):** manga (right to left, margins, halves, hidden pages, volume keys), a webtoon of 9,000 px strips (592 frames, none dropped), the new
+PDF view, *Dom Casmurro* as ebook and audiobook, the volume keys and the dyslexia font in an ebook. It showed that a change of type lost the place in an ebook (also in
+0.4.1), that halves of wide pages were drawn off their place and that the comic settings covered the status bar: fixed, **the first not yet tried again on the phone**. Not tried:
+anything with sound (shake, headset, Android Auto), downloads, TalkBack, own fonts.
+
+The phone was tried again after #98: the place stays through three sizes up and down, halves and panel are right.
+
+**Efficiency audit (2027-01-02, asked by the owner):** app #104, website #103, server #105 (migration 0035), merged. What weighs most: "Listen" froze the page of a long
+chapter for up to 2 s a sentence; a long import made other people's saves fail; the website loads a third less script than before the audit, and less than 0.4.1. The runs to make
+on the phone are in #104. **Security and stability audit (the same day):** server #106, data #108 (migration 0036), website #109, app #107, together in #110.
+No serious hole in a released version of the server or the website; lost places were the worst of it (also in 0.4.1). Left for the owner: the aligner in a tighter box (Landlock, a new
+dependency), a limit of imports for each account. **On the phone (2027-01-02, Pixel 9, #112):** "Listen" heard by Arthur; an M4B began 30 s after "play" (Media3 reads every chapter title first; 6 s now) and the mark came up
+to half a second late (now 0.05 s). Good: page turns and chapter change with the voice, "Back to the voice", "Listen from here", text size, screen off, headset play with the app
+gone (server there and away), "Keep this place" after Android ended the app, a saved moment, a picture far into a chapter. Times: start 0.15 s, comic 0.19 s, next volume 0.13 s, ebook
+0.77 s, PDF 0.29 s. Not tried there: a clipping and a turned phone, MOBI/AZW3, Android Auto, shaking. **Next:** Arthur merges #111.
+
 ## Done
+- 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
+  times it gave to the devices that sync (migration 0025) and tells one that comes with another; the app asks once and sends back
+  what only it has. The API has one more optional field and one more refusal (`412 restored`). Not tried: a phone, a real ZFS rollback.
+- 2026-12-31: notes, a way back and KOReader, on `feature/reader-notes-and-return` (ideas from Sanguine; ADR 0010, 0011 and 0013
+  amended). Footnotes were hidden in the web reader and could not be read: they open in place, web and app. A jump in a book keeps the
+  way back, also after turning pages (not for comics and audio). KOReader no longer moves a place backwards over another device's.
+  No migration, no change of the API. PR #78, CI green. Not tried: a phone, a real KOReader, real books with notes.
 - 2026-12-30: v0.4.1 prepared: no row under the Library's search field (Filter in it, Sort and the count on a line above the books;
   ADR 0036, the owner's choice), app and web. No database change. Not tried on a phone.
 - 2026-12-30: v0.4.0 released from f1dc28e (PR #75; image, signed APKs, notes).

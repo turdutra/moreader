@@ -23,12 +23,17 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import Menu from './Menu.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
+	import ReturnButton from './ReturnButton.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
+	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
+	import { countWords } from '../reading/screens';
+	import { createReadingTimer } from '../reading/timer';
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
-	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
+	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import VisitBanner from './VisitBanner.svelte';
 
 	interface Props {
@@ -42,6 +47,8 @@
 		workLanguage?: string | null;
 		/** Opened from a clipping: go there instead of the saved position. */
 		spot?: Spot | null;
+		/** "Just look" (ADR 0039): nothing is kept until "Keep this place". */
+		look?: boolean;
 	}
 
 	let {
@@ -52,8 +59,12 @@
 		initial,
 		workId,
 		workLanguage = null,
-		spot = null
+		spot = null,
+		look = false
 	}: Props = $props();
+
+	// Before anything can be saved or timed.
+	if (untrack(() => look && !spot)) startLook(untrack(() => itemId));
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let scroller: HTMLElement | undefined = $state();
@@ -154,11 +165,62 @@
 		setTimeout(() => (tracking = true), 400);
 	}
 
+	// --- time spent reading and time left (ADR 0039) ---
+	const timer = createReadingTimer(
+		untrack(() => itemId),
+		'pdf',
+		() => (paces += 1)
+	);
+	const withTimeLeft = showTimeLeft(browserStorage());
+	let paces = $state(0);
+	let turning = false;
+	const left = $derived.by(() => {
+		void paces;
+		if (!withTimeLeft || phase !== 'ready') return null;
+		return timeLeft(pace(browserStorage(), 'pdf'), null, pages - page);
+	});
+
+	/** Time the page on screen; its words, when the file has text, once they are read. */
+	$effect(() => {
+		const n = page;
+		void visiting(itemId);
+		if (phase !== 'ready') return;
+		const turned = turning;
+		turning = false;
+		void (engine?.pageText(n) ?? Promise.resolve(''))
+			.catch(() => '')
+			.then((text) => {
+				if (n !== page) return;
+				timer.page({ id: String(n), words: text.trim() ? countWords(text) : null }, turned);
+			});
+	});
+
 	/** A page turn of the user ends a visit, when there is a page to turn to. */
 	function turn(delta: 1 | -1) {
 		const next = clampPage(page + delta, pages);
-		if (next !== page) endVisit(itemId);
+		if (next !== page) {
+			endVisit(itemId);
+			back.turned();
+			turning = true;
+		}
 		goTo(next);
+	}
+
+	/** The page before a jump. */
+	const back = new ReturnPoint<number>();
+
+	/** Go somewhere else in the book (slider, page number, search, highlight), with a way back. */
+	function jumpTo(n: number, move: (n: number) => void = goTo) {
+		const from = page;
+		// While visiting a clipping the way back is there already, to the saved page.
+		const looking = visiting(itemId);
+		move(n);
+		if (page !== from && !looking) back.jumped(from);
+	}
+
+	function goBackToPlace() {
+		const place = back.take();
+		if (place !== null) goTo(place);
 	}
 
 	/** Go to the place of a clipping: the quote flashed, the region outlined. */
@@ -330,11 +392,12 @@
 
 	function jumpToAnnotation(a: Annotation) {
 		const n = pdfPageOf(parseLocator(a.locator), pages);
-		if (n !== null) showOn(n, textOf(a));
+		if (n !== null) jumpTo(n, () => showOn(n, textOf(a)));
 	}
 
 	function jumpToHit(hit: SearchHit) {
-		if (hit.page) showOn(hit.page, { before: hit.before, highlight: hit.match, after: hit.after });
+		const quote = { before: hit.before, highlight: hit.match, after: hit.after };
+		if (hit.page) jumpTo(hit.page, (n) => showOn(n, quote));
 	}
 
 	function openSearch() {
@@ -396,6 +459,13 @@
 		});
 	}
 
+	/** "Keep this place" after "Just look". */
+	function keepHere() {
+		tracking = true;
+		savePosition();
+		void saver?.flush();
+	}
+
 	function zoomBy(dir: 1 | -1) {
 		zoom = nextZoom(scale, dir);
 		fit = 'custom';
@@ -411,7 +481,7 @@
 		event.preventDefault();
 		const n = parsePageInput(pageText, pages);
 		if (n === null) pageText = String(page);
-		else goTo(n);
+		else jumpTo(n);
 	}
 
 	function onKeydown(event: KeyboardEvent) {
@@ -447,10 +517,10 @@
 				turn(-1);
 				break;
 			case 'Home':
-				goTo(1);
+				jumpTo(1);
 				break;
 			case 'End':
-				goTo(pages);
+				jumpTo(pages);
 				break;
 			case '+':
 			case '=':
@@ -555,7 +625,8 @@
 		clearTimeout(flashTimer);
 		clearTimeout(selectionTimer);
 		saver?.dispose();
-		endVisit(itemId);
+		timer.dispose();
+		leaveItem(itemId);
 		void engine?.destroy();
 	});
 </script>
@@ -777,7 +848,7 @@
 		</div>
 
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
-		<div class="visit-slot"><VisitBanner {itemId} /></div>
+		<div class="visit-slot"><VisitBanner {itemId} onkeep={keepHere} /></div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
 		{/if}
@@ -822,6 +893,9 @@
 	{/if}
 
 	<footer class="bar bottom">
+		{#if back.place !== null && !visiting(itemId)}
+			<ReturnButton place={t('common.pageN', { page: back.place })} onclick={goBackToPlace} />
+		{/if}
 		<input
 			type="range"
 			aria-label={t('common.page1')}
@@ -830,9 +904,10 @@
 			step="1"
 			value={page}
 			disabled={phase !== 'ready'}
-			onchange={(e) => goTo(Number((e.currentTarget as HTMLInputElement).value))}
+			onchange={(e) => jumpTo(Number((e.currentTarget as HTMLInputElement).value))}
 		/>
 		<span class="pct">{percent}%</span>
+		{#if left}<span class="time-left" data-testid="time-left">{left}</span>{/if}
 	</footer>
 </div>
 
@@ -1136,6 +1211,17 @@
 		flex: 1;
 		min-width: 0;
 		accent-color: var(--accent);
+	}
+
+	.bar.bottom {
+		flex-wrap: wrap;
+	}
+
+	.time-left {
+		flex-basis: 100%;
+		text-align: center;
+		font-size: 0.75rem;
+		opacity: 0.8;
 	}
 
 	.pct {

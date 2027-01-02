@@ -3,7 +3,8 @@
 All text a person reads is written here, once, in English (`en.json`) and Brazilian Portuguese
 (`pt-BR.json`). Both clients are built from these files:
 
-- `just i18n` writes `web/src/lib/i18n/messages.ts` and the `strings.xml` of the Android modules
+- `just i18n` writes `web/src/lib/i18n/messages.ts` (the keys), `messages/<language>.ts` beside it (the texts: a browser
+  loads those of its own language only) and the `strings.xml` of the Android modules
   (`values/` and `values-pt-rBR/`). They are committed. Never edit them by hand.
 - `just i18n-check` (part of `just lint`) fails when they are stale, when the two languages do not
   agree, or when the web client or the Android app has text outside the catalog. The Android CI job
@@ -89,6 +90,8 @@ Use *você* (never *tu*), sentence case, short labels.
 | hide / unhide | ocultar / reexibir |
 | app password | senha de aplicativo |
 | device | aparelho |
+| voice model | modelo de voz |
+| follow the voice | acompanhar a voz |
 | e-reader | leitor de e-books |
 | save / delete / remove | salvar / excluir / remover |
 | needs review | precisa de revisão |

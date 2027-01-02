@@ -11,6 +11,7 @@
 	import {
 		createEpubEngine,
 		type BookInfo,
+		type BookLink,
 		type EpubEngine,
 		type FileHint,
 		type Relocation,
@@ -23,7 +24,16 @@
 		restoreTarget,
 		type RestoreTarget
 	} from '../reader/locator';
-	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
+	import { loadMap, otherProgress } from '../inStep/load';
+	import { decline, declined, readingOffer, type ReadingOffer } from '../inStep/offer';
+	import { followsVoice, getSentences } from '../api/follow';
+	import type { InStep } from '../api/inStep';
+	import { chapterOf, placeAt } from '../inStep/map';
+	import { Follower, type FollowView } from '../follow/follower';
+	import { openAudio, pause, player, positionNow, seek } from '../player/player.svelte';
+	import InStepBanner from './InStepBanner.svelte';
+	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import {
@@ -33,17 +43,32 @@
 		LINE_HEIGHT_MAX,
 		LINE_HEIGHT_MIN,
 		LINE_HEIGHT_STEP,
+		bookPart,
+		BOOK_KEYS,
+		loadBookSettings,
 		loadSettings,
 		normalizeSettings,
+		saveBookSettings,
 		saveSettings,
 		themeColors,
+		type BookSettings,
 		type ReaderSettings
 	} from '../reader/settings';
+	import { deleteFont, listFonts, uploadFont, type Font } from '../api/fonts';
+	import { fontFaces } from '../reader/fonts';
+	import type { Picture } from '../reader/pictures';
+	import PictureViewer from './PictureViewer.svelte';
+	import TypeSettings from './TypeSettings.svelte';
 	import { clippingDialogOpen } from '../journal/dialogs';
+	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
+	import { screensLeft } from '../reading/screens';
+	import { createReadingTimer } from '../reading/timer';
 	import { ReaderTools } from '../reader/tools.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
+	import NotePopup from './NotePopup.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
 	import ReaderClippings from './ReaderClippings.svelte';
+	import ReturnButton from './ReturnButton.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import { t } from '../i18n/index.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
@@ -62,8 +87,14 @@
 		/** For the annotation export, and the book's language when the file does not say. */
 		workId: number;
 		workLanguage?: string | null;
+		/** The book is an audiobook too: where the two go together is asked for. */
+		withAudio?: boolean;
 		/** Opened from a clipping: go there instead of the saved position. */
 		spot?: Spot | null;
+		/** "Just look" (ADR 0039): nothing is kept until "Keep this place". */
+		look?: boolean;
+		/** "Read from where you stopped listening" was chosen on the book's page. */
+		fromListening?: boolean;
 	}
 
 	let {
@@ -75,8 +106,14 @@
 		fileHint,
 		workId,
 		workLanguage = null,
-		spot = null
+		withAudio = true,
+		spot = null,
+		look = false,
+		fromListening = false
 	}: Props = $props();
+
+	// Before anything can be saved or timed.
+	if (untrack(() => look && !spot)) startLook(untrack(() => itemId));
 
 	let host: HTMLElement | undefined = $state();
 	let engine = $state.raw<EpubEngine | null>(null);
@@ -93,10 +130,19 @@
 	let panel = $state<'none' | 'toc' | 'settings' | 'notes' | 'search'>('none');
 	// 'auto' follows the app's theme (system or the user's own choice), see lib/theme.svelte.ts.
 	const systemDark = $derived(resolvedTheme() === 'dark');
-	let settings = $state<ReaderSettings>(
-		loadSettings(typeof localStorage === 'undefined' ? null : localStorage)
+	const storage = browserStorage();
+	// The general settings, and this book's own ("Only for this book"), which then wins for type.
+	let general = $state<ReaderSettings>(loadSettings(storage));
+	let own = $state<BookSettings | null>(
+		loadBookSettings(
+			storage,
+			untrack(() => workId)
+		)
 	);
+	const settings = $derived<ReaderSettings>({ ...general, ...own });
 	let conflict = $state<ProgressInfo | null>(null);
+	/** Where listening got to, offered until it is answered or a page is turned (ADR 0040). */
+	let inStep = $state.raw<ReadingOffer | null>(null);
 	// Positions are not saved until the saved one has been restored (opening must not overwrite it).
 	let tracking = false;
 
@@ -139,12 +185,111 @@
 		void tools.toggleBookmark(bookmarksHere, () => engine?.pagePosition() ?? null);
 	}
 
+	/** The page on screen, to come back to. */
+	let here: Relocation | null = null;
+
+	// --- time spent reading and time left (ADR 0039) ---
+	const timer = createReadingTimer(
+		untrack(() => itemId),
+		'epub',
+		() => (paces += 1)
+	);
+	const withTimeLeft = showTimeLeft(browserStorage());
+	/** Grows with every page time learned. */
+	let paces = $state(0);
+	let pagesLeft = $state.raw<{ chapter: number | null; book: number | null } | null>(null);
+	/** The last full screen's share of the book. */
+	let typical: number | null = null;
+	/** The page being left was turned, not jumped from. */
+	let turning = false;
+	let speaking = false;
+	const left = $derived.by(() => {
+		void paces;
+		if (!withTimeLeft || !pagesLeft) return null;
+		return timeLeft(pace(browserStorage(), 'epub'), pagesLeft.chapter, pagesLeft.book);
+	});
+
+	function timePage(r: Relocation, turned: boolean) {
+		const s = r.screen;
+		timer.page(
+			{
+				id: placeOf(r).toString(),
+				words: r.words,
+				window: r.scrolled && s ? [s.from, s.to] : undefined
+			},
+			turned
+		);
+	}
+
+	function onSpeaking(on: boolean) {
+		speaking = on;
+		timer.speaking(on);
+	}
+
+	// A visit is not timed, and what is on screen when it ends counts again.
+	$effect(() => {
+		void visiting(itemId);
+		untrack(() => here && timePage(here, false));
+	});
+
+	const START: RestoreTarget = { kind: 'fraction', fraction: 0 };
+
 	/** The reader chose to go somewhere. */
 	async function goThere(move: () => Promise<void> | undefined) {
 		tools.close();
+		note = null;
 		tracking = true;
+		follower?.letGo();
 		await move();
 		aloudBar?.moved();
+	}
+
+	/** Where the reader was before a jump. */
+	const back = new ReturnPoint<Relocation>();
+	const placeOf = (r: Relocation) => r.cfi ?? r.fraction;
+
+	/** Go somewhere else in the book (contents, link, slider, search, highlight), with a way back. */
+	async function jump(move: () => Promise<void> | undefined) {
+		const from = here;
+		// While visiting a clipping the way back is there already, to the saved place.
+		const looking = visiting(itemId);
+		await goThere(move);
+		if (from && here && !looking && placeOf(here) !== placeOf(from)) back.jumped(from);
+	}
+
+	async function goBackToPlace() {
+		const place = back.take();
+		if (!place) return;
+		await goThere(() => engine?.restore(restoreTarget(positionOf(place)) ?? START));
+	}
+
+	/** A page was turned since the book was opened. */
+	let turned = false;
+
+	/** The note of the link that was pressed, open next to it. */
+	let note = $state.raw<{ text: string; hidden: boolean; link: BookLink } | null>(null);
+	let pressed: BookLink | null = null;
+
+	async function followLink(link: BookLink) {
+		pressed = link;
+		const found = await link.note;
+		if (pressed !== link) return; // another one was pressed meanwhile
+		tools.close();
+		if (found) note = { ...found, link };
+		else await jump(() => engine?.goToHref(link.href));
+	}
+
+	function goToNote() {
+		const href = note?.link.href;
+		if (href !== undefined) void jump(() => engine?.goToHref(href));
+	}
+
+	/** Says whether there was one. */
+	function closeNote(): boolean {
+		const was = note;
+		note = null;
+		was?.link.focus();
+		return was !== null;
 	}
 
 	/** On a phone the side panel covers the page: get it out of the way after a jump. */
@@ -156,13 +301,8 @@
 		const locator = parseLocator(a.locator);
 		if (!locator) return;
 		uncover();
-		await goThere(() => engine?.show(locator));
+		await jump(() => engine?.show(locator));
 	}
-
-	/** The page on screen, to come back to. */
-	let here: Relocation | null = null;
-
-	const START: RestoreTarget = { kind: 'fraction', fraction: 0 };
 
 	function positionOf(r: Relocation) {
 		return epubLocator({
@@ -176,6 +316,7 @@
 
 	/** Go back to a saved position without it counting as reading. */
 	async function returnTo(target: RestoreTarget) {
+		follower?.letGo();
 		tools.close();
 		tracking = false;
 		await engine?.restore(target);
@@ -199,7 +340,7 @@
 		const cfi = hit.cfi;
 		if (!cfi) return;
 		uncover();
-		await goThere(() => engine?.show({ href: '', locations: { cfi } }));
+		await jump(() => engine?.show({ href: '', locations: { cfi } }));
 	}
 
 	function openSearch() {
@@ -218,6 +359,7 @@
 			aloud = false;
 			return;
 		}
+		stopListening();
 		tools.close();
 		tracking = true;
 		// Listening from here on is reading on: a visit ends and this place counts.
@@ -230,25 +372,263 @@
 		aloud = true;
 	}
 
+	// --- following the voice (ADR 0040, level 2) ---
+	/** The map, when the book has one with sentences. */
+	let voiceMap = $state.raw<InStep | null>(null);
+	/** Set while "Listen" is on. */
+	let follower = $state.raw<Follower | null>(null);
+	let attached = $state(true);
+	let startingVoice = $state(false);
+	let voiceNote = $state<string | null>(null);
+	const canListen = $derived(voiceMap !== null && phase === 'ready' && !visiting(itemId));
+
+	function voiceChapter(): number | null {
+		const href = engine?.followHref();
+		return voiceMap && href != null ? chapterOf(voiceMap, href) : null;
+	}
+
+	const followView: FollowView = {
+		chapter: voiceChapter,
+		showChapter: async (chapter) => {
+			const href = voiceMap?.chapters[chapter];
+			if (href !== undefined) await engine?.showChapter(href);
+		},
+		page: () => engine?.pageSpan() ?? null,
+		mark: (sentence) => engine?.markSentence(sentence) ?? null,
+		locate: (sentence) => engine?.locateText(sentence) ?? null,
+		reveal: async (offset) => await engine?.revealText(offset)
+	};
+
+	function makeFollower(map: InStep): Follower {
+		const made: Follower = new Follower({
+			view: followView,
+			chapters: map.chapters.length,
+			chapterAt: (seconds) => {
+				const place = placeAt(map, seconds);
+				return place && chapterOf(map, place.href);
+			},
+			load: async (chapter) => {
+				const found = await getSentences(workId, itemId, chapter);
+				return found?.chapters.find((c) => c.chapter === chapter)?.sentences ?? [];
+			},
+			onChange: () => {
+				if (follower !== made) return;
+				attached = made.attached;
+				saveVoice();
+			}
+		});
+		return made;
+	}
+
+	/** The ebook's place is the spoken sentence, saved from the same moment as the audio's. */
+	function saveVoice(): boolean {
+		const spoken = follower?.attached ? follower.spoken : null;
+		if (!spoken?.span || !tracking || voiceChapter() !== spoken.chapter) return false;
+		const place = engine?.placeOf(spoken.span.from);
+		if (!place) return false;
+		// Still there, paused: an old place must not be stamped as new over another device's.
+		if (placeOf(place) !== kept) save(place);
+		return true;
+	}
+
+	function follow(made: Follower) {
+		tools.close();
+		note = null;
+		inStep = null;
+		aloud = false;
+		uncover();
+		tracking = true;
+		attached = true;
+		follower = made;
+		const chapter = voiceChapter();
+		if (chapter !== null) void made.prepare(chapter);
+	}
+
+	function stopListening() {
+		if (!follower) return;
+		saveVoice();
+		follower.stop();
+		follower = null;
+		if (player.itemId === voiceMap?.audio_item_id) pause();
+	}
+
+	/** "Listen": the audiobook from the first sentence on the page. */
+	async function startListening() {
+		const map = voiceMap;
+		if (!map || startingVoice) return;
+		startingVoice = true;
+		voiceNote = null;
+		try {
+			const made = makeFollower(map);
+			const first = await made.first(voiceChapter() ?? 0, engine?.pageSpan()?.from ?? 0);
+			if (!first) {
+				voiceNote = t('web.reader.noVoiceHere');
+				return;
+			}
+			await openAudio(map.audio_item_id, { autoplay: true, from: first.start });
+			if (closed || visiting(itemId) || player.itemId !== map.audio_item_id) return;
+			if (player.status === 'ready') follow(made);
+		} catch (e) {
+			voiceNote = errorMessage(e);
+		} finally {
+			startingVoice = false;
+		}
+	}
+
+	/** Opened while this book's audiobook plays: follow at once. */
+	function useVoice(map: InStep) {
+		if (!followsVoice(session.info) || map.level !== 2) return;
+		voiceMap = map;
+		const audio = map.audio_item_id;
+		if (player.itemId === audio && player.playing && !visiting(audio) && !visiting(itemId)) {
+			follow(makeFollower(map));
+		}
+	}
+
+	// The voice moved, or the player left this book.
+	$effect(() => {
+		const f = follower;
+		if (!f) return;
+		const seconds = player.position;
+		const gone =
+			player.itemId !== voiceMap?.audio_item_id || visiting(player.itemId) || visiting(itemId);
+		untrack(() => {
+			if (gone) {
+				f.stop();
+				follower = null;
+			} else if (player.status === 'ready') void f.update(seconds);
+		});
+		// The browser says where it is four times a second only: a sentence is marked when it starts.
+		const next = gone || !player.playing ? null : f.startAfter(seconds);
+		if (next === null) return;
+		let timer = 0;
+		const arm = (from: number) => {
+			timer = window.setTimeout(
+				() => {
+					const at = positionNow();
+					if (at < next) arm(at);
+					else void f.update(at);
+				},
+				Math.max(10, ((next - from) / player.rate) * 1000)
+			);
+		};
+		arm(seconds);
+		return () => clearTimeout(timer);
+	});
+
+	// A pause: both places are of this moment.
+	$effect(() => {
+		const playing = player.playing;
+		untrack(() => {
+			if (follower && !playing && saveVoice()) void saver?.flush();
+		});
+	});
+
+	// What is heard is counted by the player; it is not reading time too.
+	$effect(() => {
+		const on = follower !== null && player.playing && player.itemId === voiceMap?.audio_item_id;
+		untrack(() => {
+			timer.listening(on);
+			if (!on && here) timePage(here, false);
+		});
+	});
+
 	const colors = $derived(themeColors(settings.theme, systemDark));
 	const shownFraction = $derived(dragFraction ?? fraction);
 	const percentText = $derived(`${Math.round(shownFraction * 100)}%`);
 
 	function update(patch: Partial<ReaderSettings>) {
-		settings = normalizeSettings({ ...settings, ...patch });
+		const next = normalizeSettings({ ...settings, ...patch });
+		if (!own) {
+			general = next;
+			return;
+		}
+		own = bookPart(next);
+		// The theme and the layout are the same for every book.
+		const shared = Object.entries(patch).filter(
+			([k]) => !(BOOK_KEYS as readonly string[]).includes(k)
+		);
+		if (shared.length > 0) general = { ...general, ...Object.fromEntries(shared) };
+	}
+
+	function onlyThisBook(on: boolean) {
+		own = on ? bookPart(settings) : null;
+		saveBookSettings(storage, workId, own);
+	}
+
+	// --- own fonts (ADR 0039) ---
+	const withFonts = session.info?.features?.fonts === true;
+	let fonts = $state.raw<Font[] | null>(null);
+	let fontError = $state<string | null>(null);
+	let fontBusy = $state(false);
+
+	// The list is for the settings only: the chosen font is loaded by its address.
+	$effect(() => {
+		if (!withFonts || panel !== 'settings' || untrack(() => fonts)) return;
+		listFonts().then(
+			(list) => (fonts = list),
+			() => {}
+		);
+	});
+
+	async function changeFonts(change: () => Promise<void>) {
+		if (fontBusy) return;
+		fontBusy = true;
+		fontError = null;
+		try {
+			await change();
+			fonts = await listFonts();
+		} catch (e) {
+			fontError = errorMessage(e);
+		} finally {
+			fontBusy = false;
+		}
+	}
+
+	const addFont = (file: File) =>
+		changeFonts(async () => {
+			const added = await uploadFont(file);
+			update({ font: `own:${added.id}` });
+		});
+
+	const removeFont = (font: Font) =>
+		changeFonts(async () => {
+			await deleteFont(font.id);
+			if (settings.font === `own:${font.id}`) update({ font: 'book' });
+		});
+
+	const faces = (s: ReaderSettings) => fontFaces(s.font, window.location.origin);
+
+	// --- a picture of the book, large ---
+	let picture = $state.raw<(Picture & { keyboard: boolean }) | null>(null);
+
+	function closePicture() {
+		const was = picture;
+		picture = null;
+		if (was?.keyboard) (was.element as HTMLElement).focus?.({ preventScroll: true });
 	}
 
 	$effect(() => {
 		const snapshot = $state.snapshot(settings);
 		const dark = systemDark;
-		saveSettings(typeof localStorage === 'undefined' ? null : localStorage, snapshot);
+		saveSettings(storage, $state.snapshot(general));
+		if (own)
+			saveBookSettings(
+				storage,
+				untrack(() => workId),
+				$state.snapshot(own)
+			);
 		// The engine reports the new layout from inside `apply`: what that handler reads and writes
 		// must not become this effect's business, or it runs itself without end.
-		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark));
+		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark, faces(snapshot)));
 	});
+
+	/** The place last saved. */
+	let kept: string | number | null = null;
 
 	/** Ignored while visiting a clipping (progressSaver.ts). */
 	function save(r: Relocation) {
+		if (!visiting(itemId)) kept = placeOf(r);
 		saver?.save({
 			locator: positionOf(r),
 			percent: percentOf(r.fraction),
@@ -261,14 +641,38 @@
 		fraction = r.fraction;
 		tocHref = r.tocHref;
 		where = r.tocLabel ?? '';
+		// The same page again (foliate reports it when a link gets the focus) is no news to save.
+		const same = here !== null && placeOf(here) === placeOf(r);
 		here = r;
-		if (!tracking) return;
+		if (r.screen?.full) typical = r.screen.to - r.screen.from;
+		pagesLeft = r.screen ? screensLeft(r.screen, typical) : null;
+		timePage(r, r.turned === true || turning || speaking);
+		if (!tracking || same) return;
+		voiceNote = null;
 		// A swipe or a scroll: the user reads on from where they are.
-		if (r.turned) endVisit(itemId);
-		save(r);
+		if (r.turned) {
+			turned = true;
+			inStep = null;
+			endVisit(itemId);
+			back.turned();
+			note = null;
+			follower?.letGo();
+		}
+		// While the pages go with the voice, the place is the sentence, not the top of the page.
+		if (!saveVoice()) save(r);
+		if (!r.turned) void follower?.relocated();
+	}
+
+	/** "Keep this place" after "Just look". */
+	function keepHere() {
+		tracking = true;
+		if (here) save(here);
+		void saver?.flush();
 	}
 
 	async function act(action: PageAction) {
+		// With a note open the page behind it stays: a tap (or key) only closes the note.
+		if (closeNote()) return;
 		if (action === 'toggle-chrome') {
 			// A tap with a popup open only closes it.
 			if (tools.close()) return;
@@ -281,23 +685,32 @@
 
 	/** A page turn of the user ends a visit, when the page really changed. */
 	async function turn(direction: 1 | -1) {
-		const from = here?.cfi ?? here?.fraction;
-		await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
-		if (visiting(itemId) && here && (here.cfi ?? here.fraction) !== from) {
+		const from = here && placeOf(here);
+		turned = true;
+		inStep = null;
+		turning = true;
+		try {
+			await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
+		} finally {
+			turning = false;
+		}
+		if (!here || placeOf(here) === from) return;
+		back.turned();
+		if (visiting(itemId)) {
 			endVisit(itemId);
 			save(here);
 		}
 	}
 
 	function escape() {
-		if (tools.close()) return;
+		if (closeNote() || tools.close()) return;
 		if (panel === 'search') closeSearch();
 		else panel = 'none';
 	}
 
 	function onKeydown(event: KeyboardEvent) {
-		// A clipping dialog has its own keys, wherever the focus fell.
-		if (clippingDialogOpen()) return;
+		// A clipping dialog has its own keys, wherever the focus fell; so has the picture.
+		if (clippingDialogOpen() || picture) return;
 		const target = event.target as HTMLElement | null;
 		if (event.key === 'Escape') return escape();
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
@@ -318,13 +731,52 @@
 
 	async function goToToc(item: TocItem) {
 		panel = 'none';
-		await goThere(() => engine?.goToHref(item.href));
+		await jump(() => engine?.goToHref(item.href));
+	}
+
+	/** `asked`: "Read from where you stopped listening" was chosen, so nobody is asked again. */
+	async function offerInStep(map: InStep, asked: boolean) {
+		const audio = await otherProgress(map, itemId);
+		// A page turned while this was on its way: the reader is reading.
+		if (audio === undefined || turned || visiting(itemId)) return;
+		const now = here && here.progression !== null ? here : null;
+		const offer = readingOffer(
+			map,
+			now && { href: now.href, progression: now.progression ?? 0 },
+			initial,
+			audio
+		);
+		if (!offer) return;
+		if (asked) await goInStep(offer);
+		else if (!declined(itemId, offer)) inStep = offer;
+	}
+
+	/** The book and its audiobook in step: the offer of the other place, and "Listen". */
+	async function openInStep() {
+		if (!withAudio) return;
+		const map = await loadMap(workId, itemId);
+		if (closed || !map || map.ebook_item_id !== itemId) return;
+		await offerInStep(map, fromListening);
+		if (!closed) useVoice(map);
+	}
+
+	async function goInStep(offer: ReadingOffer) {
+		inStep = null;
+		await jump(() => engine?.restore({ kind: 'href', ...offer.place }));
+	}
+
+	function stayHere(offer: ReadingOffer) {
+		decline(itemId, offer);
+		inStep = null;
 	}
 
 	async function jumpToConflict() {
 		const current = conflict;
 		conflict = null;
+		// They went to another place: what was compared with the old one is moot.
+		inStep = null;
 		if (!current) return;
+		follower?.letGo();
 		tools.close();
 		tracking = false;
 		await engine?.restore(restoreTarget(parseLocator(current.locator)));
@@ -341,14 +793,37 @@
 		instance.onRelocate(onRelocate);
 		instance.onAction((a) => void act(a));
 		instance.onCommand((c) => (c === 'escape' ? escape() : openSearch()));
-		instance.onSelection((s) => tools.select(s));
-		instance.onMarkClick((id, rect) => tools.openMark(id, rect));
+		instance.onSelection((s) => {
+			if (s) note = null;
+			tools.select(s);
+		});
+		instance.onMarkClick((id, rect) => {
+			if (!closeNote()) tools.openMark(id, rect);
+		});
+		instance.onLink((link) => void followLink(link));
+		instance.onPicture((found, keyboard) => {
+			// With a note or a popup open a tap only closes it.
+			if (closeNote() || tools.close()) return;
+			picture = { ...found, keyboard };
+		});
+
+		instance.onTextTap((offset) => {
+			const chapter = voiceChapter();
+			const found = chapter === null ? null : follower?.sentenceIn(chapter, offset);
+			// The spoken one, and anything that is no sentence, show and hide the bars as always.
+			if (!follower || !found || found === follower.spoken?.sentence) return false;
+			if (closeNote() || tools.close()) return true;
+			seek(found.start);
+			void follower.back(player.position);
+			return true;
+		});
 
 		void (async () => {
 			try {
 				if (!host) return;
-				book = await instance.open(fileUrl, host, fileHint);
-				instance.apply($state.snapshot(settings), systemDark);
+				book = await instance.open(fileUrl, host, fileHint, workLanguage);
+				const first = $state.snapshot(settings);
+				instance.apply(first, systemDark, faces(first));
 				phase = 'ready';
 				const target = initial ? restoreTarget(parseLocator(initial.locator)) : null;
 				await instance.restore(target);
@@ -359,18 +834,30 @@
 					await instance.show(spot.locator);
 				}
 				// Late relocations from the restore itself must not count as reading.
-				setTimeout(() => (tracking = true), 400);
+				setTimeout(() => {
+					tracking = true;
+					if (!spot) void openInStep();
+				}, 400);
 			} catch (e) {
+				if (closed) return;
 				failure = errorMessage(e);
 				phase = 'error';
 			}
 		})();
 	});
 
+	let closed = false;
+
 	onDestroy(() => {
+		closed = true;
+		// The audiobook plays on.
+		saveVoice();
+		follower?.stop();
+		follower = null;
 		tools.dispose();
 		saver?.dispose();
-		endVisit(itemId);
+		timer.dispose();
+		leaveItem(itemId);
 		engine?.destroy();
 	});
 </script>
@@ -434,6 +921,22 @@
 				</svg>
 			</button>
 		{/if}
+		{#if canListen || follower}
+			<button
+				class="btn icon"
+				aria-pressed={follower !== null}
+				aria-label={t('common.listen')}
+				title={t('common.listen')}
+				disabled={startingVoice}
+				onclick={() => (follower ? stopListening() : void startListening())}
+				data-testid="listen-toggle"
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+					<path d="M4 17v-5a8 8 0 0 1 16 0v5" fill="none" />
+					<path d="M4 14h3v6H4zM17 14h3v6h-3z" fill="none" />
+				</svg>
+			</button>
+		{/if}
 		{#if tools.enabled}
 			<button
 				class="btn"
@@ -463,10 +966,40 @@
 	<div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight}>
 		<div class="host" bind:this={host}></div>
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
-		<div class="visit-slot"><VisitBanner {itemId} /></div>
+		{#if note}
+			<NotePopup
+				text={note.text}
+				rect={note.link.rect}
+				width={stageWidth}
+				height={stageHeight}
+				language={engine?.language() ?? workLanguage}
+				ongo={note.hidden ? undefined : goToNote}
+				onclose={closeNote}
+			/>
+		{/if}
+		<div class="visit-slot">
+			<VisitBanner {itemId} onkeep={keepHere} />
+			{#if follower && !attached}
+				<button
+					class="btn small to-voice"
+					onclick={() => void follower?.back(player.position)}
+					data-testid="back-to-voice"
+				>
+					{t('web.reader.backToVoice')}
+				</button>
+			{/if}
+			{#if back.place && back.fresh && !chrome && !visiting(itemId)}
+				<ReturnButton place="" floating onclick={() => void goBackToPlace()} />
+			{/if}
+		</div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
+		{:else if voiceNote}
+			<p class="toast" role="status">{voiceNote}</p>
 		{/if}
+		<p class="visually-hidden" role="status">
+			{follower ? t(attached ? 'web.reader.following' : 'web.reader.notFollowing') : ''}
+		</p>
 
 		{#if phase === 'loading'}
 			<p class="center" role="status">{t('reader.opening')}</p>
@@ -485,6 +1018,15 @@
 				<button class="btn small secondary" onclick={() => (conflict = null)}>
 					{t('reader.stayHere')}
 				</button>
+			</div>
+		{:else if inStep && !visiting(itemId)}
+			<div class="in-step">
+				<InStepBanner
+					other="listened"
+					title={inStep.title}
+					ongo={() => inStep && void goInStep(inStep)}
+					onstay={() => inStep && stayHere(inStep)}
+				/>
 			</div>
 		{/if}
 
@@ -613,6 +1155,17 @@
 						{/each}
 					</div>
 				</div>
+				<TypeSettings
+					{settings}
+					onlyThisBook={own !== null}
+					{fonts}
+					error={fontError}
+					busy={fontBusy}
+					onupdate={update}
+					onbook={onlyThisBook}
+					onupload={(file) => void addFont(file)}
+					ondelete={(font) => void removeFont(font)}
+				/>
 				{#if book?.fixedLayout}
 					<p class="muted">{t('web.reader.fixedLayout')}</p>
 				{/if}
@@ -620,17 +1173,28 @@
 		{/if}
 	</div>
 
+	{#if picture}
+		<PictureViewer src={picture.src} alt={picture.alt} onclose={closePicture} />
+	{/if}
+
 	{#if aloud && speech}
 		<ReadAloudBar
 			bind:this={aloudBar}
 			source={speech}
 			language={engine?.language() ?? workLanguage}
 			onclose={() => (aloud = false)}
+			onspeaking={onSpeaking}
 		/>
 	{/if}
 
 	<footer class="bar bottom" hidden={!chrome}>
 		<span class="where" title={where}>{where}</span>
+		{#if back.place && !visiting(itemId)}
+			<ReturnButton
+				place={`${Math.round(back.place.fraction * 100)}%`}
+				onclick={() => void goBackToPlace()}
+			/>
+		{/if}
 		<input
 			type="range"
 			aria-label={t('reader.positionInBook')}
@@ -644,10 +1208,11 @@
 			onchange={async (e) => {
 				const value = Number((e.currentTarget as HTMLInputElement).value) / 1000;
 				dragFraction = null;
-				await goThere(() => engine?.goToFraction(value));
+				await jump(() => engine?.goToFraction(value));
 			}}
 		/>
 		<span class="pct" aria-live="off">{percentText}</span>
+		{#if left}<span class="time-left" data-testid="time-left">{left}</span>{/if}
 	</footer>
 </div>
 
@@ -757,6 +1322,13 @@
 		pointer-events: none;
 	}
 
+	.to-voice {
+		display: block;
+		margin: 0 auto 0.5rem;
+		pointer-events: auto;
+		box-shadow: var(--shadow-lg);
+	}
+
 	.center {
 		position: absolute;
 		inset: 0;
@@ -786,6 +1358,13 @@
 		color: var(--text);
 		border: 1px solid var(--border);
 		box-shadow: var(--shadow-lg);
+		z-index: 3;
+	}
+
+	.in-step {
+		position: absolute;
+		inset: auto 0 1rem;
+		pointer-events: none;
 		z-index: 3;
 	}
 
@@ -893,6 +1472,17 @@
 		flex: 1;
 		min-width: 0;
 		accent-color: var(--reader-link);
+	}
+
+	.bar.bottom {
+		flex-wrap: wrap;
+	}
+
+	.time-left {
+		flex-basis: 100%;
+		text-align: center;
+		font-size: 0.75rem;
+		opacity: 0.8;
 	}
 
 	.pct {

@@ -46,6 +46,8 @@ sealed interface SyncResult {
  * - `resync: true` (an admin changed what this user may see): everything cached from the server is dropped (works,
  *   folders, hidden, bookmarks, reads, reviews, positions, the cursors) and fetched again from the start;
  *   [afterResync] then checks that the downloaded items are still allowed (a 404 removes them). The outbox stays.
+ * - `restored` (the server's database is an older copy, ADR 0038): the same, but what only this phone has is kept first
+ *   ([LostChanges]), and nothing stays under an id that may be another book's.
  */
 class SyncRepository(
     private val api: MoreaderApi,
@@ -63,6 +65,14 @@ class SyncRepository(
     private val settings: AccountSettingsRepository? = null,
     /** Whether the login this is for is still signed in: an answer that comes after it ended is not stored. */
     private val current: () -> Boolean = { true },
+    /** What a server restored from an older copy does not have (ADR 0038); null: it is told nothing. */
+    private val lost: LostChanges? = null,
+    /** Lets go of what this phone has under the ids after `known`; returns the items whose place and marks went along. */
+    private val leaveItemsAfter: suspend (known: Long) -> Set<Long> = { emptySet() },
+    /** The server's revision of the hidden comic pages (ADR 0039 slice 13): downloads take their lists again. */
+    private val onHiddenPages: suspend (Long) -> Unit = {},
+    /** Whether a book with an id after `known` is open: what is read there would be saved under it. */
+    private val isOpenAfter: (known: Long) -> Boolean = { false },
 ) {
     private val personal = db.personal()
     private val mutex = Mutex()
@@ -77,21 +87,32 @@ class SyncRepository(
                 var changes = api.changes(state.changesSince)
                 var resynced = false
                 if (!current()) return@withLock SignedOutMeanwhile
-                if (changes.resync) {
+                val restored = changes.restored.takeIf { lost != null }
+                var kept = emptySet<Long>()
+                if (restored != null) {
+                    // The server takes nothing from here until this is dealt with, and the next sync asks again.
+                    if (isOpenAfter(restored.knownItem)) return@withLock SyncResult.Done(0, resynced = false, waiting)
+                    kept = leaveItemsAfter(restored.knownItem)
+                    // This answer is complete already.
+                    state = SyncStateEntity(serverId, userId, 0, 0, 0)
+                    resynced = true
+                } else if (changes.resync) {
                     // Fetch it all again; a `resync` on that answer is not asked for again (nothing is older than 0).
+                    // What is here stays until it has all arrived: a server that is away in the middle leaves no gap.
                     beforeResync()
-                    wipeServerData()
                     state = SyncStateEntity(serverId, userId, 0, 0, 0)
                     changes = api.changes(0)
                     resynced = true
                 }
                 val progress = api.progressSince(state.progressSince)
                 var rows = 0
-                var kept = true
+                var signedIn = true
                 db.withTransaction {
                     // Asked in here: a sign-out that begins now wipes after this transaction.
-                    kept = current()
-                    if (!kept) return@withTransaction
+                    signedIn = current()
+                    if (!signedIn) return@withTransaction
+                    val aside = restored?.let { lost?.setAside(it, kept) }
+                    if (resynced) wipeServerData()
                     rows += apply(changes)
                     applyLibraries(changes, librariesBefore)
                     // A position that waits to be sent (or for the user's answer) is not replaced behind their back.
@@ -100,6 +121,7 @@ class SyncRepository(
                     for (p in progress.progress) {
                         if ("progress:${p.itemId}" !in unsent && personal.mergeProgress(p.toEntity(serverId))) rows++
                     }
+                    if (aside != null) lost?.compare(aside, progress.progress)
                     personal.upsertSyncState(
                         SyncStateEntity(serverId, userId, changes.serverTime, progress.serverTime, clock()),
                     )
@@ -108,9 +130,11 @@ class SyncRepository(
                         personal.purgeTombstones(clock() / 1000 - TOMBSTONE_KEEP_SECONDS)
                     }
                 }
-                if (!kept) return@withLock SignedOutMeanwhile
+                if (!signedIn) return@withLock SignedOutMeanwhile
                 changes.settings?.let { server -> settingsBefore?.let { settings?.receive(server, it) } }
                 if (resynced) afterResync()
+                changes.hiddenPagesRevision?.let { onHiddenPages(it) }
+                lost?.deliver()
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {
                 throw e

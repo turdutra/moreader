@@ -1,10 +1,17 @@
 package app.moreader.ui.reader
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.audio.PlaybackPort
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.instep.InStepPlace
+import app.moreader.data.instep.InStepPort
+import app.moreader.data.instep.VoiceSource
 import app.moreader.data.model.ItemKind
+import app.moreader.data.reading.ReadingTimer
+import app.moreader.data.reading.TrackedPage
 import app.moreader.data.repo.ArrivingBook
 import app.moreader.data.repo.BookChangedException
 import app.moreader.data.repo.BookRepository
@@ -16,28 +23,46 @@ import app.moreader.data.repo.SaveOutcome
 import app.moreader.data.repo.toBookFormat
 import app.moreader.data.repo.toLoadError
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.InStepQuestion
 import app.moreader.feature.reader.NewerPosition
 import app.moreader.feature.reader.ProgressSaver
+import app.moreader.feature.reader.ReaderPage
+import app.moreader.feature.reader.VoiceFollow
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.feature.reader.prefs.ScopedPrefs
 import app.moreader.feature.reader.readium.EpubAhead
+import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.marks.mark
 import app.moreader.marks.timed
+import app.moreader.ui.common.TimeLeft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+
+/** In a reader's [SavedStateHandle]: "Keep this place" was chosen, so it is a normal reading. */
+internal const val PLACE_KEPT = "place-kept"
+
+/** In a reader's [SavedStateHandle]: the visit to a clipping is over, so the book opens where it was read to. */
+internal const val VISIT_OVER = "visit-over"
 
 sealed interface ReaderLoad {
     /** [fraction] of the download, or null while the size is not known yet. */
@@ -83,9 +108,42 @@ class ReaderViewModel(
      */
     private val visit: (suspend () -> BookPosition?)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Times what is read (ADR 0039); null where nothing is counted. */
+    private val reading: ReadingTimer? = null,
+    /** Read aloud counts as reading while it speaks. */
+    aloud: Flow<ReadAloudState>? = null,
+    /** The audiobook's place (ADR 0040); null where there is none to ask. */
+    private val inStep: InStepPort? = null,
+    /**
+     * "Just look" (ADR 0039): the book opens at the saved place or the beginning and nothing of it is kept, until
+     * [keepPlace] makes it a normal reading.
+     */
+    look: Boolean = false,
+    /** "Listen" (ADR 0040, level 2): the sentences, and the audiobook's player. Null where there is neither. */
+    voiceSource: VoiceSource? = null,
+    player: PlaybackPort? = null,
+    /** What outlives the process: how the book was opened ([look], [visit]) is asked again when Android made the screen anew. */
+    private val handle: SavedStateHandle? = null,
 ) : ViewModel() {
+    private val _looking = MutableStateFlow(look && handle?.get<Boolean>(PLACE_KEPT) != true)
+    val looking: StateFlow<Boolean> = _looking.asStateFlow()
+
+    /** "Only for this book" (ADR 0039): which settings are this book's is kept on the phone under this name. */
+    private val book = repository.bookKey(itemId)
+
+    private val _inStepQuestion = MutableStateFlow<InStepQuestion?>(null)
+
+    /** The audiobook was used later and is somewhere else: the reader asks whether to go there. */
+    val inStepQuestion: StateFlow<InStepQuestion?> = _inStepQuestion.asStateFlow()
+
+    private var inStepSeconds = 0.0
+
+    private val page = MutableStateFlow<ReaderPage?>(null)
+    private var speaking = false
+    private var listening = false
+
     private var visiting = false
-    private var visited = false
+    private var visited = handle?.get<Boolean>(VISIT_OVER) == true
 
     /** While visiting: a position reported before this time is the user's own turn. */
     private var turningUntil = 0L
@@ -111,8 +169,18 @@ class ReaderViewModel(
     /** A position from another device that is further along: the reader asks whether to jump. */
     val newer: StateFlow<NewerPosition?> = _newer.asStateFlow()
 
+    private val scoped =
+        prefsStore.scoped.stateIn(viewModelScope, SharingStarted.Eagerly, ScopedPrefs())
+
     val prefs: StateFlow<ReaderPrefs> =
-        prefsStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderPrefs())
+        scoped.map { it.of(book) }.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderPrefs())
+
+    val onlyThisBook: StateFlow<Boolean> =
+        scoped.map { it.hasOwn(book) }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setOnlyThisBook(own: Boolean) {
+        viewModelScope.launch { prefsStore.setOwn(book, own) }
+    }
 
     /** What the user's own position is, kept for "stay here" after a newer one was offered. */
     private var mine: BookPosition? = null
@@ -120,14 +188,96 @@ class ReaderViewModel(
     /** The user read somewhere in this sitting: only that may be sent over another device's place. */
     private var read = false
     private var offered: ProgressInfoDto? = null
+
     private var dismissed = false
     private var format: BookFormat? = null
+
+    private var follower: VoiceFollower? = null
+
+    /** "Listen" for this book: only an EPUB has it. */
+    val voice: VoiceFollow?
+        get() = follower
 
     private val saver =
         ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> taken(position, repository.keep(itemId, position)) }
 
+    /** What is left to read, once the pace of enough pages is known and unless switched off. */
+    val timeLeft: StateFlow<TimeLeft?> =
+        combine(page, reading?.perPage ?: flowOf(null), prefs) { shown, perPage, prefs ->
+            if (shown == null || perPage == null || !prefs.showTimeLeft) {
+                null
+            } else {
+                TimeLeft(shown.chapterLeft?.times(perPage), shown.bookLeft?.times(perPage))
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     init {
+        if (voiceSource != null && player != null && kind == ItemKind.Epub) {
+            follower = VoiceFollower(itemId, viewModelScope, voiceSource, player, ::followed, ::afterThePage)
+            follower?.let(::watchVoice)
+        }
         open()
+        if (reading != null && aloud != null) {
+            viewModelScope.launch {
+                combine(load, aloud) { loaded, state ->
+                    loaded is ReaderLoad.Ready && state.bookKey == loaded.book.file.path && state.speech.playing
+                }.distinctUntilChanged().collect {
+                    speaking = it
+                    if (!_looking.value) reading.speaking(viewModelScope, it)
+                }
+            }
+        }
+    }
+
+    /** Listening from the page: one question less, and listening time is not also reading time. */
+    private fun watchVoice(voice: VoiceFollower) {
+        viewModelScope.launch {
+            voice.state
+                .map { it.on }
+                .distinctUntilChanged()
+                .collect { if (it) _inStepQuestion.value = null }
+        }
+        viewModelScope.launch {
+            voice.state.map { it.on && it.playing }.distinctUntilChanged().collect {
+                listening = it
+                if (it) reading?.leave()
+            }
+        }
+    }
+
+    /** "Listen" is there for a book that is really being read: not while just looking or on a visit. */
+    private fun allowVoice() {
+        follower?.allow(load.value is ReaderLoad.Ready && !_looking.value && !visiting)
+    }
+
+    /** The voice reached a sentence: the page is there, and so is the reading. */
+    private fun followed(position: BookPosition) {
+        if (_looking.value || visiting) return
+        shown = position
+        mine = position
+        moved = true
+        read = true
+        saver.report(position)
+    }
+
+    /** A screen of the book is shown: it is timed, unless it is a visit to a clipping. */
+    fun onPage(shown: ReaderPage) {
+        page.value = shown
+        val timer = reading ?: return
+        if (_looking.value || listening) return
+        if (visiting && clock() >= turningUntil) {
+            timer.leave()
+        } else {
+            timer.page(viewModelScope, TrackedPage(shown.key, shown.words, window = shown.window), shown.turned || speaking)
+        }
+    }
+
+    fun readingHidden() {
+        reading?.hide()
+    }
+
+    fun readingShown() {
+        if (!_looking.value) reading?.show(viewModelScope)
     }
 
     fun retry() {
@@ -162,15 +312,21 @@ class ReaderViewModel(
                 val spot = if (visited) null else visit?.invoke()
                 visiting = spot != null
                 val (book, asked) = if (here != null) here to null else fetch(format, spot)
-                val row = timed({ "book.begin" }) { repository.startReading(itemId) }
+                val row = if (_looking.value) null else timed({ "book.begin" }) { repository.startReading(itemId) }
                 val saved =
                     if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
                 opened = saved
                 if (visiting) _returnTo.value = saved
                 mark { "book.ready item=$itemId local=${here != null} bytes=${book.file.length()}" }
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
+                allowVoice()
                 book.arriving?.let(::watchArrival)
-                watchServer(book, row, saved)
+                if (_looking.value) {
+                    this@ReaderViewModel.format = book.format
+                } else {
+                    watchServer(book, row, saved)
+                    if (spot == null && book.format == BookFormat.Epub) offerInStep(saved)
+                }
                 if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }
             } catch (e: CancellationException) {
                 throw e
@@ -248,6 +404,50 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * What the page on screen does not need waits for it: the map of a whole book is some hundred KB, and the book's first
+     * chapter comes over the same line (ADR 0035). Not for ever: the page may be slow.
+     */
+    private suspend fun afterThePage() {
+        withTimeoutOrNull(PAGE_FIRST_MS) { page.first { it != null } }
+    }
+
+    /** "You listened on, to about here", asked of the audiobook's place. */
+    private fun offerInStep(saved: BookPosition?) {
+        val port = inStep ?: return
+        viewModelScope.launch {
+            // Chosen on the book's page: the reader goes there, and the sooner the better.
+            if (!port.isAsked(itemId)) afterThePage()
+            val here = saved?.let { place -> place.progression?.let { InStepPlace(place.href, it) } }
+            val offer = timed({ "instep.offer item=$itemId" }) { port.forReading(itemId, here) } ?: return@launch
+            val place = offer.place ?: return@launch
+            // A page turned while this was on its way: the reader is reading.
+            if (moved || visiting || follower?.state?.value?.on == true) return@launch
+            inStepSeconds = offer.seconds
+            _inStepQuestion.value =
+                InStepQuestion(
+                    BookPosition(place.href, type = BookPosition.EPUB_TYPE, progression = place.progression),
+                    offer.title,
+                    asked = offer.asked,
+                )
+        }
+    }
+
+    /** Going there is reading on; "no" is remembered until the audiobook moves. */
+    fun answerInStep(accept: Boolean) {
+        if (_inStepQuestion.value == null) return
+        _inStepQuestion.value = null
+        if (accept) {
+            moved = true
+        } else {
+            saves.launch { inStep?.decline(itemId, inStepSeconds) }
+        }
+    }
+
+    fun dismissInStep() {
+        _inStepQuestion.value = null
+    }
+
     /** When another device turns out to be further, the reader is asked. */
     private fun watchServer(
         book: LocalBook,
@@ -287,6 +487,9 @@ class ReaderViewModel(
     /** The reader moved: remember it and save it a few seconds after it stops moving. */
     fun onPosition(position: BookPosition) {
         shown = position
+        if (_looking.value) return
+        // While the page goes with the voice, the place is the sentence's ([followed]), not the top of the page.
+        if (follower?.state?.value?.let { it.on && it.following } == true) return
         if (visiting) {
             // The jump itself, a rotation, a change of font size: not the user's place.
             if (clock() >= turningUntil) return
@@ -310,7 +513,7 @@ class ReaderViewModel(
 
     /** Read aloud was started: deliberate reading, from what is on screen. */
     fun readHere() {
-        if (!visiting) return
+        if (!visiting || _looking.value) return
         endVisit()
         shown?.let {
             mine = it
@@ -325,13 +528,34 @@ class ReaderViewModel(
             opened = _returnTo.value
             moved = false
             visited = true
+            handle?.set(VISIT_OVER, true)
         }
         visiting = false
         _returnTo.value = null
+        allowVoice()
     }
 
     /** Where a rebuilt reader opens: where it was, else where the book was opened. */
     fun resumeAt(start: BookPosition?): BookPosition? = shown ?: start
+
+    /** "Keep this place": from here on it is a normal reading, starting where the book is now. */
+    fun keepPlace() {
+        if (!_looking.value) return
+        _looking.value = false
+        handle?.set(PLACE_KEPT, true)
+        allowVoice()
+        val ready = load.value as? ReaderLoad.Ready ?: return
+        viewModelScope.launch {
+            val row = repository.startReading(itemId)
+            shown?.let {
+                mine = it
+                moved = true
+                read = true
+                saver.report(it)
+            }
+            watchServer(ready.book, row, ready.start)
+        }
+    }
 
     /** The screen paused or closed: save now, and tell the server what it was not told yet. */
     fun flush() {
@@ -343,6 +567,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        reading?.leave()
         leaveArriving()
         (load.value as? ReaderLoad.Ready)?.let { onLeave(it.book.file.path) }
     }
@@ -357,6 +582,9 @@ class ReaderViewModel(
         offered = null
         _newer.value = null
         if (accept) {
+            follower?.letGo()
+            // They went to another place: what was compared with the old one is moot.
+            _inStepQuestion.value = null
             // The reader jumps to it; its own position reports then save as usual.
             saver.cancel()
             val position = format?.let { usable(theirs) }
@@ -415,6 +643,9 @@ class ReaderViewModel(
     private companion object {
         /** How long after a gesture the position it leads to may arrive. */
         const val TURN_MS = 3_000L
+
+        /** How long what can wait does wait for the first page, as in a comic. */
+        const val PAGE_FIRST_MS = 3_000L
     }
 
     private fun sameSpot(

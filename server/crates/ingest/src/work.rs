@@ -179,6 +179,9 @@ pub(crate) fn describe(item: &ScannedItem) -> Described {
         volume_number: comic.and_then(|c| c.volume),
         chapter_number: comic.and_then(|c| c.chapter),
         reading_direction: comic.and_then(|c| c.reading_direction),
+        volume_end: comic.and_then(|c| c.volume_end),
+        chapter_end: comic.and_then(|c| c.chapter_end),
+        series_count: comic.and_then(|c| c.count).map(i64::from),
         age_rating: first_text(item, |m| m.age_rating.as_ref()).map(|t| clip(t, MAX_TERM)),
         genres: layers(item)
             .find(|m| !m.genres.is_empty())
@@ -223,6 +226,7 @@ mod tests {
             metadata,
             clues: Vec::new(),
             cover: None,
+            page_marks: None,
             companion: Companion::default(),
             needs_review: false,
             review_reasons: Vec::new(),

@@ -19,8 +19,10 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.File
@@ -38,6 +40,9 @@ class ApiException(
     val body: String = "",
 ) : Exception(message) {
     val isUnauthorized get() = status == 401
+
+    /** The server was restored from an older copy and takes nothing from this phone before the next sync (ADR 0038). */
+    val isRestored get() = status == 412
 }
 
 /** The answer to a progress PUT: stored, or refused because the server keeps a newer position. */
@@ -74,6 +79,11 @@ class MoreaderApi(
     private val json: Json = ApiJson,
     /** What is known about reaching the server: while it was just unreachable, reads fail at once. */
     private val reachability: Reachability? = null,
+    /** The `server_time` this login synced from last, 0 for none: every write says it (ADR 0038). */
+    private val synced: suspend () -> Long = { 0 },
+    /** The server refused a write because it was restored from an older copy. */
+    private val onRestored: () -> Unit = {},
+    private val maxAnswerBytes: Long = MAX_ANSWER_BYTES,
 ) {
     /** Also the probe of [Reachability], so it is tried even while other reads fail at once. */
     suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer(), always = true)
@@ -316,10 +326,138 @@ class MoreaderApi(
     suspend fun emptyTrash(): EmptiedTrashDto =
         execute(request(Endpoints.emptyTrash), client.forTransfers()) { decode(it, EmptiedTrashDto.serializer()) }
 
+    /**
+     * The map of a work's ebook and audiobook, of the pair with [itemId] (ADR 0040). [known]: the `ETag` of the one that is
+     * kept here; with an anchor for each sentence a map is some hundred KB, and is not sent again while it is the same.
+     */
+    suspend fun inStep(
+        workId: Long,
+        itemId: Long,
+        known: String? = null,
+    ): InStepAnswer =
+        if (reachability?.failsFast() == true) {
+            throw ServerUnreachableException("The server could not be reached just now")
+        } else {
+            val asked = request(Endpoints.inStep, idArg(workId), mapOf("item" to itemId.toString()))
+            val request = if (known == null) asked else asked.newBuilder().header("If-None-Match", known).build()
+            call(request, client) { response ->
+                response.use {
+                    when (it.code) {
+                        304 -> {
+                            InStepAnswer.Unchanged
+                        }
+
+                        // Most books have no map: the answer is then empty.
+                        204 -> {
+                            InStepAnswer.None
+                        }
+
+                        // No such book any more or not this item's, and what an older server without the route answers.
+                        404 -> {
+                            InStepAnswer.NotFound
+                        }
+
+                        else -> {
+                            if (!it.isSuccessful) throw errorOf(it)
+                            val text = textOf(it)
+                            InStepAnswer.Found(decode(it, InStepDto.serializer(), text), text, it.header("ETag"))
+                        }
+                    }
+                }
+            }
+        }
+
+    /**
+     * The sentences of the pair with [itemId] (ADR 0040, level 2): of one [chapter], or the whole book. Null when there
+     * is no such list.
+     */
+    suspend fun sentences(
+        workId: Long,
+        itemId: Long,
+        chapter: Int? = null,
+    ): SentencesDto? =
+        if (reachability?.failsFast() == true) {
+            throw ServerUnreachableException("The server could not be reached just now")
+        } else {
+            val query = mapOf("item" to itemId.toString()) + listOfNotNull(chapter?.let { "chapter" to it.toString() })
+            try {
+                // The whole list can be a megabyte.
+                val client = if (chapter == null) client.forTransfers() else client
+                execute(request(Endpoints.inStepSentences, idArg(workId), query), client) {
+                    if (it.code == 204) null else decode(it, SentencesDto.serializer())
+                }
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                null
+            }
+        }
+
+    // ---- preparing a book for following the voice (admins) ----
+
+    suspend fun voiceModels(): List<VoiceModelDto> = get(Endpoints.listVoiceModels, ListSerializer(VoiceModelDto.serializer()))
+
+    /** [language] comes from the server's own list, and goes into a path. */
+    private fun languageArg(language: String): Map<String, String> {
+        require(LANGUAGE_CODE.matches(language)) { "not a language code" }
+        return mapOf("language" to language)
+    }
+
+    suspend fun installVoiceModel(language: String) {
+        execute(request(Endpoints.installVoiceModel, languageArg(language), body = "")) { }
+    }
+
+    suspend fun removeVoiceModel(language: String) = sendNoContent(Endpoints.removeVoiceModel, languageArg(language))
+
+    /** Null from a server without the route, and for a book that is gone. */
+    suspend fun alignment(workId: Long): AlignmentDto? =
+        try {
+            get(Endpoints.getAlignment, AlignmentDto.serializer(), pathArgs = idArg(workId))
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+            null
+        }
+
+    suspend fun startAlignment(workId: Long) {
+        execute(request(Endpoints.startAlignment, idArg(workId), body = "")) { }
+    }
+
+    suspend fun acceptAlignment(workId: Long) {
+        execute(request(Endpoints.acceptAlignment, idArg(workId), body = "")) { }
+    }
+
+    suspend fun removeAlignment(workId: Long) = sendNoContent(Endpoints.removeAlignment, idArg(workId))
+
     suspend fun chapters(id: Long): List<ChapterDto> =
         get(Endpoints.listItemChapters, ListSerializer(ChapterDto.serializer()), pathArgs = idArg(id))
 
     suspend fun pages(id: Long): PagesResponseDto = get(Endpoints.listItemPages, PagesResponseDto.serializer(), pathArgs = idArg(id))
+
+    /** Hides page [index] in every comic of the series with the same picture; [dryRun] only says how many. */
+    suspend fun hidePage(
+        itemId: Long,
+        index: Int,
+        dryRun: Boolean = false,
+    ): PageChangeDto =
+        send(
+            Endpoints.hideItemPage,
+            PageChangeDto.serializer(),
+            "{}",
+            pageArgs(itemId, index),
+            query = if (dryRun) mapOf("dry_run" to "true") else emptyMap(),
+        )
+
+    suspend fun showPage(
+        itemId: Long,
+        index: Int,
+    ): PageChangeDto = send(Endpoints.showItemPage, PageChangeDto.serializer(), "{}", pageArgs(itemId, index))
+
+    suspend fun repeatedPages(seriesId: Long): RepeatedPagesDto =
+        get(Endpoints.getRepeatedPages, RepeatedPagesDto.serializer(), pathArgs = idArg(seriesId), patient = true)
+
+    private fun pageArgs(
+        itemId: Long,
+        index: Int,
+    ) = mapOf("id" to itemId.toString(), "index" to index.toString())
 
     /** The saved position of an item, or null when there is none yet. */
     suspend fun progress(id: Long): ProgressInfoDto? =
@@ -363,6 +501,28 @@ class MoreaderApi(
             ListeningInfoDto.serializer(),
             body = json.encodeToString(ListeningRequestDto.serializer(), body),
             pathArgs = idArg(id),
+        )
+
+    /** One chunk of reading time, counted once by its [ReadingRequestDto.clientId]. */
+    suspend fun addReading(
+        id: Long,
+        body: ReadingRequestDto,
+    ): ReadingInfoDto =
+        send(
+            Endpoints.addReading,
+            ReadingInfoDto.serializer(),
+            body = json.encodeToString(ReadingRequestDto.serializer(), body),
+            pathArgs = idArg(id),
+        )
+
+    suspend fun activity(
+        year: Int,
+        tzOffsetMinutes: Int,
+    ): ActivityInfoDto =
+        get(
+            Endpoints.getMyActivity,
+            ActivityInfoDto.serializer(),
+            query = mapOf("year" to year.toString(), "tz_offset_minutes" to tzOffsetMinutes.toString()),
         )
 
     suspend fun series(
@@ -537,6 +697,80 @@ class MoreaderApi(
 
     /** The account's settings (ADR 0025). */
     suspend fun settings(): AccountSettingsDto = get(Endpoints.getMySettings, AccountSettingsDto.serializer())
+
+    // ---- words and fonts (ADR 0039) ----
+
+    suspend fun words(
+        q: String?,
+        known: Boolean?,
+        limit: Int,
+        offset: Int,
+    ): WordPageDto {
+        val query =
+            buildMap {
+                if (!q.isNullOrBlank()) put("q", q)
+                if (known != null) put("known", known.toString())
+                put("limit", limit.toString())
+                put("offset", offset.toString())
+            }
+        return get(Endpoints.listMyWords, WordPageDto.serializer(), query = query)
+    }
+
+    suspend fun createWord(body: CreateWordRequestDto): WordDto =
+        send(Endpoints.createMyWord, WordDto.serializer(), body = json.encodeToString(CreateWordRequestDto.serializer(), body))
+
+    suspend fun updateWord(
+        id: String,
+        known: Boolean,
+    ) = sendNoContent(
+        Endpoints.updateMyWord,
+        pathArgs = idArg(id),
+        body = json.encodeToString(UpdateWordRequestDto.serializer(), UpdateWordRequestDto(known)),
+    )
+
+    suspend fun deleteWord(id: String) = sendNoContent(Endpoints.deleteMyWord, pathArgs = idArg(id))
+
+    /** [format] is `csv` or `anki`. */
+    suspend fun exportWords(
+        format: String,
+        destination: File,
+    ) {
+        val path = resolveOnBase(baseUrl, Endpoints.exportMyWords.path, mapOf("format" to format))
+        downloadUrl(path, destination, null, MAX_EXPORT_BYTES) { _, _ -> }
+    }
+
+    suspend fun fonts(): List<FontDto> = get(Endpoints.listMyFonts, ListSerializer(FontDto.serializer()))
+
+    /** A multipart upload of [file] as the field `file`, under [name]. */
+    suspend fun uploadFont(
+        file: File,
+        name: String,
+    ): FontDto {
+        val body =
+            MultipartBody
+                .Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("file", name, file.asRequestBody("application/octet-stream".toMediaType()))
+                .build()
+        val request =
+            Request
+                .Builder()
+                .url(resolveOnBase(baseUrl, Endpoints.uploadMyFont.path))
+                .header("Accept", "application/json")
+                .post(body)
+                .build()
+        return execute(request, client.forTransfers()) { decode(it, FontDto.serializer()) }
+    }
+
+    suspend fun deleteFont(id: Long) = sendNoContent(Endpoints.deleteMyFont, pathArgs = idArg(id))
+
+    suspend fun downloadFont(
+        id: Long,
+        destination: File,
+        maxBytes: Long,
+    ) {
+        download(Endpoints.getMyFontFile.path.replace("{id}", id.toString()), destination, null, maxBytes) { _, _ -> }
+    }
 
     // ---- the user's own data (what the outbox sends) ----
 
@@ -854,6 +1088,42 @@ class MoreaderApi(
         downloadUrl(path, destination, null, MAX_EXPORT_BYTES) { _, _ -> }
     }
 
+    // ---- import of a reading history (ADR 0039) ----
+
+    /** What importing [file] would do. */
+    suspend fun previewImport(
+        file: ByteArray,
+        options: Map<String, String>,
+    ): ImportPreviewDto = upload(Endpoints.previewImport, ImportPreviewDto.serializer(), file, options)
+
+    suspend fun createImport(
+        file: ByteArray,
+        options: Map<String, String>,
+    ): ImportResultDto = upload(Endpoints.createImport, ImportResultDto.serializer(), file, options)
+
+    suspend fun imports(): List<ImportInfoDto> = get(Endpoints.listImports, ListSerializer(ImportInfoDto.serializer()))
+
+    suspend fun undoImport(id: Long): ImportUndoneDto =
+        execute(request(Endpoints.undoImport, idArg(id))) { decode(it, ImportUndoneDto.serializer()) }
+
+    /** A CSV file as the body; the server takes its time over a long one. */
+    private suspend fun <T> upload(
+        endpoint: Endpoint,
+        serializer: kotlinx.serialization.KSerializer<T>,
+        file: ByteArray,
+        query: Map<String, String>,
+    ): T {
+        require(query.keys.all { it in endpoint.query }) { "undeclared query parameter for ${endpoint.operationId}" }
+        val request =
+            Request
+                .Builder()
+                .url(resolveOnBase(baseUrl, endpoint.path, query))
+                .header("Accept", "application/json")
+                .method(endpoint.method, file.toRequestBody(CSV_MEDIA))
+                .build()
+        return execute(request, client.forTransfers()) { decode(it, serializer) }
+    }
+
     private fun idArg(id: String) = mapOf("id" to id)
 
     /** An operation whose answer is `204` (or has no body worth reading). */
@@ -892,7 +1162,9 @@ class MoreaderApi(
         body: String,
         pathArgs: Map<String, String> = emptyMap(),
         patient: Boolean = false,
-    ): T = execute(request(endpoint, pathArgs, body = body), if (patient) client.forTransfers() else client) { decode(it, serializer) }
+        query: Map<String, String> = emptyMap(),
+    ): T =
+        execute(request(endpoint, pathArgs, query, body), if (patient) client.forTransfers() else client) { decode(it, serializer) }
 
     private fun request(
         endpoint: Endpoint,
@@ -915,15 +1187,21 @@ class MoreaderApi(
     private fun <T> decode(
         response: Response,
         serializer: kotlinx.serialization.KSerializer<T>,
-    ): T {
-        val text = response.body.string()
-        return try {
+        text: String = textOf(response),
+    ): T =
+        try {
             json.decodeFromString(serializer, text)
         } catch (e: SerializationException) {
             throw unreadable(response, text, e)
         } catch (e: IllegalArgumentException) {
             throw unreadable(response, text, e)
         }
+
+    /** All of an answer, which has to fit into memory: one without an end would end the app. */
+    private fun textOf(response: Response): String {
+        val source = response.body.source()
+        if (source.request(maxAnswerBytes + 1)) throw BadResponseException("The answer of the server is too long")
+        return response.body.string()
     }
 
     /**
@@ -974,9 +1252,10 @@ class MoreaderApi(
         request: Request,
         callClient: OkHttpClient,
         take: (Response) -> T,
-    ): T =
-        suspendCancellableCoroutine { cont ->
-            val call = callClient.newCall(request)
+    ): T {
+        val sent = if (request.method == "GET") request else dated(request)
+        return suspendCancellableCoroutine { cont ->
+            val call = callClient.newCall(sent)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -997,10 +1276,18 @@ class MoreaderApi(
                 },
             )
         }
+    }
+
+    /** A write names books by ids. A server that has since given them to others must know what it is told is old. */
+    private suspend fun dated(request: Request): Request {
+        val time = synced()
+        return if (time > 0) request.newBuilder().header("moreader-synced", time.toString()).build() else request
+    }
 
     private fun errorOf(response: Response): ApiException {
-        val body = runCatching { response.body.string() }.getOrDefault("")
+        val body = runCatching { textOf(response) }.getOrDefault("")
         val parsed = runCatching { json.decodeFromString(ErrorBodyDto.serializer(), body) }.getOrNull()
+        if (response.code == 412) onRestored()
         return ApiException(
             status = response.code,
             code = parsed?.error,
@@ -1012,12 +1299,16 @@ class MoreaderApi(
 
     private companion object {
         val JSON_MEDIA = "application/json".toMediaType()
+        val CSV_MEDIA = "text/csv".toMediaType()
 
         /** The server resizes to 1..4096 pixels. */
         const val MAX_PAGE_WIDTH = 4096
         const val MAX_ERROR_BODY = 64 * 1024
 
         const val MAX_EXPORT_BYTES = 32L * 1024 * 1024
+
+        /** Far more than the first sync of somebody who marked every page, or the sentences of the longest book. */
+        const val MAX_ANSWER_BYTES = 64L * 1024 * 1024
         const val MAX_DICTIONARY_BYTES = 4L * 1024 * 1024 * 1024
     }
 }
@@ -1027,6 +1318,25 @@ fun isHeaderText(text: String): Boolean = text.isNotEmpty() && text.all { it in 
 
 /** A language as dictionaries are named: `en`, `pt`, `pt-BR`, `zh-Hant`. It goes into a path and a file name. */
 val LANGUAGE_CODE = Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
+
+/** What the server says of the map of an ebook and its audiobook ([MoreaderApi.inStep]). */
+sealed interface InStepAnswer {
+    /** The two cannot be matched, or there is only one of them. */
+    data object None : InStepAnswer
+
+    /** No such book, or the item is not in it. */
+    data object NotFound : InStepAnswer
+
+    /** As the one whose `ETag` was sent. */
+    data object Unchanged : InStepAnswer
+
+    /** [text] is [map] as it came. */
+    class Found(
+        val map: InStepDto,
+        val text: String,
+        val etag: String?,
+    ) : InStepAnswer
+}
 
 /** [etag] is what to send as `If-None-Match` next time. */
 data class FileDownload(

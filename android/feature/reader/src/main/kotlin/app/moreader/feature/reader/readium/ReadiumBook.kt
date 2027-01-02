@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.annotation.StringRes
 import app.moreader.feature.reader.ArrivingFile
 import app.moreader.feature.reader.BookFormat
+import app.moreader.feature.reader.OwnFont
 import app.moreader.feature.reader.R
 import app.moreader.feature.reader.safety.MarkupSanitizer
 import app.moreader.feature.reader.safety.RemoteReferences
@@ -82,6 +83,8 @@ class ReadiumBook internal constructor(
     val format: BookFormat,
     /** Pages of a PDF, reading positions of an EPUB (about 1,024 characters each, like Readium's). */
     val positionCount: Int,
+    /** The fonts served with it. */
+    val ownFonts: List<OwnFont> = emptyList(),
 ) {
     val title: String? get() = publication.metadata.title
 
@@ -144,11 +147,13 @@ class ReadiumBook internal constructor(
             format: BookFormat,
             /** The book is still on its way: [file] is where it will be, and each part of it is waited for. EPUB only. */
             arriving: ArrivingFile? = null,
+            /** The user's own fonts (EPUB): served with the book. */
+            ownFonts: List<OwnFont> = emptyList(),
         ): Try<ReadiumBook, BookOpenError> =
             withContext(Dispatchers.Default) {
                 val opened =
                     try {
-                        parse(context, file, format, arriving)
+                        parse(context, file, format, arriving, ownFonts)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -177,6 +182,7 @@ class ReadiumBook internal constructor(
             file: File,
             format: BookFormat,
             arriving: ArrivingFile?,
+            ownFonts: List<OwnFont>,
         ): Try<ReadiumBook, BookOpenError> {
             require(format == BookFormat.Epub || format == BookFormat.Pdf) { "Readium opens EPUB and PDF only" }
             val zips = arriving?.let { ArrivingArchiveOpener(DefaultArchiveOpener(), it) }
@@ -216,6 +222,7 @@ class ReadiumBook internal constructor(
                                 onCreatePublication = {
                                     if (format == BookFormat.Epub) {
                                         sanitizingContainer(context.getString(R.string.reader_unsafe_section))
+                                        if (ownFonts.isNotEmpty()) container = FontContainer(container, ownFonts)
                                     }
                                 },
                             )
@@ -250,7 +257,7 @@ class ReadiumBook internal constructor(
             }
             var book: ReadiumBook? = null
             try {
-                book = ReadiumBook(publication, format, publication.positions().size)
+                book = ReadiumBook(publication, format, publication.positions().size, ownFonts.filter(OwnFont::isSafe))
             } finally {
                 if (book == null) publication.close()
             }
@@ -266,9 +273,15 @@ class ReadiumBook internal constructor(
             val manifest = this.manifest
             container =
                 TransformingContainer(container) { url: Url, resource: Resource ->
-                    val mediaType = manifest.linkWithHref(url)?.mediaType?.toString()
+                    val link = manifest.linkWithHref(url)
+                    val mediaType = link?.mediaType?.toString()
                     val path = url.path.orEmpty()
-                    val kind = MarkupSanitizer.kindOfMediaType(mediaType) ?: MarkupSanitizer.kindOfPath(path)
+                    // A page of the book is shown in a web view whatever the book says it is.
+                    val page = link != null && link in manifest.readingOrder && mediaType?.startsWith("image/") != true
+                    val kind =
+                        MarkupSanitizer.kindOfMediaType(mediaType)
+                            ?: MarkupSanitizer.kindOfPath(path)
+                            ?: MarkupSanitizer.Kind.Html.takeIf { page }
                     when {
                         kind != null -> sanitizing(resource, kind, note)
                         isScript(mediaType, path) -> emptied(resource)

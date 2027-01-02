@@ -22,6 +22,9 @@ object BookRequestPolicy {
     /** The book file of the open session, `/book/<random>.<ext>`. */
     const val BOOK_PREFIX = "/book/"
 
+    /** The user's own fonts, `/font/<id>.<ext>`. */
+    const val FONT_PREFIX = "/font/"
+
     enum class Verdict {
         Allow,
         Block,
@@ -56,7 +59,9 @@ object BookRequestPolicy {
     }
 
     /** True for a path the loader serves: the page, foliate-js, or the book. */
-    fun isOwnPath(path: String): Boolean = path.startsWith(READER_PREFIX) || path.startsWith(FOLIATE_PREFIX) || path.startsWith(BOOK_PREFIX)
+    fun isOwnPath(path: String): Boolean =
+        path.startsWith(READER_PREFIX) || path.startsWith(FOLIATE_PREFIX) || path.startsWith(BOOK_PREFIX) ||
+            path.startsWith(FONT_PREFIX)
 
     /** What a click on a link or a navigation of the main frame should do. */
     sealed interface Navigation {

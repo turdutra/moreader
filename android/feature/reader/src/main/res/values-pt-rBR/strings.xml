@@ -43,6 +43,11 @@
     <string name="reader_keep_screen_on">Manter a tela ligada</string>
     <string name="reader_fixed_layout_note">Este livro tem layout fixo: tamanho do texto, fontes e margens não se aplicam.</string>
     <string name="reader_pdf_note">Páginas de PDF mantêm a própria aparência. Só a paginação e o ajuste da tela se aplicam.</string>
+    <string name="reader_pdf_new_note">As páginas do PDF mantêm a própria aparência. Elas rolam; um toque no lado esquerdo ou direito muda uma página. Não há modo página por página.</string>
+    <string name="reader_pdf_new">Nova visualização de PDF</string>
+    <string name="reader_pdf_new_gives">Permite selecionar e destacar texto, buscar e ouvir. Rola as páginas em vez de virá-las.</string>
+    <string name="reader_pdf_failed_note">A nova visualização de PDF parou na última vez em que este livro estava aberto, por isso ele agora abre na visualização simples.</string>
+    <string name="reader_pdf_try_again">Tentar a nova visualização de novo</string>
     <string name="reader_external_title">Abrir este link?</string>
     <string name="reader_external_body">O livro quer abrir uma página no seu navegador:\n%1$s</string>
     <string name="reader_external_open">Abrir</string>
@@ -97,6 +102,13 @@
     <string name="reader_speak_next">Próxima frase</string>
     <string name="reader_speak_previous">Frase anterior</string>
     <string name="reader_speak_stop">Parar de ler em voz alta</string>
+    <string name="reader_voice_listen">Ouvir</string>
+    <string name="reader_voice_play">Reproduzir</string>
+    <string name="reader_voice_pause">Pausar</string>
+    <string name="reader_voice_stop">Parar de ouvir</string>
+    <string name="reader_voice_back">Voltar à voz</string>
+    <string name="reader_voice_from_here">Ouvir daqui</string>
+    <string name="reader_voice_failed">Não foi possível tocar o audiolivro daqui.</string>
     <string name="reader_speak_speed">%1$s×</string>
     <string name="reader_speak_voice">Voz</string>
     <string name="reader_speak_voice_default">A padrão do celular</string>
@@ -124,4 +136,22 @@
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
     <string name="reader_return_place">Voltar para onde eu estava</string>
+    <string name="reader_footnote">Nota de rodapé</string>
+    <string name="reader_go_to_note">Ir para a nota</string>
+    <string name="reader_show_time_left">Mostrar o tempo restante</string>
+    <string name="reader_in_step_listened">Você continuou ouvindo até mais ou menos aqui: %1$s.</string>
+    <string name="reader_in_step_listened_plain">Você continuou ouvindo até mais ou menos aqui.</string>
+    <string name="reader_only_this_book">Só para este livro</string>
+    <string name="reader_justified">Justificado</string>
+    <string name="reader_justified_needs_own_styles">Desative os estilos do próprio livro para justificar o texto.</string>
+    <string name="reader_volume_keys">Virar páginas com os botões de volume</string>
+    <string name="reader_font_add">Adicionar fonte…</string>
+    <string name="reader_font_delete">Excluir a fonte %1$s</string>
+    <string name="reader_font_delete_body">Ela é removida da sua conta, em todos os aparelhos.</string>
+    <string name="reader_delete">Excluir</string>
+    <string name="reader_just_looking">Nada é guardado: sua posição, o tempo e o status ficam como estavam.</string>
+    <string name="reader_keep_place">Guardar esta posição</string>
+    <string name="reader_picture">Imagem</string>
+    <string name="reader_picture_failed">Não é possível mostrar esta imagem.</string>
+    <string name="reader_picture_close">Fechar a imagem</string>
 </resources>

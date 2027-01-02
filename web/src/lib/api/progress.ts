@@ -1,6 +1,6 @@
 // Progress, listening sessions, the Continue row, chapters and single items.
 import { t } from '../i18n/index.svelte';
-import { ApiError, CSRF_HEADERS, api, call, toApiError, type Api } from './client';
+import { ApiError, CSRF_HEADERS, api, call, sessionTaken, toApiError, type Api } from './client';
 import type { components } from './schema';
 
 export type ProgressInfo = components['schemas']['ProgressInfo'];
@@ -69,6 +69,7 @@ export function addListening(
  * cannot be awaited usefully, so errors are ignored (the next visit saves again).
  */
 function sendKeepalive(method: 'PUT' | 'POST', path: string, body: unknown): void {
+	if (sessionTaken()) return;
 	try {
 		void fetch(path, {
 			method,
@@ -88,4 +89,20 @@ export function putProgressKeepalive(itemId: number, body: PutProgressRequest): 
 
 export function addListeningKeepalive(itemId: number, body: ListeningRequest): void {
 	sendKeepalive('POST', `/api/v1/items/${itemId}/listening`, body);
+}
+
+export type ReadingRequest = components['schemas']['ReadingRequest'];
+
+export function addReading(
+	itemId: number,
+	body: ReadingRequest,
+	client: Api = api
+): Promise<components['schemas']['ReadingInfo']> {
+	return call(
+		client.POST('/api/v1/items/{id}/reading', { params: { path: { id: itemId } }, body })
+	);
+}
+
+export function addReadingKeepalive(itemId: number, body: ReadingRequest): void {
+	sendKeepalive('POST', `/api/v1/items/${itemId}/reading`, body);
 }

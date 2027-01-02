@@ -74,6 +74,7 @@ object DetailTags {
     const val TITLE = "detail-title"
     const val COVER = "detail-cover"
     const val DESCRIPTION = "detail-description"
+    const val IN_STEP = "detail-in-step"
     const val SERIES = "detail-series"
     const val VOLUME = "detail-volume"
     const val ABOUT = "detail-about"
@@ -87,6 +88,7 @@ object DetailTags {
     const val FILE_DETAILS = "detail-file-details"
     const val OPEN_IN_BROWSER = "detail-open-in-browser"
     const val IDENTIFY = "detail-identify"
+    const val FOLLOW_VOICE = "detail-follow-voice"
     const val DELETE = "detail-delete"
     const val DELETE_CONFIRM = "detail-delete-confirm"
 
@@ -101,6 +103,8 @@ object DetailTags {
     fun read(itemId: Long) = "detail-read-$itemId"
 
     fun format(itemId: Long) = "detail-format-$itemId"
+
+    fun look(itemId: Long) = "detail-look-$itemId"
 }
 
 /** The detail of a work. [onBack] is null in the tablet's detail pane, which has no back button. */
@@ -112,8 +116,12 @@ fun WorkDetailScreen(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onListen: (itemId: Long) -> Unit = {},
+    /** The other format's place was chosen in the Read button's menu: said before the item is opened. */
+    onAskInStep: (itemId: Long) -> Unit = {},
     /** Opens a comic or an ebook in its reader; null hides the Read buttons. */
     onRead: ((WorkItem) -> Unit)? = null,
+    /** "Just look" in the menu of the Read button; null: not offered. */
+    onLook: ((WorkItem) -> Unit)? = null,
     onOpenSeries: (seriesId: Long) -> Unit = {},
     /** Status, rating, review, hide, folders and downloads (ADR 0014/0015); null hides them. */
     personalActions: WorkPersonalActions? = null,
@@ -135,6 +143,8 @@ fun WorkDetailScreen(
     deleteActions: DeleteActions? = null,
     /** Corrects the genres and tags (ADR 0036); null: not offered. */
     onSaveAbout: ((genres: List<String>?, tags: List<String>?, asFound: Boolean) -> Unit)? = null,
+    /** "Follow the voice…" for admins; null: not offered. */
+    onFollowVoice: (() -> Unit)? = null,
 ) {
     // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
     val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
@@ -165,6 +175,7 @@ fun WorkDetailScreen(
                                 offline = state.error == LoadError.Offline,
                                 onRetry = onRetry,
                                 onJournal = onJournal,
+                                onFollowVoice = onFollowVoice,
                             )
                         }
                     },
@@ -243,6 +254,9 @@ fun WorkDetailScreen(
                                     actions = personalActions,
                                     onListen = onListen,
                                     onRead = onRead,
+                                    onLook = onLook,
+                                    inStep = state.inStep,
+                                    onAskInStep = onAskInStep,
                                     openDialog = dialog,
                                     admin = onOpenInBrowser != null,
                                     onOpenFolder = onOpenFolder,

@@ -16,7 +16,7 @@
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::header::{AUTHORIZATION, COOKIE};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, Method};
+use axum::http::{HeaderMap, Method, StatusCode};
 use db::{UserRole, devices, users};
 
 use crate::error::ApiError;
@@ -144,6 +144,11 @@ where
     }
 }
 
+/// The `server_time` the client synced from last, when it says so ([`crate::me::RestoredInfo`]).
+fn synced_from(headers: &HeaderMap) -> Option<i64> {
+    headers.get("moreader-synced")?.to_str().ok()?.parse().ok()
+}
+
 impl<S> FromRequestParts<S> for AuthUser
 where
     S: Send + Sync,
@@ -186,6 +191,16 @@ where
             && let Err(e) = devices::touch(db, device.id, now).await
         {
             not_noted(&e);
+        }
+
+        if !parts.method.is_safe()
+            && synced_from(&parts.headers).is_some_and(|t| db.history().lost(t).is_some())
+        {
+            return Err(ApiError::new(
+                StatusCode::PRECONDITION_FAILED,
+                "restored",
+                "The server was restored from an older copy: sync first.",
+            ));
         }
 
         let access = db::access::for_user(db, &user).await?;

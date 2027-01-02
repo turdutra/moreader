@@ -880,6 +880,19 @@ abstract class PersonalDao {
     @Query("SELECT userId FROM sync_state WHERE serverId = :serverId")
     abstract suspend fun syncedUsers(serverId: Long): List<Long>
 
+    // ---- everything of a server, deletions included (ADR 0038) ----
+    @Query("SELECT * FROM progress WHERE serverId = :serverId")
+    abstract suspend fun allProgress(serverId: Long): List<ProgressEntity>
+
+    @Query("SELECT * FROM collections WHERE serverId = :serverId ORDER BY id")
+    abstract suspend fun allCollections(serverId: Long): List<CollectionEntity>
+
+    @Query("SELECT * FROM collection_works WHERE serverId = :serverId ORDER BY collectionId, position")
+    abstract suspend fun allCollectionWorks(serverId: Long): List<CollectionWorkEntity>
+
+    @Query("SELECT * FROM annotations WHERE serverId = :serverId ORDER BY createdAt, id")
+    abstract suspend fun allMarks(serverId: Long): List<AnnotationEntity>
+
     // ---- wiping ----
     @Query("DELETE FROM progress WHERE serverId = :serverId")
     abstract suspend fun deleteProgress(serverId: Long)
@@ -952,12 +965,13 @@ abstract class PersonalDao {
     abstract suspend fun deleteJournalWorks(serverId: Long)
 
     /**
-     * What was cached from the server. What the user is typing (the drafts) and has not been told yet ("given_up") stays, and
-     * what the server can do ("library_entries", "shelves"): without that the Library is the one of an older server.
+     * What was cached from the server. What the user is typing (the drafts), has not been told yet ("given_up") or has not
+     * answered ("restored") stays, and what the server can do ("library_entries", "shelves"): without that the Library is the
+     * one of an older server.
      */
     @Query(
         "DELETE FROM journal_cache WHERE serverId = :serverId AND `key` NOT LIKE 'draft:%' " +
-            "AND `key` NOT IN ('given_up', 'library_entries', 'shelves')",
+            "AND `key` NOT IN ('given_up', 'restored', 'library_entries', 'shelves')",
     )
     abstract suspend fun deleteJournalCache(serverId: Long)
 
@@ -1313,6 +1327,9 @@ abstract class JournalDao {
         itemId: Long,
     ): Int
 
+    @Query("SELECT * FROM clippings WHERE serverId = :serverId ORDER BY createdAt, id")
+    abstract suspend fun allClippings(serverId: Long): List<ClippingEntity>
+
     @Upsert
     abstract suspend fun upsertClipping(row: ClippingEntity)
 
@@ -1327,6 +1344,12 @@ abstract class JournalDao {
 
     @Query("SELECT * FROM journal_works WHERE serverId = :serverId")
     abstract fun observeJournalWorks(serverId: Long): Flow<List<JournalWorkEntity>>
+
+    @Query("SELECT * FROM journal_works WHERE serverId = :serverId AND workId = :workId")
+    abstract suspend fun journalWork(
+        serverId: Long,
+        workId: Long,
+    ): JournalWorkEntity?
 
     @Upsert
     abstract suspend fun upsertJournalWorks(rows: List<JournalWorkEntity>)
@@ -1395,6 +1418,16 @@ abstract class JournalDao {
     open suspend fun putCache(row: JournalCacheEntity) {
         if (cache(row.serverId, row.key)?.json != row.json) upsertCache(row)
     }
+
+    /** [putCache] for rows that belong together. */
+    @Transaction
+    open suspend fun putCaches(rows: List<JournalCacheEntity>) = rows.forEach { putCache(it) }
+
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` IN (:keys)")
+    abstract suspend fun deleteCaches(
+        serverId: Long,
+        keys: List<String>,
+    )
 
     @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` IN (:keys)")
     abstract suspend fun caches(
@@ -1480,6 +1513,32 @@ abstract class PhoneDao {
         serverId: Long,
         userId: Long,
         itemId: Long,
+    )
+
+    /**
+     * The server was restored from an older copy (ADR 0038): an item after [known] may be another book now. These books
+     * still came from this server, but from an item nobody can ask for: its id with a minus.
+     */
+    @Query(
+        "UPDATE phone_books SET originItemId = -originItemId, linkedServerId = 0, linkedItemId = 0 " +
+            "WHERE ownerServerId = :serverId AND ownerUserId = :userId AND originItemId > :known",
+    )
+    abstract suspend fun loseOrigins(
+        serverId: Long,
+        userId: Long,
+        known: Long,
+    )
+
+    /** The lost item [from] (its id with a minus) is the server's [to] now. */
+    @Query(
+        "UPDATE phone_books SET originItemId = :to " +
+            "WHERE ownerServerId = :serverId AND ownerUserId = :userId AND originItemId = :from",
+    )
+    abstract suspend fun foundOrigin(
+        serverId: Long,
+        userId: Long,
+        from: Long,
+        to: Long,
     )
 
     /** The works of this account's complete downloads, as cached: the Library's "On this phone" reads them. */

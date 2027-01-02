@@ -206,3 +206,14 @@ no host name at all so no underscore), the policy on every page of a fixture EPU
 starts after 4 KB of comment, which the old "looks like html" check missed), SVG, script and style resources, and
 `RemoteReferencesTest`. The policy against a real Chromium: scripted with stand-in hosts in the review, not part of
 the build.
+
+## Amendment (2026-12-31): notes and the way back
+As on the web (ADR 0010, amendment of the same day), in every book reader of the app:
+
+- **EPUB**: Readium finds the text behind a link that the book marks as `noteref` (`FootnoteContext`); we show it as plain text in a
+  sheet. A link the book does not mark is followed, with the way back.
+- **MOBI, AZW3, FB2**: `assets/reader/notes.js` is `web/src/lib/reader/notes.ts` without types. The web test `notes.test.ts` runs its
+  cases on both. The page posts `link` with the note; the app shows it or goes there.
+- **The way back** is in `ReaderSession` (`jump`, `turned`, `wayBack`): over the page while the bars are hidden and no page was
+  turned, and in the bottom bar. A jump during a visit to a clipping leads back to the saved place.
+- Drags are watched on the page only, no longer on the bars: dragging the slider is not turning a page.

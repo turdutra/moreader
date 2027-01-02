@@ -2,6 +2,7 @@
 	import DictionariesAdmin from '../../lib/components/DictionariesAdmin.svelte';
 	import LibrariesAdmin from '../../lib/components/LibrariesAdmin.svelte';
 	import UsersAdmin from '../../lib/components/UsersAdmin.svelte';
+	import VoiceModelsAdmin from '../../lib/components/VoiceModelsAdmin.svelte';
 	import { t } from '../../lib/i18n/index.svelte';
 </script>
 
@@ -14,3 +15,4 @@
 <LibrariesAdmin />
 <UsersAdmin />
 <DictionariesAdmin />
+<VoiceModelsAdmin />

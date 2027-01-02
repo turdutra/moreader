@@ -283,3 +283,127 @@ async fn age_ratings_are_normalised_when_the_files_are_scanned() {
             .to_vec()
     );
 }
+
+/// The state migration 0026 leaves: comics are read again at the next scan (ADR 0039), though
+/// their files did not change.
+async fn as_before_the_update(env: &Env) {
+    for sql in [
+        "INSERT INTO comic_reread (item_id) SELECT id FROM items",
+        "UPDATE item_files SET mtime_ns = NULL",
+    ] {
+        sqlx::query(sql).execute(env.db.pool()).await.unwrap();
+    }
+}
+
+async fn work_titled(env: &Env, like: &str) -> db::works::Work {
+    sqlx::query_as("SELECT * FROM works WHERE title LIKE ?")
+        .bind(like)
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn comics_already_there_get_what_their_names_say_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_cbz(&root.join("Berserk v01-03.cbz"), 2, None);
+    write_cbz(&root.join("Monica Cap 12.cbz"), 2, None);
+    write_cbz(&root.join("Akira v02.cbz"), 2, None);
+    let env = Env::new(root).await;
+    env.rescan(1_000).await;
+    // What a version before this one made of them: no end, no series for `Cap`, and a person's
+    // reading direction, which no file says.
+    for sql in [
+        "UPDATE works SET volume_end = NULL, title = 'Berserk - Vol. 1' WHERE title LIKE 'Berserk%'",
+        "UPDATE works SET title = 'Monica Cap 12', series_id = NULL, series_index = NULL,
+             chapter_number = NULL WHERE title LIKE 'Monica%'",
+        "UPDATE works SET reading_direction = 'rtl', volume_number = NULL,
+             title = 'My Akira', locked_fields = '[\"title\"]' WHERE title LIKE 'Akira%'",
+    ] {
+        sqlx::query(sql).execute(env.db.pool()).await.unwrap();
+    }
+    // Without the mark nothing is taken from an unchanged file.
+    env.rescan(2_000).await;
+    assert_eq!(work_titled(&env, "Berserk%").await.volume_end, None);
+
+    as_before_the_update(&env).await;
+    let s = env.rescan(3_000).await;
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    assert_eq!((s.new_works, s.new_items, s.unchanged), (0, 0, 3), "{s}");
+    let berserk = work_titled(&env, "Berserk%").await;
+    assert_eq!(berserk.title, "Berserk - Vol. 1–3");
+    assert_eq!(
+        (
+            berserk.volume_number,
+            berserk.volume_end,
+            berserk.updated_at
+        ),
+        (Some(1.0), Some(3.0), 3_000)
+    );
+    let monica = work_titled(&env, "Monica%").await;
+    assert_eq!(monica.title, "Monica - Ch. 12");
+    assert_eq!(monica.chapter_number, Some(12.0));
+    assert_eq!(monica.series_index, Some(12.0));
+    assert!(monica.series_id.is_some());
+    let akira = work_titled(&env, "My Akira").await;
+    assert_eq!(akira.volume_number, Some(2.0), "a locked title stays");
+    assert_eq!(akira.reading_direction.as_deref(), Some("rtl"));
+    assert!(akira.locked().contains(&"reading_direction".to_owned()));
+    assert_eq!(env.count("comic_reread").await, 0);
+}
+
+/// The items the background pass would have to open.
+async fn unnoted(env: &Env) -> Vec<i64> {
+    let rows = db::repeated::unread(&env.db, 0, 100).await.unwrap();
+    rows.into_iter().map(|(item, _)| item).collect()
+}
+
+/// A scan opens every comic once; what the suggestions of repeated pages need is noted then, and no
+/// comic is opened a second time for it (for a RAR on a disk that turns, seconds each).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_notes_the_first_and_last_pages_of_the_comics_it_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_cbz(&root.join("Saga v01.cbz"), 20, None);
+    let pages: Vec<(String, Vec<u8>)> = (1..=3).map(|n| (format!("{n}.png"), page(n))).collect();
+    let entries: Vec<(&str, &[u8])> = pages
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    scanner::testutil::write_rar(&root.join("Saga v02.cbr"), &entries, false);
+    scanner::testutil::write_tar(&root.join("Saga v03.cbt"), &entries);
+    for (name, data) in &pages {
+        fs::create_dir_all(root.join("Saga v04")).unwrap();
+        fs::write(root.join("Saga v04").join(name), data).unwrap();
+    }
+    let env = Env::new(root).await;
+    let s = env.rescan(1_000).await;
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    assert_eq!(s.new_items, 4, "{s}");
+    assert!(unnoted(&env).await.is_empty(), "nothing is left to open");
+
+    let items = env.items().await;
+    let item = |path: &str| items.iter().find(|i| i.root_path == path).unwrap().id;
+    let noted = async |path: &str| -> Vec<u32> {
+        let seen = db::repeated::seen(&env.db, &[item(path)]).await.unwrap();
+        let mut pages: Vec<u32> = seen.iter().map(|s| s.index).collect();
+        pages.sort_unstable();
+        pages
+    };
+    assert_eq!(
+        noted("Saga v01.cbz").await,
+        [1, 2, 3, 4, 15, 16, 17, 18, 19]
+    );
+    assert_eq!(noted("Saga v02.cbr").await, [1, 2]);
+    // No checksums in these two, which is known now.
+    assert!(noted("Saga v03.cbt").await.is_empty());
+    assert!(noted("Saga v04").await.is_empty());
+
+    // A file that was replaced is noted anew by the scan that finds it.
+    write_cbz(&root.join("Saga v01.cbz"), 3, None);
+    let s = env.rescan(2_000).await;
+    assert_eq!(s.changed, 1, "{s}");
+    assert!(unnoted(&env).await.is_empty());
+    assert_eq!(noted("Saga v01.cbz").await, [1, 2]);
+}

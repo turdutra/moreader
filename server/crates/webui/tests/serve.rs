@@ -473,6 +473,11 @@ async fn long_json_and_feeds_are_compressed_for_who_takes_it() {
                     )
                 }),
             )
+            // As `api::in_step` answers: made from the database, with a tag that is weak.
+            .route(
+                "/made",
+                get(async || ([(header::ETAG, "W/\"x\"")], Json(vec!["a place"; 500]))),
+            )
             // As `api::serve` answers: a text file with its ranges and tag.
             .route(
                 "/text-file",
@@ -483,6 +488,13 @@ async fn long_json_and_feeds_are_compressed_for_who_takes_it() {
                         (header::ETAG, "\"x\""),
                     ];
                     (headers, "a book as text ".repeat(1000))
+                }),
+            )
+            .route(
+                "/tagged-file",
+                get(async || {
+                    let headers = [(header::CONTENT_TYPE, "text/css"), (header::ETAG, "\"x\"")];
+                    (headers, "a file ".repeat(1000))
                 }),
             )
             .route(
@@ -500,7 +512,7 @@ async fn long_json_and_feeds_are_compressed_for_who_takes_it() {
         (Response::from_parts(parts, Body::empty()), bytes)
     };
 
-    for uri in ["/long", "/list", "/feed"] {
+    for uri in ["/long", "/list", "/feed", "/made"] {
         let (plain, whole) = ask(uri, "identity").await;
         assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
         assert_eq!(header_of(&plain, header::VARY), "accept-encoding");
@@ -517,7 +529,7 @@ async fn long_json_and_feeds_are_compressed_for_who_takes_it() {
         assert!(bytes.len() * 5 < whole.len(), "{uri}");
         assert!(unpacked(&bytes) == whole, "{uri}");
     }
-    for uri in ["/short", "/book", "/text-file", "/failed"] {
+    for uri in ["/short", "/book", "/text-file", "/tagged-file", "/failed"] {
         let (r, _) = ask(uri, "gzip, br").await;
         assert!(
             !r.headers().contains_key(header::CONTENT_ENCODING),

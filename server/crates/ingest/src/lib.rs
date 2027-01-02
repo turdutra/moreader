@@ -82,6 +82,13 @@ pub enum Error {
     RootUnavailable { path: String, message: String },
 }
 
+impl Error {
+    /// The database was in use for too long, or nothing can be written: another try later may do.
+    pub fn is_passing(&self) -> bool {
+        matches!(self, Self::Db(e) if e.is_busy() || e.cannot_write())
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// A path that could not be ingested, and why.
@@ -124,6 +131,11 @@ pub struct IngestSummary {
     /// being written, symlinked folder, nested too deep). What the database has under them was
     /// left as it was.
     pub not_read: usize,
+    /// Of those, the files and folders left because they changed a moment ago.
+    pub still_writing: usize,
+    /// Items that were read and could not be stored now: the database was in use for too long, or
+    /// its disk is full. The next scan reads them again.
+    pub not_stored: usize,
     pub errors: Vec<IngestError>,
 }
 
@@ -407,6 +419,9 @@ pub async fn ingest(
     // The database rows under them stay as they are: they may well still be there.
     let mut unreadable = Vec::new();
     for (path, message) in report.errors {
+        if message.ends_with("is still being written") {
+            s.still_writing += 1;
+        }
         if let Some((rel, _)) = plan::relative_path(root, &path) {
             unreadable.push(rel);
         }
@@ -536,6 +551,8 @@ pub async fn ingest(
     }
 
     // 4. The items of the scan: update known ones, create new ones.
+    // Comics whose file is to say again what its numbers are (migration 0026).
+    let reread = db::comics::to_reread(db, library.id).await?;
     let mut stats = Vec::new();
     for p in &planned {
         let range = p.first..p.first + p.item.files.len();
@@ -546,6 +563,7 @@ pub async fn ingest(
             &entries[range.clone()],
             &classified.outcomes[range.clone()],
             &rows,
+            &reread,
             covers,
             options,
             now,
@@ -553,19 +571,44 @@ pub async fn ingest(
         )
         .await;
         match result {
-            // Only what is stored may be skipped next time.
-            Ok(()) => stats.extend(new_stats(
-                p,
-                &entries[range.clone()],
-                &classified.outcomes[range],
-                &rows,
-            )),
-            Err(e) => s.error(p.rel_path.clone(), e.to_string()),
+            Ok(item_id) => {
+                if let Some(marks) = &p.item.page_marks
+                    && let Err(e) =
+                        note_pages(db, item_id, &entries[p.first].fingerprint, marks).await
+                {
+                    s.error(p.rel_path.clone(), e.to_string());
+                }
+                // Only what is stored may be skipped next time.
+                stats.extend(new_stats(
+                    p,
+                    &entries[range.clone()],
+                    &classified.outcomes[range],
+                    &rows,
+                ));
+            }
+            Err(e) => {
+                s.not_stored += usize::from(e.is_busy() || e.cannot_write());
+                s.error(p.rel_path.clone(), e.to_string());
+            }
         }
     }
     db::items::record_stats(db, library.id, &stats, now).await?;
 
     Ok(s)
+}
+
+/// Note the checksums of a comic's first and last pages (ADR 0039 slice 13) while they are at hand:
+/// for what is not noted here, the archive has to be opened once more in the background.
+async fn note_pages(
+    db: &Db,
+    item_id: i64,
+    fingerprint: &str,
+    marks: &[(u32, domain::repeated::Content)],
+) -> db::Result<()> {
+    if db::repeated::is_read(db, item_id, fingerprint).await? {
+        return Ok(());
+    }
+    db::repeated::store(db, item_id, fingerprint, marks).await
 }
 
 fn new_file(p: &Planned, entry: &Entry, index: usize) -> NewItemFile {
@@ -608,7 +651,7 @@ fn new_stats(
 }
 
 /// One scanned item: bring its item up to date, or create it. `entries` and `outcomes` are the
-/// ones of its files.
+/// ones of its files. Returns the item's id.
 #[allow(clippy::too_many_arguments)]
 async fn apply_item(
     db: &Db,
@@ -617,11 +660,12 @@ async fn apply_item(
     entries: &[Entry],
     outcomes: &[Outcome],
     rows: &[LibraryFile],
+    reread: &HashSet<i64>,
     covers: &FsCoverSink,
     options: &ScanOptions,
     now: i64,
     s: &mut IngestSummary,
-) -> db::Result<()> {
+) -> db::Result<i64> {
     // The stored item this one is: the one most of its known files belong to (the oldest on a tie).
     let mut votes: std::collections::BTreeMap<i64, usize> = Default::default();
     for r in outcomes.iter().filter_map(|o| o.row()) {
@@ -665,6 +709,32 @@ async fn apply_item(
     {
         db::items::set_pages(db, item_id, i64::from(pages), now).await?;
     }
+    // So does the length of an audiobook, also when a file was taken out of its folder: the files of a
+    // book are read together.
+    if p.item.kind == MediaKind::Audio
+        && let Some(duration) = p.item.metadata.duration
+    {
+        db::items::set_duration(db, item_id, duration.as_secs_f64(), now).await?;
+    }
+    // Chapters follow the files that were read (ADR 0039). That a file has none any more is
+    // believed only when one of them changed.
+    if p.item.kind == MediaKind::Audio {
+        let chapters = scanned_chapters(&p.item);
+        let edited = outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Changed(_) | Outcome::New));
+        if !chapters.is_empty() || edited {
+            let files: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+            let titles = chapters.iter().map(|(title, _)| title.as_str());
+            let title = p.item.metadata.title.as_deref().unwrap_or_default();
+            let named = !domain::chapters::unnamed(titles, &files, title);
+            db::chapters::set_file_chapters(db, item_id, &chapters, named, now).await?;
+        }
+    }
+    if reread.contains(&item_id) && p.item.metadata.comic.is_some() {
+        let said = work::describe(&p.item);
+        db::comics::reread(db, item_id, &said.work, said.series.as_deref(), now).await?;
+    }
     // A cover for a work that has none; a new one when the file it came from was edited. A
     // cover somebody chose or a provider gave is left alone, and so is a locked one.
     if let Some(cover) = &p.item.cover
@@ -684,7 +754,7 @@ async fn apply_item(
             s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
         }
     }
-    Ok(())
+    Ok(item_id)
 }
 
 /// Log, once per distinct text and run, an age rating that the normaliser cannot read (see
@@ -723,7 +793,7 @@ async fn create_item(
     options: &ScanOptions,
     now: i64,
     s: &mut IngestSummary,
-) -> db::Result<()> {
+) -> db::Result<i64> {
     let item = &p.item;
     let described = work::describe(item);
     let (isbn, asin) = (described.work.isbn.clone(), described.work.asin.clone());
@@ -795,17 +865,7 @@ async fn create_item(
     s.new_items += 1;
     s.new_files += entries.len();
 
-    let chapters: Vec<(String, f64)> = item
-        .metadata
-        .chapters
-        .iter()
-        .take(MAX_CHAPTERS)
-        .map(|c| {
-            let title = work::clip(c.title.clone(), MAX_CHAPTER_CHARS);
-            (title, c.start.as_secs_f64())
-        })
-        .collect();
-    db::items::insert_chapters(db, item_id, &chapters).await?;
+    db::items::insert_chapters(db, item_id, &scanned_chapters(item)).await?;
 
     if let Some(cover) = &item.cover
         && (created || db::covers::get(db, work_id).await?.is_none())
@@ -813,7 +873,20 @@ async fn create_item(
     {
         s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
     }
-    Ok(())
+    Ok(item_id)
+}
+
+/// The chapters the files have, bounded.
+fn scanned_chapters(item: &scanner::ScannedItem) -> Vec<(String, f64)> {
+    item.metadata
+        .chapters
+        .iter()
+        .take(MAX_CHAPTERS)
+        .map(|c| {
+            let title = work::clip(c.title.clone(), MAX_CHAPTER_CHARS);
+            (title, c.start.as_secs_f64())
+        })
+        .collect()
 }
 
 /// Read one cover and store it. The image lives only here: the scan report names where it is,

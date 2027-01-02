@@ -2,6 +2,10 @@
 	// The one row of buttons of a book page (Read or Listen, Download, the stars and Status), the
 	// gear in the page's top right corner, one line about my review under it (it lives in the Journal, ADR 0023), and the dialogs
 	// they open.
+	import { followsVoice, getAlignment } from '../api/follow';
+	import { getInStep, inStepSupported, type InStep } from '../api/inStep';
+	import { LISTEN_FROM_READING, inStepSection } from '../inStep/menu';
+	import { session } from '../session.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, untrack } from 'svelte';
@@ -48,18 +52,10 @@
 	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
-	import DeleteBookDialog from './DeleteBookDialog.svelte';
-	import EditWorkDialog from './EditWorkDialog.svelte';
-	import FileDetailsDialog from './FileDetailsDialog.svelte';
 	import GearIcon from './GearIcon.svelte';
-	import IdentifyDialog from './IdentifyDialog.svelte';
+	import Lazy from './Lazy.svelte';
 	import Menu from './Menu.svelte';
-	import MergeDialog from './MergeDialog.svelte';
-	import NotesDialog from './NotesDialog.svelte';
-	import ReadingHistoryDialog from './ReadingHistoryDialog.svelte';
 	import ReviewDialog from './ReviewDialog.svelte';
-	import SendToEreaderDialog from './SendToEreaderDialog.svelte';
-	import SplitDialog from './SplitDialog.svelte';
 	import StarRating from './StarRating.svelte';
 	import Stars from './Stars.svelte';
 
@@ -103,8 +99,10 @@
 		| 'edit'
 		| 'split'
 		| 'merge'
+		| 'follow'
 		| 'delete';
 	let dialog = $state<Dialog | null>(null);
+	const close = () => (dialog = null);
 
 	let review = $state<ReviewInfo | null>(null);
 	let reads = $state<ReadInfo[] | null>(null);
@@ -139,7 +137,15 @@
 	/** For the line to the book's clippings (ADR 0023); a failure just leaves it out. */
 	let clippings = $state(0);
 
+	/** The gear offers "Follow the voice…" unless nothing can be done for this book. */
+	let followVoice = $state(false);
+
 	onMount(() => {
+		if (untrack(() => admin && bothFormats && followsVoice(session.info)))
+			getAlignment(untrack(() => work.id)).then(
+				(found) => (followVoice = found?.possible === true),
+				() => {}
+			);
 		listWorkClippings(
 			untrack(() => work.id),
 			{ limit: 1 }
@@ -149,6 +155,14 @@
 		);
 		void loadMine();
 		void loadQuarantined();
+		// Without a place in either format there is none to go to.
+		if (
+			untrack(() => bothFormats && items.some((i) => i.progress) && inStepSupported(session.info))
+		)
+			getInStep(untrack(() => work.id)).then(
+				(found) => (map = found),
+				() => {}
+			);
 	});
 
 	// --- Read / Listen ---
@@ -166,7 +180,29 @@
 			: t('common.missingCapital')
 	);
 
+	// The other format's place, when it is worth going to (ADR 0040).
+	let map = $state.raw<InStep | null>(null);
+	const bothFormats = $derived(
+		items.some((i) => i.item.kind === 'epub') && items.some((i) => i.item.kind === 'audio')
+	);
+	const inStep = $derived(map ? inStepSection(map, items, readHref) : null);
+	const readSections = $derived.by(() => {
+		const [first, ...rest] = formatSections(formats, readHref, primary);
+		return inStep?.section ? [first, inStep.section, ...rest] : [first, ...rest];
+	});
+
 	function chooseFormat(id: string) {
+		if (id.startsWith('look:')) {
+			// The others are links to the reader.
+			if (primary?.audio) void openAudio(primary.item.id, { autoplay: true, look: true });
+			return;
+		}
+		if (id === LISTEN_FROM_READING) {
+			if (map && inStep?.listenAt != null)
+				void openAudio(map.audio_item_id, { autoplay: true, from: inStep.listenAt });
+			return;
+		}
+		if (!id.startsWith('format:')) return;
 		const itemId = Number(id.slice('format:'.length));
 		// The other formats are links; only the audio ones need code.
 		if (formats.find((f) => f.item.id === itemId)?.audio)
@@ -296,7 +332,8 @@
 			hasReview: (review?.body ?? '') !== '',
 			formats: items.length,
 			deletable: items.some((i) => i.item.deletable),
-			quarantined
+			quarantined,
+			followVoice
 		})
 	);
 
@@ -381,16 +418,14 @@
 			{:else}
 				<a class="btn" href={readHref(primary.item.id)}>{label}</a>
 			{/if}
-			{#if formats.length > 1}
-				<Menu
-					label={t('common.chooseFormat')}
-					sections={formatSections(formats, readHref)}
-					onselect={chooseFormat}
-					buttonClass="btn caret"
-				>
-					{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
-				</Menu>
-			{/if}
+			<Menu
+				label={formats.length > 1 ? t('common.chooseFormat') : t('common.moreActions')}
+				sections={readSections}
+				onselect={chooseFormat}
+				buttonClass="btn caret"
+			>
+				{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
+			</Menu>
 		</div>
 	{:else}
 		<button class="btn" type="button" disabled>{label}</button>
@@ -482,44 +517,66 @@
 		}}
 	/>
 {:else if dialog === 'history'}
-	<ReadingHistoryDialog
-		workId={work.id}
-		reads={reads ?? []}
-		onchanged={reloadReads}
-		onclose={() => (dialog = null)}
+	<Lazy
+		load={() => import('./ReadingHistoryDialog.svelte')}
+		props={{ workId: work.id, reads: reads ?? [], onchanged: reloadReads, onclose: close }}
+	/>
+{:else if dialog === 'follow'}
+	<Lazy
+		load={() => import('./FollowVoiceDialog.svelte')}
+		props={{ workId: work.id, onclose: close }}
 	/>
 {:else if dialog === 'send'}
-	<SendToEreaderDialog files={sendable} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./SendToEreaderDialog.svelte')}
+		props={{ files: sendable, onclose: close }}
+	/>
 {:else if dialog === 'notes'}
-	<NotesDialog workId={work.id} {items} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./NotesDialog.svelte')}
+		props={{ workId: work.id, items, onclose: close }}
+	/>
 {:else if dialog === 'details'}
-	<FileDetailsDialog {work} {items} {admin} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./FileDetailsDialog.svelte')}
+		props={{ work, items, admin, onclose: close }}
+	/>
 {:else if dialog === 'identify' && work.can_identify}
-	<IdentifyDialog {work} {admin} onchanged={changed} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./IdentifyDialog.svelte')}
+		props={{ work, admin, onchanged: changed, onclose: close }}
+	/>
 {:else if dialog === 'edit' && admin}
-	<EditWorkDialog
-		{work}
-		comic={items.some((i) => i.item.kind === 'comic')}
-		onchanged={changed}
-		onclose={() => (dialog = null)}
+	<Lazy
+		load={() => import('./EditWorkDialog.svelte')}
+		props={{
+			work,
+			comic: items.some((i) => i.item.kind === 'comic'),
+			onchanged: changed,
+			onclose: close
+		}}
 	/>
 {:else if dialog === 'split' && admin}
-	<SplitDialog
-		{items}
-		onsplit={async (workId) => {
-			await changed();
-			note = { text: t('web.book.movedOwn'), workId };
+	<Lazy
+		load={() => import('./SplitDialog.svelte')}
+		props={{
+			items,
+			onsplit: async (workId: number) => {
+				await changed();
+				note = { text: t('web.book.movedOwn'), workId };
+			},
+			onclose: close
 		}}
-		onclose={() => (dialog = null)}
 	/>
 {:else if dialog === 'merge' && admin}
-	<MergeDialog {work} onmerged={merged} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./MergeDialog.svelte')}
+		props={{ work, onmerged: merged, onclose: close }}
+	/>
 {:else if dialog === 'delete' && admin}
-	<DeleteBookDialog
-		title={work.title}
-		{items}
-		ondeleted={deleted}
-		onclose={() => (dialog = null)}
+	<Lazy
+		load={() => import('./DeleteBookDialog.svelte')}
+		props={{ title: work.title, items, ondeleted: deleted, onclose: close }}
 	/>
 {/if}
 
