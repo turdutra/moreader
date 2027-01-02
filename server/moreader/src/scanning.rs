@@ -6,6 +6,7 @@
 //! so two scans never run at once. A scan that fails, even one that panics, is recorded on the
 //! board and logged; the worker carries on with the next.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -92,6 +93,12 @@ fn report_problems(library: &str, summary: &IngestSummary) {
     }
 }
 
+/// A scan that left files alone because they were just written is repeated after this long (the
+/// scanner waits a minute), so a book that was copied in appears without the next regular scan.
+pub const UNFINISHED_AFTER: Duration = Duration::from_secs(65);
+/// How often in a row, at most: a file that is written for hours is left to the regular scan.
+const UNFINISHED_TRIES: u32 = 30;
+
 /// Runs the scans that the queue asks for.
 pub struct ScanWorker {
     pub db: Db,
@@ -105,33 +112,63 @@ pub struct ScanWorker {
     /// Pulled after every scan that succeeds, so the metadata matcher looks at the new works.
     /// The matcher runs in its own task: a scan never waits for it.
     pub after_scan: Option<matcher::job::MatchTrigger>,
+    /// `Some`: scan again after this long when files were still being written.
+    pub unfinished_after: Option<Duration>,
 }
 
 impl ScanWorker {
     /// Start the worker. It ends when every sender of `queue` is gone.
     pub fn spawn(self, mut queue: mpsc::UnboundedReceiver<i64>) -> JoinHandle<()> {
         tokio::spawn(async move {
-            while let Some(library_id) = queue.recv().await {
+            // Libraries waiting to be scanned again, and how often they were already.
+            let mut again: HashMap<i64, (Option<Instant>, u32)> = HashMap::new();
+            loop {
+                let next = again.values().filter_map(|(at, _)| *at).min();
+                let library_id = tokio::select! {
+                    asked = queue.recv() => match asked {
+                        Some(id) => id,
+                        None => break,
+                    },
+                    () = sleep_until(next) => {
+                        let now = Instant::now();
+                        for (id, (at, _)) in &mut again {
+                            if at.is_some_and(|at| at <= now) {
+                                *at = None;
+                                self.trigger.request_scan(*id);
+                            }
+                        }
+                        continue;
+                    }
+                };
                 let _busy = self.busy.lock().await;
-                self.scan(library_id).await;
+                let unfinished = self.scan(library_id).await;
+                let Some(after) = self.unfinished_after.filter(|_| unfinished) else {
+                    again.remove(&library_id);
+                    continue;
+                };
+                let entry = again.entry(library_id).or_default();
+                if entry.1 < UNFINISHED_TRIES {
+                    *entry = (Some(Instant::now() + after), entry.1 + 1);
+                }
             }
         })
     }
 
-    /// Scan one library and record how it went. Never fails.
-    async fn scan(&self, library_id: i64) {
+    /// Scan one library and record how it went. Never fails. True when it left files alone
+    /// that were still being written.
+    async fn scan(&self, library_id: i64) -> bool {
         let library = match db::libraries::get(&self.db, library_id).await {
             Ok(Some(library)) => library,
             Ok(None) => {
                 tracing::info!(library_id, "scan skipped: the library was deleted");
                 self.board.forget(library_id);
-                return;
+                return false;
             }
             Err(e) => {
                 tracing::error!(library_id, error = %e, "scan failed: cannot read the library");
                 self.board.start(library_id, unix_now());
                 self.finish(library_id, Err(e.to_string()));
-                return;
+                return false;
             }
         };
         let full = self.board.start(library_id, unix_now());
@@ -151,8 +188,10 @@ impl ScanWorker {
                 async move { ingest::scan_library(&db, &library, &covers, &options).await },
             )
         };
+        let mut unfinished = false;
         let outcome = match job.await {
             Ok(Ok(summary)) => {
+                unfinished = summary.still_writing > 0;
                 tracing::info!(
                     library = %library.name,
                     seconds = started.elapsed().as_secs_f32(),
@@ -170,7 +209,27 @@ impl ScanWorker {
                 Err(format!("the scan task failed: {e}"))
             }
         };
+        // Books that arrived may be ones somebody had imported (ADR 0039).
+        if outcome.is_ok() {
+            match db::imports::join_arrived(&self.db, unix_now()).await {
+                Ok(0) => {}
+                Ok(books) => tracing::info!(books, "imported books joined with the library's"),
+                Err(e) => tracing::warn!(error = %e, "cannot join imported books"),
+            }
+        }
+        let scanned = outcome.is_ok();
         self.finish(library_id, outcome);
+        if scanned {
+            // The checksums of the comics' first and last pages (ADR 0039 slice 13), beside
+            // whatever is scanned next: only directories are read.
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                if let Err(e) = api::fill_page_marks(&db).await {
+                    tracing::warn!(error = %e, "cannot note the pages of the comics");
+                }
+            });
+        }
+        unfinished
     }
 
     fn finish(&self, library_id: i64, outcome: Result<ScanCounts, String>) {
@@ -183,6 +242,13 @@ impl ScanWorker {
             // Asked for again while it ran: once more, queued like any other request.
             self.trigger.request_scan(library_id);
         }
+    }
+}
+
+async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at.into()).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -327,6 +393,7 @@ mod tests {
                 },
                 busy: busy.clone(),
                 after_scan: None,
+                unfinished_after: None,
             };
             let rig = Self {
                 db,
@@ -432,6 +499,66 @@ mod tests {
         handle.abort();
     }
 
+    /// A book somebody had imported is joined with the library's after a scan (ADR 0039).
+    #[tokio::test]
+    async fn a_scan_joins_imported_books_with_those_that_arrived() {
+        let (rig, worker, queue) = Rig::new().await;
+        let user = db::users::create(&rig.db, "u", "h", db::UserRole::User)
+            .await
+            .unwrap();
+        let access = db::access::for_user(&rig.db, &user).await.unwrap();
+        let file = b"Title,Author,Book Id,Exclusive Shelf,Date Read\nDune,Frank Herbert,1,read,2024/01/02\n";
+        let (source, rows) = domain::import::parse(file).unwrap();
+        let books: Vec<_> = rows
+            .into_iter()
+            .filter_map(|row| match row {
+                domain::import::Row::Book(book) => Some(*book),
+                domain::import::Row::Unreadable { .. } => None,
+            })
+            .collect();
+        db::imports::run(&rig.db, &access, source, &books, Default::default(), 1)
+            .await
+            .unwrap();
+        // The book arrives, and a scan ends.
+        let folder = tempfile::tempdir().unwrap();
+        let library = db::libraries::create(&rig.db, "L", folder.path().to_str().unwrap(), None)
+            .await
+            .unwrap();
+        let work = db::works::insert(
+            &rig.db,
+            &db::works::NewWork {
+                title: "Dune".into(),
+                authors: vec![db::works::NewContributor::new(
+                    "Frank Herbert",
+                    db::ContributorRole::Author,
+                )],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        db::items::insert(
+            &rig.db,
+            &db::items::NewItem {
+                library_id: library.id,
+                work_id: work,
+                kind: db::ItemKind::Epub,
+                root_path: "dune.epub".into(),
+                duration_s: None,
+                pages: None,
+                files: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        rig.trigger.request_scan(library.id);
+        let handle = worker.spawn(queue);
+        assert_eq!(rig.finished(library.id).await.last_error, None);
+        let reads = db::reads::for_work(&rig.db, user.id, work).await.unwrap();
+        assert_eq!(reads.len(), 1);
+        handle.abort();
+    }
+
     #[tokio::test]
     async fn the_startup_scan_requests_every_library() {
         let (rig, worker, queue) = Rig::new().await;
@@ -515,5 +642,43 @@ mod tests {
         purge.await.unwrap();
         assert!(db::items::get(&rig.db, item).await.unwrap().is_none());
         assert!(db::works::get(&rig.db, work).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_file_that_was_still_being_written_is_scanned_again_by_itself() {
+        let (rig, mut worker, queue) = Rig::new().await;
+        worker.options.min_file_age = Duration::from_millis(1500);
+        worker.unfinished_after = Some(Duration::from_millis(300));
+        let books = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            fixtures_library().join("Mary Shelley/Frankenstein.epub"),
+            books.path().join("new.epub"),
+        )
+        .unwrap();
+        // A copy keeps the time of its source on some file systems: make it a fresh file.
+        std::fs::File::options()
+            .write(true)
+            .open(books.path().join("new.epub"))
+            .unwrap()
+            .set_modified(SystemTime::now())
+            .unwrap();
+        let library = db::libraries::create(&rig.db, "New", books.path().to_str().unwrap(), None)
+            .await
+            .unwrap();
+        let job = worker.spawn(queue);
+        rig.trigger.request_scan(library.id);
+        let found = async {
+            while db::items::library_files(&rig.db, library.id)
+                .await
+                .unwrap()
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), found)
+            .await
+            .expect("the book is found without another request");
+        job.abort();
     }
 }

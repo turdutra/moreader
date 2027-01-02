@@ -692,6 +692,10 @@ test('a quote saved in the EPUB reader is in the book’s clippings and opens th
 	await expect(popup.getByRole('region', { name: 'Dictionary' })).toBeVisible();
 	await lookUp.click();
 	await expect(popup.getByRole('region', { name: 'Dictionary' })).toHaveCount(0);
+	// The word was kept, with its sentence, for the Journal's list (ADR 0039).
+	await expect
+		.poll(async () => (await (await page.request.get('/api/v1/me/words')).json()).total)
+		.toBe(1);
 	await select(false);
 	await expect(lookUp).toHaveCount(0);
 	await popup.getByRole('button', { name: 'Save as clipping' }).click();
@@ -745,6 +749,53 @@ test('a quote saved in the EPUB reader is in the book’s clippings and opens th
 		'href',
 		address
 	);
+});
+
+test('the looked-up word is in the Journal', async () => {
+	await page.goto('/journal/words');
+	const word = page.getByTestId('word');
+	await expect(word).toHaveCount(1);
+	await expect(word.getByRole('link', { name: 'Open in the book' })).toBeVisible();
+	await word.getByRole('button', { name: 'Mark as known' }).click();
+	await expect(word.getByRole('button', { name: 'Mark as not known' })).toBeVisible();
+});
+
+test('"Just look" does not move the saved position; the type can be changed', async () => {
+	const middle = { locator: { href: '', locations: { totalProgression: 0.5 } }, percent: 50 };
+	const saved = await setProgress(page, ids.aliceItem, middle);
+	await page.goto(`/read/${ids.aliceItem}?look=1`);
+	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+	const banner = page.getByTestId('look-banner');
+	await expect(banner).toBeVisible();
+	await page.waitForTimeout(1000);
+	await page.getByRole('button', { name: 'Aa' }).click();
+	await page.getByLabel('Font', { exact: true }).selectOption('dyslexic');
+	await page.getByRole('checkbox', { name: 'Justified' }).check();
+	const chapter = () => page.frames().find((f) => f.url().startsWith('blob:'));
+	// The font really loads into the book's frame (the page's CSP applies there).
+	await expect
+		.poll(() =>
+			chapter()?.evaluate(async () => {
+				await document.fonts.ready;
+				return [...document.fonts].some((f) => f.status === 'loaded');
+			})
+		)
+		.toBe(true);
+	await page.getByRole('checkbox', { name: 'Justified' }).uncheck();
+	await page.getByLabel('Font', { exact: true }).selectOption('book');
+	await page.getByRole('button', { name: 'Aa' }).click();
+	for (let i = 0; i < 3; i += 1) {
+		await page.keyboard.press('ArrowRight');
+		await page.waitForTimeout(300);
+	}
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await expect(banner).toBeVisible();
+	expect((await progressOf(page, ids.aliceItem))?.updated_at).toBe(saved.updated_at);
+	await banner.getByRole('button', { name: 'Keep this place' }).click();
+	await expect(banner).toHaveCount(0);
+	await expect
+		.poll(async () => (await progressOf(page, ids.aliceItem))?.updated_at)
+		.toBeGreaterThan(saved.updated_at);
 });
 
 test('visiting a clipping does not move the saved position: ebook', async () => {
@@ -2221,7 +2272,7 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await merge.getByRole('button', { name: /into this book$/ }).click();
 	await expect(merge).toHaveCount(0);
 	const formats = await openMenu(page, 'Choose a format');
-	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/]);
+	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/, /^Just look/]);
 	// A format of the list opens its reader.
 	await formats.getByRole('menuitem', { name: /^PDF/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/read/${ids.pdfItem}$`));
@@ -2543,6 +2594,129 @@ test('delete a book once the library allows it, find it in the trash, restore it
 	await expect(page.getByRole('heading', { name: book.title, level: 1 })).toBeVisible();
 });
 
+test('a repeated page: hidden from the reader and from the series, by who may identify', async ({
+	browser
+}) => {
+	const created = await page.request.post('/api/v1/libraries', {
+		headers: CSRF,
+		data: { name: 'Echoes', root: process.env.E2E_ECHO_LIBRARY ?? '' }
+	});
+	expect(created.status(), await created.text()).toBe(201);
+	const library = (await created.json()).id as number;
+	const scan = await page.request.post(`/api/v1/libraries/${library}/scan`, { headers: CSRF });
+	expect(scan.status()).toBe(202);
+	const echoes = async () =>
+		(await (await page.request.get(`/api/v1/works?library_id=${library}`)).json())
+			.items as WorkTitle[];
+	await expect.poll(async () => (await echoes()).length, { timeout: 60_000 }).toBe(3);
+	const volumes: { item: number; series: number; title: string }[] = [];
+	for (const work of await echoes()) {
+		const detail = await (await page.request.get(`/api/v1/works/${work.id}`)).json();
+		const item = (detail.items as WorkItem[]).find((i) => i.kind === 'comic')!;
+		volumes.push({ item: item.id, series: detail.series.id, title: work.title });
+	}
+	volumes.sort((a, b) => a.title.localeCompare(b.title));
+	const [first, second] = volumes;
+
+	// Taller than wide: one page at a time.
+	const on = await context.newPage();
+	await on.setViewportSize({ width: 800, height: 1000 });
+	const errors = watchErrors(on);
+	const reader = on.getByTestId('comic-reader');
+	const counter = (text: string) => reader.getByText(text, { exact: true });
+	const open = async (item: number) => {
+		await on.goto(`/read/${item}`);
+		await expect(on.getByRole('button', { name: 'Save a clipping' })).toBeEnabled({
+			timeout: 30_000
+		});
+		await on.keyboard.press('Home');
+		await expect(counter('1 / 6')).toBeVisible();
+	};
+	const menu = () => on.getByRole('button', { name: 'Save a clipping' }).click();
+
+	await open(first.item);
+	await on.keyboard.press('PageDown');
+	await expect(counter('2 / 6')).toBeVisible();
+	await menu();
+	await on.getByRole('menuitem', { name: 'Hide this page' }).click();
+	const question = on.getByRole('dialog', { name: 'Hide this page?' });
+	await expect(question).toContainText('It is in 3 comics of this series.');
+	await question.getByRole('button', { name: 'Hide', exact: true }).click();
+	// On to the next page, and the hidden one is not turned to any more. Pages keep their numbers.
+	await expect(counter('3 / 6')).toBeVisible();
+	await on.keyboard.press('PageUp');
+	await expect(counter('1 / 6')).toBeVisible();
+	await on.keyboard.press('PageDown');
+	await expect(counter('3 / 6')).toBeVisible();
+	await on.keyboard.press('End');
+	await expect(counter('6 / 6')).toBeVisible();
+
+	await on.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+	await expect(on.getByText('Page hidden.')).toHaveCount(0);
+	await on.keyboard.press('Home');
+	await on.keyboard.press('PageDown');
+	await expect(counter('2 / 6')).toBeVisible();
+
+	// The series page: the picture is listed, hidden and shown there.
+	await on.goto(`/series/${first.series}`);
+	await on.getByRole('button', { name: 'Series menu' }).click();
+	await on.getByRole('menuitem', { name: 'Repeated pages…' }).click();
+	const list = on.getByRole('dialog', { name: 'Repeated pages' });
+	await expect(list.getByRole('listitem')).toHaveCount(1);
+	await expect(list).toContainText('In 3 comics');
+	await list.getByRole('button', { name: 'Hide', exact: true }).click();
+	await expect(list.getByRole('button', { name: 'Show', exact: true })).toBeVisible();
+	await expect(list).toContainText('Hidden page');
+	// Another volume of the series skips it too.
+	await open(second.item);
+	await on.keyboard.press('PageDown');
+	await expect(counter('3 / 6')).toBeVisible();
+
+	await on.goto(`/series/${first.series}`);
+	await on.getByRole('button', { name: 'Series menu' }).click();
+	await on.getByRole('menuitem', { name: 'Repeated pages…' }).click();
+	await list.getByRole('button', { name: 'Show', exact: true }).click();
+	await expect(list.getByRole('button', { name: 'Hide', exact: true })).toBeVisible();
+	await open(second.item);
+	await on.keyboard.press('PageDown');
+	await expect(counter('2 / 6')).toBeVisible();
+	expect(errors, errors.join('\n')).toEqual([]);
+	await on.close();
+
+	// Someone who may not identify has neither entry.
+	const name = 'e2e-no-identify';
+	const secret = 'e2e-no-identify-password-1';
+	const made = await page.request.post('/api/v1/users', {
+		headers: CSRF,
+		data: { username: name, password: secret }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+	const id = (await made.json()).id as number;
+	const patched = await page.request.patch(`/api/v1/users/${id}`, {
+		headers: CSRF,
+		data: { can_identify: false }
+	});
+	expect(patched.status(), await patched.text()).toBe(200);
+	const other = await browser.newContext({ baseURL, viewport: { width: 800, height: 1000 } });
+	const theirs = await other.newPage();
+	const seen = watchErrors(theirs);
+	await logIn(theirs, name, secret);
+	await theirs.goto(`/read/${first.item}`);
+	const save = theirs.getByRole('button', { name: 'Save a clipping' });
+	await expect(save).toBeEnabled({ timeout: 30_000 });
+	await theirs.keyboard.press('Home');
+	await theirs.keyboard.press('PageDown');
+	await save.click();
+	await expect(theirs.getByRole('menuitem', { name: /^Save page/ })).toBeVisible();
+	await expect(theirs.getByRole('menuitem', { name: /^Hide/ })).toHaveCount(0);
+	await theirs.goto(`/series/${first.series}`);
+	await expect(theirs.getByRole('heading', { name: 'Echo Series', level: 1 })).toBeVisible();
+	await expect(theirs.getByTestId('series-gear')).toHaveCount(0);
+	expect(seen, seen.join('\n')).toEqual([]);
+	await other.close();
+	expect((await page.request.delete(`/api/v1/users/${id}`, { headers: CSRF })).ok()).toBe(true);
+});
+
 test('the language can be changed to Portuguese and back', async () => {
 	await page.goto('/settings');
 	await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('pt-BR');
@@ -2563,6 +2737,70 @@ test('the language can be changed to Portuguese and back', async () => {
 	await page.getByRole('combobox', { name: 'Idioma', exact: true }).selectOption('');
 	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+test('admin: duplicate books are found, and can be said to be different', async () => {
+	await page.goto('/admin');
+	await page.getByRole('link', { name: 'Find duplicates' }).click();
+	await expect(page.getByRole('heading', { name: 'Duplicate books', level: 1 })).toBeVisible();
+	const groups = page.getByTestId('duplicate-group');
+	await expect(page.getByTestId('no-duplicates').or(groups.first())).toBeVisible();
+
+	// Two ebooks are given one title and author (this is the last step that looks at them). Two of
+	// different titles: an earlier step split a PDF off "Alice", and what a person split apart is
+	// never suggested again.
+	const ebooks: number[] = [];
+	const titles = new Set<string>();
+	for (const work of await listTitles(page.request)) {
+		const detail = await (await page.request.get(`/api/v1/works/${work.id}`)).json();
+		const kinds = (detail.items as WorkItem[]).map((i) => i.kind);
+		if (titles.has(work.title) || kinds.length === 0) continue;
+		if (!kinds.every((k) => k === 'epub' || k === 'pdf')) continue;
+		titles.add(work.title);
+		ebooks.push(work.id);
+	}
+	expect(ebooks.length).toBeGreaterThan(1);
+	const title = 'A story that is here twice';
+	for (const id of ebooks.slice(0, 2)) {
+		const edited = await page.request.patch(`/api/v1/works/${id}`, {
+			headers: CSRF,
+			data: {
+				title,
+				subtitle: null,
+				authors: ['Twin Writer'],
+				series: null,
+				language: null,
+				isbn: null,
+				asin: null
+			}
+		});
+		expect(edited.status(), await edited.text()).toBe(200);
+	}
+
+	// On a phone: nothing sticks out, and the keyboard does it.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 800 });
+	await page.reload();
+	const group = groups.filter({ hasText: title });
+	await expect(group).toHaveCount(1);
+	await expect(group.getByRole('heading', { level: 2 })).toHaveText(
+		'Nearly the same title and the same author'
+	);
+	await expect(group.getByRole('article')).toHaveCount(2);
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+	).toBeLessThanOrEqual(0);
+	await group.getByRole('button', { name: 'Merge into one…' }).press('Enter');
+	const merge = page.getByRole('dialog', { name: 'Which book stays?' });
+	await expect(merge.getByRole('radio')).toHaveCount(2);
+	await page.keyboard.press('Escape');
+	await expect(merge).toHaveCount(0);
+	await group.getByRole('button', { name: 'These are different' }).press('Enter');
+	await expect(group).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByTestId('no-duplicates').or(groups.first())).toBeVisible();
+	await expect(groups.filter({ hasText: title })).toHaveCount(0);
+	await page.setViewportSize(size);
 });
 
 test('admin, then log out', async () => {

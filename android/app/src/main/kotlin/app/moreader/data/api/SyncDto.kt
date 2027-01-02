@@ -158,6 +158,8 @@ data class ChangesInfoDto(
     @SerialName("hidden_libraries") val hiddenLibraries: List<Long>? = null,
     /** The account's settings (ADR 0025), the current ones every time; null from a server that does not send them. */
     val settings: AccountSettingsDto? = null,
+    /** Counts up when a comic page is hidden or shown (ADR 0039 slice 13); null: an older server. */
+    @SerialName("hidden_pages_revision") val hiddenPagesRevision: Long? = null,
 )
 
 /**
@@ -175,6 +177,8 @@ data class AccountSettingsDto(
     @SerialName("library_filter") val libraryFilter: LibraryFilterDto? = null,
     /** The Library's default sort, as `sort` of `GET /works`; null: by title. */
     @SerialName("library_sort") val librarySort: String? = null,
+    /** Looked-up words are kept (ADR 0039). Absent from older servers: kept. */
+    @SerialName("keep_words") val keepWords: Boolean? = null,
 )
 
 /** The account's default Library filter. "On this phone" is not part of it: it stays on its device. */
@@ -390,6 +394,56 @@ object PatchFields {
     val bookmark = setOf("color", "note")
     val annotation = setOf("color", "note")
     val clipping = setOf("note", "rect", "position_s", "span_s")
-    val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done")
+    val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done", "keep_words")
     val work = setOf("genres", "tags", "unlock")
 }
+
+/** A word that was looked up (ADR 0039). */
+@Serializable
+data class WordDto(
+    val id: String,
+    val word: String,
+    val language: String,
+    val sentence: String? = null,
+    val known: Boolean = false,
+    val count: Long = 1,
+    @SerialName("work_id") val workId: Long? = null,
+    @SerialName("work_title") val workTitle: String? = null,
+    @SerialName("item_id") val itemId: Long? = null,
+    val locator: JsonObject? = null,
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0,
+)
+
+@Serializable
+data class WordPageDto(
+    val total: Long,
+    val limit: Long,
+    val offset: Long,
+    val items: List<WordDto>,
+)
+
+@Serializable
+data class CreateWordRequestDto(
+    val id: String? = null,
+    val word: String,
+    val language: String,
+    val sentence: String? = null,
+    @SerialName("item_id") val itemId: Long? = null,
+    val locator: JsonObject? = null,
+)
+
+@Serializable
+data class UpdateWordRequestDto(
+    val known: Boolean,
+)
+
+/** A font of the user's own (ADR 0039). */
+@Serializable
+data class FontDto(
+    val id: Long,
+    val name: String,
+    val format: String,
+    val size: Long,
+    @SerialName("created_at") val createdAt: Long = 0,
+)

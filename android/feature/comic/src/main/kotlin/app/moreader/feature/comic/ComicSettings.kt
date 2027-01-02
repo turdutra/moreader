@@ -36,6 +36,8 @@ data class ComicSettings(
     /** Less blue, for the evening: 0 to 100. */
     val warmth: Int = 0,
     val grey: Boolean = false,
+    /** The pages that were hidden are shown again, marked (ADR 0039 slice 13). */
+    val showHidden: Boolean = false,
 )
 
 const val BRIGHTNESS_MIN = 25

@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::model::{Candidate, Query, SimilarList};
+use crate::model::{Candidate, ChapterList, Query, SimilarList};
 
 /// A source of book metadata.
 ///
@@ -21,6 +21,15 @@ pub trait MetadataProvider: Send + Sync {
         Err(Error::Unsupported {
             provider: self.name(),
             operation: "ASIN lookup",
+        })
+    }
+
+    /// The chapter list of the audiobook with this ASIN (ADR 0039). `Ok(None)`: unknown
+    /// ASIN. Not supported by default.
+    async fn chapters(&self, _asin: &str) -> Result<Option<ChapterList>> {
+        Err(Error::Unsupported {
+            provider: self.name(),
+            operation: "chapters",
         })
     }
 

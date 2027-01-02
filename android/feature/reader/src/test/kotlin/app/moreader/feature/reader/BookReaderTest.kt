@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.allViews
 import androidx.fragment.app.FragmentActivity
 import app.moreader.feature.reader.locator.BookPosition
@@ -108,9 +109,9 @@ class BookReaderTest {
         assertEquals(ReaderFont.Dyslexic, prefs.font)
         rule.onNodeWithTag(ReaderSettingsTags.flow(ReadingFlow.Scrolled)).performClick()
         assertEquals(ReadingFlow.Scrolled, prefs.flow)
-        rule.onNodeWithTag(ReaderSettingsTags.PUBLISHER_STYLES).performClick()
+        rule.onNodeWithTag(ReaderSettingsTags.PUBLISHER_STYLES).performScrollTo().performClick()
         assertEquals(false, prefs.publisherStyles)
-        rule.onNodeWithTag(ReaderSettingsTags.KEEP_SCREEN_ON).performClick()
+        rule.onNodeWithTag(ReaderSettingsTags.KEEP_SCREEN_ON).performScrollTo().performClick()
         assertEquals(true, prefs.keepScreenOn)
     }
 

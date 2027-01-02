@@ -58,6 +58,8 @@ import app.moreader.feature.reader.marks.ReaderSelection
 class SelectionLookup(
     val canTranslate: @Composable (language: String?) -> Boolean = { true },
     val canLookUp: (text: String, language: String?) -> Boolean = { _, _ -> true },
+    /** "Look up" was opened on this selection: the app may keep the word (ADR 0039). */
+    val looked: (selection: ReaderSelection, language: String?) -> Unit = { _, _ -> },
     val panel: @Composable (translate: Boolean, text: String, language: String?) -> Unit,
 )
 
@@ -196,6 +198,7 @@ internal fun SelectionPanel(
                 if (lookup != null) {
                     if (short) {
                         Toggle(R.string.reader_select_lookup, open == false, SelectionTags.LOOKUP) {
+                            if (open != false) lookup.looked(selection, language)
                             open = if (open == false) null else false
                         }
                     }

@@ -1,5 +1,7 @@
 package app.moreader.feature.reader
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,13 +14,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -38,6 +46,14 @@ object ReaderSettingsTags {
     const val PUBLISHER_STYLES = "reader-publisher-styles"
     const val TIME_LEFT = "reader-settings-time-left"
     const val KEEP_SCREEN_ON = "reader-keep-screen-on"
+    const val JUSTIFIED = "reader-justified"
+    const val THIS_BOOK = "reader-this-book"
+    const val VOLUME_KEYS = "reader-volume-keys"
+    const val ADD_FONT = "reader-add-font"
+    const val DELETE_FONT = "reader-delete-font"
+
+    fun ownFont(id: String) = "reader-own-font-$id"
+
     const val NEW_PDF = "reader-new-pdf"
 
     fun theme(theme: ReaderTheme) = "reader-theme-$theme"
@@ -60,6 +76,11 @@ internal fun ReaderSettingsContent(
     fixedLayout: Boolean,
     onChange: (ReaderPrefs) -> Unit,
     modifier: Modifier = Modifier,
+    /** The user's own fonts, offered after the ones that are there. */
+    ownFonts: OwnFonts? = null,
+    /** "Only for this book"; null: not offered. */
+    onlyThisBook: Boolean? = null,
+    onOnlyThisBook: (Boolean) -> Unit = {},
     /** For a PDF on a phone that can run the new view: whether it is used. Null: there is no choice. */
     newPdf: Boolean? = null,
     onNewPdf: (Boolean) -> Unit = {},
@@ -75,6 +96,14 @@ internal fun ReaderSettingsContent(
             Note(stringResource(R.string.reader_fixed_layout_note))
         }
         if (typography) {
+            if (onlyThisBook != null) {
+                SwitchRow(
+                    stringResource(R.string.reader_only_this_book),
+                    onlyThisBook,
+                    ReaderSettingsTags.THIS_BOOK,
+                    onChange = onOnlyThisBook,
+                )
+            }
             Section(stringResource(R.string.reader_theme)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReaderTheme.entries.forEach { theme ->
@@ -105,10 +134,27 @@ internal fun ReaderSettingsContent(
                     ReaderFont.entries
                         .filter { it != ReaderFont.Dyslexic || format == BookFormat.Epub }
                         .forEach { font ->
-                            Choice(prefs.font == font, ReaderSettingsTags.font(font), fontLabel(font)) { onChange(prefs.copy(font = font)) }
+                            val chosen = prefs.font == font && ownFonts?.fonts?.none { it.id == prefs.ownFont } != false
+                            Choice(chosen, ReaderSettingsTags.font(font), fontLabel(font)) {
+                                onChange(prefs.copy(font = font, ownFont = null))
+                            }
                         }
+                    ownFonts?.fonts?.forEach { font ->
+                        Choice(prefs.ownFont == font.id, ReaderSettingsTags.ownFont(font.id), font.name) {
+                            onChange(prefs.copy(ownFont = font.id))
+                        }
+                    }
                 }
+                ownFonts?.let { OwnFontActions(it, prefs.ownFont) }
             }
+            val justifyApplies = format != BookFormat.Epub || !prefs.publisherStyles
+            SwitchRow(
+                stringResource(R.string.reader_justified),
+                prefs.justified && justifyApplies,
+                ReaderSettingsTags.JUSTIFIED,
+                enabled = justifyApplies,
+            ) { onChange(prefs.copy(justified = it)) }
+            if (!justifyApplies) Note(stringResource(R.string.reader_justified_needs_own_styles))
             val lineHeightApplies = format != BookFormat.Epub || !prefs.publisherStyles
             Section(stringResource(R.string.reader_line_height)) {
                 Stepper(
@@ -155,9 +201,12 @@ internal fun ReaderSettingsContent(
         }
         if (newPdf != null) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SwitchRow(stringResource(R.string.reader_pdf_new), newPdf, ReaderSettingsTags.NEW_PDF, onNewPdf)
+                SwitchRow(stringResource(R.string.reader_pdf_new), newPdf, ReaderSettingsTags.NEW_PDF, onChange = onNewPdf)
                 Note(stringResource(R.string.reader_pdf_new_gives))
             }
+        }
+        SwitchRow(stringResource(R.string.reader_volume_keys), prefs.volumeKeys, ReaderSettingsTags.VOLUME_KEYS) {
+            onChange(prefs.copy(volumeKeys = it))
         }
         SwitchRow(stringResource(R.string.reader_keep_screen_on), prefs.keepScreenOn, ReaderSettingsTags.KEEP_SCREEN_ON) {
             onChange(prefs.copy(keepScreenOn = it))
@@ -258,10 +307,53 @@ private fun SwitchRow(
     label: String,
     checked: Boolean,
     tag: String,
+    enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, modifier = Modifier.testTag(tag))
+    }
+}
+
+/** "Add font" (through the system's file picker) and deleting the chosen one. */
+@Composable
+private fun OwnFontActions(
+    own: OwnFonts,
+    chosen: String?,
+) {
+    val add = own.onAdd
+    val delete = own.onDelete
+    val selected = own.fonts.firstOrNull { it.id == chosen }
+    var asking by remember(chosen) { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (add != null) {
+            val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(add) }
+            TextButton(
+                // Phones name font files in many ways, or not at all: the app checks what was picked.
+                onClick = { picker.launch(arrayOf("*/*")) },
+                modifier = Modifier.testTag(ReaderSettingsTags.ADD_FONT),
+            ) { Text(stringResource(R.string.reader_font_add)) }
+        }
+        if (delete != null && selected != null) {
+            TextButton(onClick = { asking = true }, modifier = Modifier.testTag(ReaderSettingsTags.DELETE_FONT)) {
+                Text(stringResource(R.string.reader_font_delete, selected.name))
+            }
+        }
+    }
+    own.problem?.let { Note(it) }
+    if (asking && selected != null && delete != null) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(R.string.reader_font_delete, selected.name)) },
+            text = { Text(stringResource(R.string.reader_font_delete_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = false
+                    delete(selected)
+                }) { Text(stringResource(R.string.reader_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.reader_cancel)) } },
+        )
     }
 }

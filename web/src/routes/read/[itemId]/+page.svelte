@@ -13,6 +13,7 @@
 	import { listAnnotations, reader2Supported } from '../../../lib/api/reader2';
 	import { getClipping } from '../../../lib/api/journal';
 	import { spotOf, type Spot } from '../../../lib/journal/clippings';
+	import { spotAt } from '../../../lib/journal/words';
 	import { clippingsHref } from '../../../lib/journal/url';
 	import { session } from '../../../lib/session.svelte';
 	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
@@ -38,12 +39,16 @@
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
+	/** `?look=1`: "Just look" (ADR 0039), nothing is kept. */
+	const look = $derived(page.url.searchParams.get('look') === '1');
 
 	$effect(() => {
 		const id = Number(page.params.itemId);
 		// `?annotation=<id>`: open at that highlight or bookmark instead of the saved position.
 		const wanted = page.url.searchParams.get('annotation');
 		const clip = page.url.searchParams.get('clipping');
+		// `?at=<locator>`: the place of a looked-up word (ADR 0039).
+		const at = spotAt(page.url.searchParams.get('at'));
 		let current = true;
 		item = null;
 		file = null;
@@ -95,9 +100,11 @@
 				item = detail;
 				file = files.find((f) => !f.missing) ?? null;
 				initial = progress;
-				spot = linked && linked.item_id === id ? spotOf(linked) : null;
+				spot = linked && linked.item_id === id ? spotOf(linked) : at;
 				if (reader === 'audio' && spot?.position != null)
 					void openAudio(id, { autoplay: true, moment: { at: spot.position, span: spot.span } });
+				else if (reader === 'audio' && untrack(() => look))
+					void openAudio(id, { autoplay: true, look: true });
 				comicWork = loadedWork;
 				series = loadedSeries;
 				workLanguage = language;
@@ -119,7 +126,9 @@
 		const following = item && series ? nextWork(series.works, item.work_id) : null;
 		if (!following || typeof following.item_id !== 'number') return null;
 		return {
-			href: resolve('/read/[itemId]', { itemId: String(following.item_id) }),
+			// Looking goes on into the next volume.
+			href:
+				resolve('/read/[itemId]', { itemId: String(following.item_id) }) + (look ? '?look=1' : ''),
 			label: entryLabel(following) || following.title,
 			itemId: following.item_id
 		};
@@ -127,11 +136,13 @@
 	const seriesHref = $derived(series ? resolve('/series/[id]', { id: String(series.id) }) : null);
 
 	const backHref = $derived(
-		spot && item
-			? clippingsHref(item.work_id, { clipping: spot.id })
-			: item
-				? resolve('/works/[id]', { id: String(item.work_id) })
-				: resolve('/')
+		spot && !spot.id
+			? resolve('/journal/words')
+			: spot && item
+				? clippingsHref(item.work_id, { clipping: spot.id })
+				: item
+					? resolve('/works/[id]', { id: String(item.work_id) })
+					: resolve('/')
 	);
 </script>
 
@@ -161,7 +172,7 @@
 {:else if item && file}
 	{#if reader === 'ebook'}
 		<!-- EPUB, and MOBI/AZW3/FB2 (ADR 0012): foliate-js opens them all -->
-		{#key item.id}
+		{#key `${item.id}:${look}`}
 			<EpubReader
 				itemId={item.id}
 				fileUrl={fileContentUrl(file.id)}
@@ -172,10 +183,12 @@
 				workId={item.work_id}
 				{workLanguage}
 				{spot}
+				{look}
+				fromListening={page.url.searchParams.has('instep')}
 			/>
 		{/key}
 	{:else if reader === 'comic'}
-		{#key item.id}
+		{#key `${item.id}:${look}`}
 			<ComicReader
 				itemId={item.id}
 				title={item.work_title}
@@ -187,10 +200,11 @@
 				next={upcoming}
 				{seriesHref}
 				{spot}
+				{look}
 			/>
 		{/key}
 	{:else if reader === 'pdf'}
-		{#key item.id}
+		{#key `${item.id}:${look}`}
 			<PdfReader
 				itemId={item.id}
 				fileUrl={fileContentUrl(file.id)}
@@ -200,6 +214,7 @@
 				workId={item.work_id}
 				{workLanguage}
 				{spot}
+				{look}
 			/>
 		{/key}
 	{:else if reader === 'unsupported'}

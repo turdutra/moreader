@@ -27,6 +27,7 @@ import app.moreader.data.db.PlayMarkEntity
 import app.moreader.data.db.PlayerBookEntity
 import app.moreader.data.db.PlayerDao
 import app.moreader.data.download.LocalDownloads
+import app.moreader.data.instep.InStepPort
 import app.moreader.data.net.forTransfers
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.LoadError
@@ -62,6 +63,8 @@ class PlaybackSession(
     val progress: ProgressStore? = null,
     /** Audiobooks downloaded for offline listening: played from there. */
     val downloads: LocalDownloads? = null,
+    /** The other format's place (ADR 0040). */
+    val inStep: InStepPort? = null,
 )
 
 /**
@@ -325,6 +328,8 @@ class PlaybackManager(
                 returnToPlace()
                 if (outside) fromOutside = true
                 chapter?.let(::goToChapter)
+                // Reading may have gone on since the book was paused.
+                if (!outside && (!current.playing || session?.inStep?.isAsked(itemId) == true)) offerInStep(itemId, positionNow())
             }
             if (play) play()
             return
@@ -382,6 +387,40 @@ class PlaybackManager(
                 begin(api, signedIn.progress, loaded, prefs, play || playWanted, startAtS, span, book, marks, chapter)
                 playWanted = false
             }
+    }
+
+    private var asking: Job? = null
+
+    /** "You read on, to about here", when the ebook was used after this audiobook was. */
+    private fun offerInStep(
+        itemId: Long,
+        hereS: Double,
+    ) {
+        val port = session?.inStep ?: return
+        asking?.cancel()
+        asking =
+            main.launch {
+                val offer = withContext(Dispatchers.IO) { port.forListening(itemId, hereS) }
+                if (book?.itemId != itemId || visit != null) return@launch
+                if (offer?.asked == true) {
+                    seekTo(offer.seconds)
+                } else {
+                    _state.update { it.copy(inStep = offer) }
+                }
+            }
+    }
+
+    override fun acceptInStep() {
+        val offer = _state.value.inStep ?: return
+        seekTo(offer.seconds)
+    }
+
+    override fun dismissInStep() {
+        val offer = _state.value.inStep ?: return
+        val itemId = _state.value.itemId ?: return
+        val port = session?.inStep
+        _state.update { it.copy(inStep = null) }
+        appScope.launch { port?.decline(itemId, offer.seconds) }
     }
 
     /** Where the loaded book opened; see [currentBody]. */
@@ -513,6 +552,8 @@ class PlaybackManager(
             movedFromOpening = true
             if (kotlin.math.abs(resume - chosen) > Jumps.SAME_S) offerUndo(resume)
         }
+        // Nobody can be asked in the car or from a headset; a moment or a chosen place is no question.
+        if (!fromOutside && startAtS == null && chosen == null) offerInStep(loaded.itemId, resume)
     }
 
     /**
@@ -619,6 +660,11 @@ class PlaybackManager(
         positionS: Double,
         explicit: Boolean,
     ) {
+        // Moved by hand: the offer of another place is answered.
+        if (explicit) {
+            asking?.cancel()
+            _state.update { it.copy(inStep = null) }
+        }
         visit?.let {
             it.over = true
             // Moving about by hand: the moment no longer stops the player at its end.

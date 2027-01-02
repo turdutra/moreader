@@ -24,7 +24,10 @@
 		restoreTarget,
 		type RestoreTarget
 	} from '../reader/locator';
-	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
+	import { loadOther } from '../inStep/load';
+	import { decline, declined, readingOffer, type ReadingOffer } from '../inStep/offer';
+	import InStepBanner from './InStepBanner.svelte';
 	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
@@ -35,12 +38,22 @@
 		LINE_HEIGHT_MAX,
 		LINE_HEIGHT_MIN,
 		LINE_HEIGHT_STEP,
+		bookPart,
+		BOOK_KEYS,
+		loadBookSettings,
 		loadSettings,
 		normalizeSettings,
+		saveBookSettings,
 		saveSettings,
 		themeColors,
+		type BookSettings,
 		type ReaderSettings
 	} from '../reader/settings';
+	import { deleteFont, listFonts, uploadFont, type Font } from '../api/fonts';
+	import { fontFaces } from '../reader/fonts';
+	import type { Picture } from '../reader/pictures';
+	import PictureViewer from './PictureViewer.svelte';
+	import TypeSettings from './TypeSettings.svelte';
 	import { clippingDialogOpen } from '../journal/dialogs';
 	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
 	import { screensLeft } from '../reading/screens';
@@ -71,6 +84,10 @@
 		workLanguage?: string | null;
 		/** Opened from a clipping: go there instead of the saved position. */
 		spot?: Spot | null;
+		/** "Just look" (ADR 0039): nothing is kept until "Keep this place". */
+		look?: boolean;
+		/** "Read from where you stopped listening" was chosen on the book's page. */
+		fromListening?: boolean;
 	}
 
 	let {
@@ -82,8 +99,13 @@
 		fileHint,
 		workId,
 		workLanguage = null,
-		spot = null
+		spot = null,
+		look = false,
+		fromListening = false
 	}: Props = $props();
+
+	// Before anything can be saved or timed.
+	if (untrack(() => look && !spot)) startLook(untrack(() => itemId));
 
 	let host: HTMLElement | undefined = $state();
 	let engine = $state.raw<EpubEngine | null>(null);
@@ -100,10 +122,19 @@
 	let panel = $state<'none' | 'toc' | 'settings' | 'notes' | 'search'>('none');
 	// 'auto' follows the app's theme (system or the user's own choice), see lib/theme.svelte.ts.
 	const systemDark = $derived(resolvedTheme() === 'dark');
-	let settings = $state<ReaderSettings>(
-		loadSettings(typeof localStorage === 'undefined' ? null : localStorage)
+	const storage = typeof localStorage === 'undefined' ? null : localStorage;
+	// The general settings, and this book's own ("Only for this book"), which then wins for type.
+	let general = $state<ReaderSettings>(loadSettings(storage));
+	let own = $state<BookSettings | null>(
+		loadBookSettings(
+			storage,
+			untrack(() => workId)
+		)
 	);
+	const settings = $derived<ReaderSettings>({ ...general, ...own });
 	let conflict = $state<ProgressInfo | null>(null);
+	/** Where listening got to, offered until it is answered or a page is turned (ADR 0040). */
+	let inStep = $state.raw<ReadingOffer | null>(null);
 	// Positions are not saved until the saved one has been restored (opening must not overwrite it).
 	let tracking = false;
 
@@ -223,6 +254,9 @@
 		await goThere(() => engine?.restore(restoreTarget(positionOf(place)) ?? START));
 	}
 
+	/** A page was turned since the book was opened. */
+	let turned = false;
+
 	/** The note of the link that was pressed, open next to it. */
 	let note = $state.raw<{ text: string; hidden: boolean; link: BookLink } | null>(null);
 	let pressed: BookLink | null = null;
@@ -331,16 +365,80 @@
 	const percentText = $derived(`${Math.round(shownFraction * 100)}%`);
 
 	function update(patch: Partial<ReaderSettings>) {
-		settings = normalizeSettings({ ...settings, ...patch });
+		const next = normalizeSettings({ ...settings, ...patch });
+		if (!own) {
+			general = next;
+			return;
+		}
+		own = bookPart(next);
+		// The theme and the layout are the same for every book.
+		const shared = Object.entries(patch).filter(
+			([k]) => !(BOOK_KEYS as readonly string[]).includes(k)
+		);
+		if (shared.length > 0) general = { ...general, ...Object.fromEntries(shared) };
+	}
+
+	function onlyThisBook(on: boolean) {
+		own = on ? bookPart(settings) : null;
+		saveBookSettings(storage, workId, own);
+	}
+
+	// --- own fonts (ADR 0039) ---
+	const withFonts = session.info?.features?.fonts === true;
+	let fonts = $state.raw<Font[] | null>(null);
+	let fontError = $state<string | null>(null);
+	let fontBusy = $state(false);
+
+	async function changeFonts(change: () => Promise<void>) {
+		if (fontBusy) return;
+		fontBusy = true;
+		fontError = null;
+		try {
+			await change();
+			fonts = await listFonts();
+		} catch (e) {
+			fontError = errorMessage(e);
+		} finally {
+			fontBusy = false;
+		}
+	}
+
+	const addFont = (file: File) =>
+		changeFonts(async () => {
+			const added = await uploadFont(file);
+			update({ font: `own:${added.id}` });
+		});
+
+	const removeFont = (font: Font) =>
+		changeFonts(async () => {
+			await deleteFont(font.id);
+			if (settings.font === `own:${font.id}`) update({ font: 'book' });
+		});
+
+	const faces = (s: ReaderSettings) => fontFaces(s.font, window.location.origin);
+
+	// --- a picture of the book, large ---
+	let picture = $state.raw<(Picture & { keyboard: boolean }) | null>(null);
+
+	function closePicture() {
+		const was = picture;
+		picture = null;
+		if (was?.keyboard) (was.element as HTMLElement).focus?.({ preventScroll: true });
 	}
 
 	$effect(() => {
 		const snapshot = $state.snapshot(settings);
 		const dark = systemDark;
-		saveSettings(typeof localStorage === 'undefined' ? null : localStorage, snapshot);
+		saveSettings(storage, $state.snapshot(general));
+		if (own)
+			saveBookSettings(
+				storage,
+				untrack(() => workId),
+				$state.snapshot(own)
+			);
 		// The engine reports the new layout from inside `apply`: what that handler reads and writes
 		// must not become this effect's business, or it runs itself without end.
-		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark));
+		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark, faces(snapshot)));
 	});
 
 	/** Ignored while visiting a clipping (progressSaver.ts). */
@@ -366,11 +464,20 @@
 		if (!tracking || same) return;
 		// A swipe or a scroll: the user reads on from where they are.
 		if (r.turned) {
+			turned = true;
+			inStep = null;
 			endVisit(itemId);
 			back.turned();
 			note = null;
 		}
 		save(r);
+	}
+
+	/** "Keep this place" after "Just look". */
+	function keepHere() {
+		tracking = true;
+		if (here) save(here);
+		void saver?.flush();
 	}
 
 	async function act(action: PageAction) {
@@ -389,6 +496,8 @@
 	/** A page turn of the user ends a visit, when the page really changed. */
 	async function turn(direction: 1 | -1) {
 		const from = here && placeOf(here);
+		turned = true;
+		inStep = null;
 		turning = true;
 		try {
 			await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
@@ -410,8 +519,8 @@
 	}
 
 	function onKeydown(event: KeyboardEvent) {
-		// A clipping dialog has its own keys, wherever the focus fell.
-		if (clippingDialogOpen()) return;
+		// A clipping dialog has its own keys, wherever the focus fell; so has the picture.
+		if (clippingDialogOpen() || picture) return;
 		const target = event.target as HTMLElement | null;
 		if (event.key === 'Escape') return escape();
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
@@ -435,9 +544,38 @@
 		await jump(() => engine?.goToHref(item.href));
 	}
 
+	/** `asked`: "Read from where you stopped listening" was chosen, so nobody is asked again. */
+	async function offerInStep(asked: boolean) {
+		const other = await loadOther(workId, itemId);
+		// A page turned while this was on its way: the reader is reading.
+		if (!other || other.map.ebook_item_id !== itemId || turned || visiting(itemId)) return;
+		const now = here && here.progression !== null ? here : null;
+		const offer = readingOffer(
+			other.map,
+			now && { href: now.href, progression: now.progression ?? 0 },
+			initial,
+			other.progress
+		);
+		if (!offer) return;
+		if (asked) await goInStep(offer);
+		else if (!declined(itemId, offer)) inStep = offer;
+	}
+
+	async function goInStep(offer: ReadingOffer) {
+		inStep = null;
+		await jump(() => engine?.restore({ kind: 'href', ...offer.place }));
+	}
+
+	function stayHere(offer: ReadingOffer) {
+		decline(itemId, offer);
+		inStep = null;
+	}
+
 	async function jumpToConflict() {
 		const current = conflict;
 		conflict = null;
+		// They went to another place: what was compared with the old one is moot.
+		inStep = null;
 		if (!current) return;
 		tools.close();
 		tracking = false;
@@ -463,12 +601,24 @@
 			if (!closeNote()) tools.openMark(id, rect);
 		});
 		instance.onLink((link) => void followLink(link));
+		instance.onPicture((found, keyboard) => {
+			// With a note or a popup open a tap only closes it.
+			if (closeNote() || tools.close()) return;
+			picture = { ...found, keyboard };
+		});
+		if (withFonts) {
+			listFonts().then(
+				(list) => (fonts = list),
+				() => {}
+			);
+		}
 
 		void (async () => {
 			try {
 				if (!host) return;
-				book = await instance.open(fileUrl, host, fileHint);
-				instance.apply($state.snapshot(settings), systemDark);
+				book = await instance.open(fileUrl, host, fileHint, workLanguage);
+				const first = $state.snapshot(settings);
+				instance.apply(first, systemDark, faces(first));
 				phase = 'ready';
 				const target = initial ? restoreTarget(parseLocator(initial.locator)) : null;
 				await instance.restore(target);
@@ -479,7 +629,10 @@
 					await instance.show(spot.locator);
 				}
 				// Late relocations from the restore itself must not count as reading.
-				setTimeout(() => (tracking = true), 400);
+				setTimeout(() => {
+					tracking = true;
+					if (!spot) void offerInStep(fromListening);
+				}, 400);
 			} catch (e) {
 				failure = errorMessage(e);
 				phase = 'error';
@@ -491,7 +644,7 @@
 		tools.dispose();
 		saver?.dispose();
 		timer.dispose();
-		endVisit(itemId);
+		leaveItem(itemId);
 		engine?.destroy();
 	});
 </script>
@@ -596,7 +749,7 @@
 			/>
 		{/if}
 		<div class="visit-slot">
-			<VisitBanner {itemId} />
+			<VisitBanner {itemId} onkeep={keepHere} />
 			{#if back.place && back.fresh && !chrome && !visiting(itemId)}
 				<ReturnButton place="" floating onclick={() => void goBackToPlace()} />
 			{/if}
@@ -622,6 +775,15 @@
 				<button class="btn small secondary" onclick={() => (conflict = null)}>
 					{t('reader.stayHere')}
 				</button>
+			</div>
+		{:else if inStep && !visiting(itemId)}
+			<div class="in-step">
+				<InStepBanner
+					other="listened"
+					title={inStep.title}
+					ongo={() => inStep && void goInStep(inStep)}
+					onstay={() => inStep && stayHere(inStep)}
+				/>
 			</div>
 		{/if}
 
@@ -750,12 +912,27 @@
 						{/each}
 					</div>
 				</div>
+				<TypeSettings
+					{settings}
+					onlyThisBook={own !== null}
+					{fonts}
+					error={fontError}
+					busy={fontBusy}
+					onupdate={update}
+					onbook={onlyThisBook}
+					onupload={(file) => void addFont(file)}
+					ondelete={(font) => void removeFont(font)}
+				/>
 				{#if book?.fixedLayout}
 					<p class="muted">{t('web.reader.fixedLayout')}</p>
 				{/if}
 			</aside>
 		{/if}
 	</div>
+
+	{#if picture}
+		<PictureViewer src={picture.src} alt={picture.alt} onclose={closePicture} />
+	{/if}
 
 	{#if aloud && speech}
 		<ReadAloudBar
@@ -931,6 +1108,13 @@
 		color: var(--text);
 		border: 1px solid var(--border);
 		box-shadow: var(--shadow-lg);
+		z-index: 3;
+	}
+
+	.in-step {
+		position: absolute;
+		inset: auto 0 1rem;
+		pointer-events: none;
 		z-index: 3;
 	}
 

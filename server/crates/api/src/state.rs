@@ -1,5 +1,6 @@
 //! Shared state handed to the router: [`AppState`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -91,6 +92,10 @@ pub struct AppState {
     pub(crate) search_limiter: Arc<SendLimiter>,
     pub(crate) apply_limiter: Arc<SendLimiter>,
     pub(crate) cover_limiter: Arc<SendLimiter>,
+    /// Imports a user may start or preview (ADR 0039): each reads a whole file and the library.
+    pub(crate) import_limiter: Arc<SendLimiter>,
+    /// The users an import is running for: one at a time.
+    importing: Arc<Mutex<HashSet<i64>>>,
     /// Installing a dictionary (one at a time).
     dictionary_jobs: DictionaryJobs,
 }
@@ -106,8 +111,37 @@ pub const APPLIES_PER_WINDOW: usize = 20;
 /// Candidate covers one user may have fetched from the providers in [`SEARCH_WINDOW`]: a search
 /// shows up to 20.
 pub const COVER_FETCHES_PER_WINDOW: usize = 300;
+/// Previews and imports one user may make in [`SEARCH_WINDOW`].
+pub const IMPORTS_PER_WINDOW: usize = 30;
+
+/// A user's turn to import, given back when dropped.
+pub(crate) struct ImportTurn {
+    running: Arc<Mutex<HashSet<i64>>>,
+    user: i64,
+}
+
+impl Drop for ImportTurn {
+    fn drop(&mut self) {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.user);
+    }
+}
 
 impl AppState {
+    /// `None` while an import of this user is running.
+    pub(crate) fn import_turn(&self, user: i64) -> Option<ImportTurn> {
+        let mut running = self
+            .importing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        running.insert(user).then(|| ImportTurn {
+            running: Arc::clone(&self.importing),
+            user,
+        })
+    }
+
     pub fn new(db: Db) -> Self {
         Self::with_config(db, AuthConfig::default())
     }
@@ -139,6 +173,8 @@ impl AppState {
             search_limiter: Arc::new(SendLimiter::new(SEARCHES_PER_WINDOW, SEARCH_WINDOW)),
             apply_limiter: Arc::new(SendLimiter::new(APPLIES_PER_WINDOW, SEARCH_WINDOW)),
             cover_limiter: Arc::new(SendLimiter::new(COVER_FETCHES_PER_WINDOW, SEARCH_WINDOW)),
+            import_limiter: Arc::new(SendLimiter::new(IMPORTS_PER_WINDOW, SEARCH_WINDOW)),
+            importing: Arc::default(),
             dictionary_jobs: DictionaryJobs::new(),
         }
     }

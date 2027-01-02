@@ -1,5 +1,6 @@
 package app.moreader.audio
 
+import app.moreader.data.instep.InStepOffer
 import app.moreader.data.repo.LoadError
 import kotlinx.coroutines.flow.StateFlow
 
@@ -42,6 +43,8 @@ data class PlayerUiState(
     val marks: List<PlayMark> = emptyList(),
     /** The server holds a newer position (another device listened further): where it is, in seconds. */
     val serverPositionS: Double? = null,
+    /** Where reading got to, offered until it is answered or the listener moves (ADR 0040). */
+    val inStep: InStepOffer? = null,
     /**
      * Visiting a moment of the Journal: where the listener really is. While set, no position is saved, until they say
      * "Continue from here" or go back.
@@ -66,6 +69,12 @@ interface PlaybackPort {
         /** How long the moment is: playing stops there. */
         spanS: Double? = null,
     )
+
+    /** "You read on, to about here": go there. */
+    fun acceptInStep() {}
+
+    /** No: not offered again until the other place moves. */
+    fun dismissInStep() {}
 
     fun play()
 

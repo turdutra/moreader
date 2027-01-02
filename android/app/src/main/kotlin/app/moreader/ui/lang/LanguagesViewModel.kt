@@ -18,6 +18,7 @@ import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
 import app.moreader.i18n.AppLanguage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +56,8 @@ data class LanguagesState(
     val models: List<ModelRow> = emptyList(),
     val target: String = "",
     val targets: List<String> = emptyList(),
+    /** "Keep the words I look up"; null: the server has no such list. */
+    val keepWords: Boolean? = null,
 )
 
 class LanguagesViewModel(
@@ -66,6 +69,8 @@ class LanguagesViewModel(
     private val onUnauthorized: () -> Unit,
     /** Where choices made here are kept for the account; null without one. */
     private val account: AccountSettingsRepository? = null,
+    /** Whether the server keeps looked-up words (ADR 0039). */
+    wordsAvailable: Flow<Boolean> = flowOf(false),
 ) : ViewModel() {
     private data class Server(
         val loading: Boolean = true,
@@ -85,8 +90,11 @@ class LanguagesViewModel(
                 build(remote, installed, running, have, target)
             },
             wanted,
-        ) { state, onAccount ->
-            state.copy(dictionaries = state.dictionaries.map { it.copy(onAccount = it.language in onAccount) })
+            combine(wordsAvailable, account?.settings ?: flowOf(null)) { has, settings ->
+                (settings?.keepWords != false).takeIf { has && account != null }
+            },
+        ) { state, onAccount, keep ->
+            state.copy(dictionaries = state.dictionaries.map { it.copy(onAccount = it.language in onAccount) }, keepWords = keep)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, LanguagesState())
 
     init {
@@ -98,6 +106,10 @@ class LanguagesViewModel(
                 .distinctUntilChanged()
                 .collect { models.value = translator.downloaded() }
         }
+    }
+
+    fun setKeepWords(keep: Boolean) {
+        viewModelScope.launch { account?.save(SettingsChange(keepWords = keep)) }
     }
 
     fun refresh() {

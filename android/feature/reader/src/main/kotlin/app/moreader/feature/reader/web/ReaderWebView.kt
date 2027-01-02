@@ -14,6 +14,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.moreader.feature.reader.OwnFont
 import java.io.File
 import java.util.UUID
 
@@ -47,6 +48,7 @@ internal object ReaderWebView {
         onExternalLink: (String) -> Unit,
         /** The process that draws the page is gone: this web view shows nothing any more. */
         onGone: () -> Unit,
+        ownFonts: () -> List<OwnFont> = { emptyList() },
     ): Session {
         val extension = bookFile.extension.lowercase().ifEmpty { "bin" }
         val bookName = "${UUID.randomUUID()}.$extension"
@@ -57,6 +59,7 @@ internal object ReaderWebView {
                 .addPathHandler(BookRequestPolicy.READER_PREFIX, ReaderAssetHandler(context, "reader"))
                 .addPathHandler(BookRequestPolicy.FOLIATE_PREFIX, ReaderAssetHandler(context, "foliate"))
                 .addPathHandler(BookRequestPolicy.BOOK_PREFIX, BookFileHandler(bookName, bookFile, mimeType))
+                .addPathHandler(BookRequestPolicy.FONT_PREFIX, FontHandler(ownFonts))
                 .build()
 
         val webView = SelectionWebView(context)

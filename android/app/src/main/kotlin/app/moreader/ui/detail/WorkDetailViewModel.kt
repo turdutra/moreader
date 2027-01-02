@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.moreader.AccountServices
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.instep.InStepEntry
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.ItemProgress
 import app.moreader.data.model.WorkDetail
@@ -19,6 +20,7 @@ import app.moreader.ui.common.RetryAfterFailure
 import app.moreader.ui.downloads.DownloadRequester
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -59,6 +61,8 @@ data class WorkDetailState(
     val deleted: Deleted? = null,
     /** A correction of the genres and tags on its way (ADR 0036). */
     val about: AboutSave = AboutSave(),
+    /** "Read from where you stopped listening" or the reverse, in the Read button's menu (ADR 0040). */
+    val inStep: InStepEntry? = null,
 )
 
 data class AboutSave(
@@ -111,6 +115,27 @@ class WorkDetailViewModel(
     private val deleted = MutableStateFlow<Deleted?>(null)
 
     private val about = MutableStateFlow(AboutSave())
+
+    private val inStep = MutableStateFlow<InStepEntry?>(null)
+    private var checking: Job? = null
+
+    /** Whether the other format's place is worth going to (ADR 0040), of a book with both. */
+    fun checkInStep() {
+        val port = account?.inStep ?: return
+        checking?.cancel()
+        checking =
+            viewModelScope.launch {
+                val list = items.first()
+                val ebook = list.firstOrNull { it.kind == ItemKind.Epub && !it.missing }
+                val both = ebook != null && list.any { it.kind == ItemKind.Audio && !it.missing }
+                inStep.value = if (ebook != null && both) port.forBook(ebook.id) else null
+            }
+    }
+
+    fun askInStep(itemId: Long) {
+        account?.inStep?.ask(itemId)
+        inStep.value = null
+    }
 
     /** The items of the work, from the cache. */
     private val items = repository.observeWork(workId).map { it?.items.orEmpty() }.distinctUntilChanged()
@@ -193,7 +218,8 @@ class WorkDetailViewModel(
             about,
         ) { page, items, dialog, done, saving ->
             page.copy(deleteChoices = deleteChoices(items), deletion = dialog, deleted = done, about = saving)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkDetailState())
+        }.combine(inStep) { page, entry -> page.copy(inStep = entry) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkDetailState())
 
     /** The screen's actions on the user's own data; null without an account. */
     val actions: WorkPersonalActions? =

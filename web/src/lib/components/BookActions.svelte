@@ -2,6 +2,9 @@
 	// The one row of buttons of a book page (Read or Listen, Download, the stars and Status), the
 	// gear in the page's top right corner, one line about my review under it (it lives in the Journal, ADR 0023), and the dialogs
 	// they open.
+	import { getInStep, inStepSupported, type InStep } from '../api/inStep';
+	import { LISTEN_FROM_READING, inStepSection } from '../inStep/menu';
+	import { session } from '../session.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, untrack } from 'svelte';
@@ -149,6 +152,11 @@
 		);
 		void loadMine();
 		void loadQuarantined();
+		if (untrack(() => bothFormats && inStepSupported(session.info)))
+			getInStep(untrack(() => work.id)).then(
+				(found) => (map = found),
+				() => {}
+			);
 	});
 
 	// --- Read / Listen ---
@@ -166,7 +174,29 @@
 			: t('common.missingCapital')
 	);
 
+	// The other format's place, when it is worth going to (ADR 0040).
+	let map = $state.raw<InStep | null>(null);
+	const bothFormats = $derived(
+		items.some((i) => i.item.kind === 'epub') && items.some((i) => i.item.kind === 'audio')
+	);
+	const inStep = $derived(map ? inStepSection(map, items, readHref) : null);
+	const readSections = $derived.by(() => {
+		const [first, ...rest] = formatSections(formats, readHref, primary);
+		return inStep?.section ? [first, inStep.section, ...rest] : [first, ...rest];
+	});
+
 	function chooseFormat(id: string) {
+		if (id.startsWith('look:')) {
+			// The others are links to the reader.
+			if (primary?.audio) void openAudio(primary.item.id, { autoplay: true, look: true });
+			return;
+		}
+		if (id === LISTEN_FROM_READING) {
+			if (map && inStep?.listenAt != null)
+				void openAudio(map.audio_item_id, { autoplay: true, from: inStep.listenAt });
+			return;
+		}
+		if (!id.startsWith('format:')) return;
 		const itemId = Number(id.slice('format:'.length));
 		// The other formats are links; only the audio ones need code.
 		if (formats.find((f) => f.item.id === itemId)?.audio)
@@ -381,16 +411,14 @@
 			{:else}
 				<a class="btn" href={readHref(primary.item.id)}>{label}</a>
 			{/if}
-			{#if formats.length > 1}
-				<Menu
-					label={t('common.chooseFormat')}
-					sections={formatSections(formats, readHref)}
-					onselect={chooseFormat}
-					buttonClass="btn caret"
-				>
-					{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
-				</Menu>
-			{/if}
+			<Menu
+				label={formats.length > 1 ? t('common.chooseFormat') : t('common.moreActions')}
+				sections={readSections}
+				onselect={chooseFormat}
+				buttonClass="btn caret"
+			>
+				{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
+			</Menu>
 		</div>
 	{:else}
 		<button class="btn" type="button" disabled>{label}</button>

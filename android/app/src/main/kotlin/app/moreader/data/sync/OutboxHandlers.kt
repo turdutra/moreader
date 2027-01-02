@@ -8,6 +8,7 @@ import app.moreader.data.api.CreateBookmarkRequestDto
 import app.moreader.data.api.CreateClippingRequestDto
 import app.moreader.data.api.CreateCollectionRequestDto
 import app.moreader.data.api.CreateReadRequestDto
+import app.moreader.data.api.CreateWordRequestDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.PastReadRequestDto
 import app.moreader.data.api.ProgressInfoDto
@@ -137,6 +138,9 @@ class OutboxHandlers(
                     journal?.mergeClipping(saved.toEntity(serverId))
                 },
             OutboxKinds.CLIPPING_DELETE to op(ClippingIdOp.serializer(), missingIsDone = true) { api.deleteClipping(it.id) },
+            OutboxKinds.WORD_CREATE to op(WordCreateOp.serializer()) { createWord(it) },
+            OutboxKinds.WORD_UPDATE to op(WordUpdateOp.serializer(), missingIsDone = true) { api.updateWord(it.id, it.known) },
+            OutboxKinds.WORD_DELETE to op(WordIdOp.serializer(), missingIsDone = true) { api.deleteWord(it.id) },
             OutboxKinds.JOURNAL_REVIEW to
                 op(JournalReviewOp.serializer(), onRefused = { markReadDeleted(it.readId) }) { createPastRead(it) },
             OutboxKinds.READING_GOAL_PUT to
@@ -369,6 +373,17 @@ class OutboxHandlers(
     private suspend fun createAnnotation(op: AnnotationCreateOp) {
         val made = api.createAnnotation(op.itemId, CreateAnnotationRequestDto(op.id, op.kind, op.locator, op.color, op.note))
         personal.mergeAnnotation(made.toEntity(serverId))
+    }
+
+    /** The word is worth keeping without its book: a server that does not know the item (or an old one) gets it bare. */
+    private suspend fun createWord(op: WordCreateOp) {
+        val body = CreateWordRequestDto(op.id, op.word, op.language, op.sentence, op.itemId, op.locator)
+        try {
+            api.createWord(body)
+        } catch (e: ApiException) {
+            if (e.status != 404 || op.itemId == null) throw e
+            api.createWord(body.copy(itemId = null, locator = null))
+        }
     }
 
     private suspend fun createClipping(op: ClippingCreateOp) {

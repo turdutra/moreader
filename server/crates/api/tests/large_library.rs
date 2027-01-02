@@ -459,6 +459,18 @@ async fn timings() {
             size / 1000
         );
     }
+    // Finding duplicates (ADR 0039, 12) is for admins only, and has to stay under a second.
+    if "duplicates".contains(&only) {
+        let admin = app.token("admin", "bench").await;
+        let uri = "/api/v1/works/duplicates";
+        let (time, size) = median(&app, rounds, || Req::get(uri).bearer(&admin)).await;
+        let found = app.send(Req::get(uri).bearer(&admin)).await.json["total"].clone();
+        println!(
+            "| duplicates ({found} groups), as admin | {} | | {} |",
+            ms(time),
+            size / 1000
+        );
+    }
     // The covers of a grid, all asked for at once as a browser does; the thumbnails are there.
     let shown = [13, 23, 33, 43, 63];
     let covers = app.config.path().join("covers");

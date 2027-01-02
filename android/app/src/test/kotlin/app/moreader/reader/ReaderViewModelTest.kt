@@ -89,6 +89,7 @@ class ReaderViewModelTest {
         store: ViewModelStore? = null,
         visit: (suspend () -> BookPosition?)? = null,
         clock: () -> Long = System::currentTimeMillis,
+        look: Boolean = false,
     ): ReaderViewModel {
         fake.start()
         val http = TestHttp(listOf(fake.baseUrl))
@@ -125,7 +126,7 @@ class ReaderViewModelTest {
         val repo = BookRepository(http.api(fake.baseUrl), folder.newFolder(), {}, clock = { now })
 
         fun build() =
-            ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0, visit = visit, clock = clock)
+            ReaderViewModel(repo, 5, ItemKind.Epub, "Dune", prefs, saveScope, saveDelayMs = 0, visit = visit, clock = clock, look = look)
         // In a store the view model is cleared like a screen's: its own scope is cancelled with it.
         return if (store == null) {
             build().also { models += it }
@@ -181,6 +182,24 @@ class ReaderViewModelTest {
             withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
             assertTrue("ch2.xhtml" in puts().single().body!!.utf8())
             assertEquals(null, vm.returnTo.value)
+        }
+
+    @Test fun `just looking saves nothing until the place is kept`() =
+        runBlocking {
+            val vm = viewModel(look = true)
+            vm.ready()
+            vm.userTurned()
+            vm.onPosition(BookPosition("ch2.xhtml", totalProgression = 0.2))
+            vm.readHere()
+            vm.flush()
+            delay(200)
+            assertTrue(puts().isEmpty())
+
+            vm.keepPlace()
+
+            withTimeout(10_000) { while (puts().isEmpty()) delay(20) }
+            assertTrue("ch2.xhtml" in puts().first().body!!.utf8())
+            assertEquals(false, vm.looking.value)
         }
 
     @Test fun `starting to read aloud ends a visit where the reader is`() =

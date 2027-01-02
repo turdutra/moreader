@@ -4530,6 +4530,187 @@
         ]
       }
     },
+    "/api/v1/items/{id}/pages/{index}/hide": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Hide a page, in every comic of the series that has the same picture.",
+        "operationId": "hide_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Only say what it would concern. Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The first page is the cover and is never hidden (`cover_page`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page, not a comic, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/pages/{index}/show": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Show a hidden page again, in every comic of the series that has the same picture.",
+        "operationId": "show_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChange"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page, not a comic, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/progress": {
       "get": {
         "tags": [
@@ -6118,6 +6299,271 @@
         ]
       }
     },
+    "/api/v1/me/fonts": {
+      "get": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "Your fonts.",
+        "operationId": "list_my_fonts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FontInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "Upload a font. At most 10 per account.",
+        "operationId": "upload_my_font",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/FontUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FontInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `file` part (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You have 10 fonts (`too_many_fonts`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More than 5 MiB (`font_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not a TTF, OTF or WOFF2 font (`unsupported_font`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/fonts/{id}": {
+      "delete": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "Delete a font of yours.",
+        "operationId": "delete_my_font",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Font id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such font",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/fonts/{id}/file": {
+      "get": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "The bytes of a font of yours. It never changes, so it can be kept for a year.",
+        "operationId": "get_my_font_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Font id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The font (`font/ttf`, `font/otf` or `font/woff2`)",
+            "content": {
+              "font/woff2": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "You have it (`If-None-Match`)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such font",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/hidden": {
       "get": {
         "tags": [
@@ -6387,6 +6833,380 @@
           },
           "404": {
             "description": "You had not hidden it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/imports": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your imports, newest first.",
+        "operationId": "list_imports",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Import a file. Nothing that is there is overwritten, and the same file again adds nothing.",
+        "operationId": "create_import",
+        "parameters": [
+          {
+            "name": "reviews",
+            "in": "query",
+            "description": "Stars and review texts.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "shelves",
+            "in": "query",
+            "description": "Shelves (tags), as folders of the books that are in the library.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "to_read",
+            "in": "query",
+            "description": "The want-to-read list.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines",
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not such an export (`unknown_format`) or too many lines (`too_many_lines`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another import of yours is running (`import_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Bigger than 10 MB (`import_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too often (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/imports/preview": {
+      "post": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "What importing a file would do. The body is the CSV file; nothing is stored.",
+        "operationId": "preview_import",
+        "parameters": [
+          {
+            "name": "reviews",
+            "in": "query",
+            "description": "Stars and review texts.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "shelves",
+            "in": "query",
+            "description": "Shelves (tags), as folders of the books that are in the library.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "to_read",
+            "in": "query",
+            "description": "The want-to-read list.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines",
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not such an export (`unknown_format`) or too many lines (`too_many_lines`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another import of yours is running (`import_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Bigger than 10 MB (`import_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too often (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/imports/{id}": {
+      "delete": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Take an import back, for 30 days. What was changed since stays.",
+        "operationId": "undo_import",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportUndone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such import of yours, or taken back already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Older than 30 days (`too_late`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7226,6 +8046,389 @@
         ]
       }
     },
+    "/api/v1/me/words": {
+      "get": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Your words, the latest look-up first.",
+        "operationId": "list_my_words",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to find in the word, its sentence or the book's title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "description": "Only the words marked as known, or only the others.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 500, default 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad `limit`, `offset` or `q` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Keep a word you looked up. A word you have in that language already (compared without case) is\ncounted again and takes the newest sentence and place.",
+        "operationId": "save_my_word",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "You had it (or this `id` was sent before)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty or too long word or sentence, or a bad language, id or locator (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You keep 20,000 words already (`too_many_words`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/words/export": {
+      "get": {
+        "tags": [
+          "words"
+        ],
+        "summary": "All your words as a file: CSV for a spreadsheet, or text for Anki.",
+        "operationId": "export_my_words",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`csv` or `anki` (tab separated text that Anki imports).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An attachment",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown format (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/words/{id}": {
+      "delete": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Delete a word.",
+        "operationId": "delete_my_word",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Word id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such word",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Mark a word as known or not.",
+        "operationId": "update_my_word",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Word id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such word",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/progress": {
       "get": {
         "tags": [
@@ -8045,6 +9248,66 @@
           },
           "404": {
             "description": "No such series",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}/repeated-pages": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The suggestions and decisions of a series.",
+        "operationId": "get_repeated_pages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeatedPages"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such series, or you may not identify books",
             "content": {
               "application/json": {
                 "schema": {
@@ -9323,6 +10586,149 @@
         ]
       }
     },
+    "/api/v1/works/duplicates": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Books that may be in the library twice.",
+        "description": "Grouped by the same files, the same ISBN or ASIN, or nearly the same title and an author in\ncommon. Worked out from the database when asked; no file is read. Works you hid, gone and\ntrashed ones are left out.",
+        "operationId": "list_duplicate_works",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Groups per page (default 20, at most 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicatePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/duplicates/different": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "These are not one book.",
+        "description": "Every pair of the works (or of the items) is remembered: \"Find duplicates\" does not show them\ntogether again, and neither \"Merge duplicate books\" nor a scan joins them. A merge by hand\nstill does.",
+        "operationId": "set_works_different",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DifferentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Remembered"
+          },
+          "400": {
+            "description": "Not one list of 2 to 100 ids (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin, or no such work or item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/ids": {
       "get": {
         "tags": [
@@ -10331,6 +11737,83 @@
         ]
       }
     },
+    "/api/v1/works/{id}/in-step": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user\nused last, else the first one that can be matched.",
+        "operationId": "in_step",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "description": "The ebook or audiobook being opened: only pairs with it are looked at.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InStep"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No map: the book has only one of the two formats, or they cannot be matched"
+          },
+          "304": {
+            "description": "Unchanged (`If-None-Match`)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work or item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/{id}/journal-review": {
       "post": {
         "tags": [
@@ -11208,6 +12691,10 @@
             },
             "description": "The languages whose dictionaries you want on your devices."
           },
+          "keep_words": {
+            "type": "boolean",
+            "description": "Keep the words that are looked up (on by default). Always sent; optional here because\nolder servers do not have it."
+          },
           "library_filter": {
             "oneOf": [
               {
@@ -11823,6 +13310,11 @@
               "format": "int64"
             },
             "description": "The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list\nevery time, not only changes. Books only in these are left out of lists."
+          },
+          "hidden_pages_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps\npage lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them\nagain when this is another number. Absent from older servers."
           },
           "hidden_works": {
             "type": "array",
@@ -13135,6 +14627,51 @@
           }
         }
       },
+      "CreateWordRequest": {
+        "type": "object",
+        "required": [
+          "word",
+          "language"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A UUID made by the client, so that a repeated upload counts once; the server makes one when\nit is left out."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "language": {
+            "type": "string",
+            "description": "A language tag (`en`, `pt-BR`); `und` when the book does not say."
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The place in the item; ignored without `item_id`."
+          },
+          "sentence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 1,000 characters."
+          },
+          "word": {
+            "type": "string",
+            "description": "At most 200 characters."
+          }
+        }
+      },
       "CreatedAppPassword": {
         "allOf": [
           {
@@ -13607,6 +15144,274 @@
           }
         }
       },
+      "DifferentRequest": {
+        "type": "object",
+        "description": "Give works, or items that are the same file, as not one book: exactly one of the two lists,\nwith 2 to 100 ids.",
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "work_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "DuplicateGroup": {
+        "type": "object",
+        "description": "Works that may be one book. A single work: two of its items are the same file.",
+        "required": [
+          "reason",
+          "formats_differ",
+          "works"
+        ],
+        "properties": {
+          "formats_differ": {
+            "type": "boolean",
+            "description": "One has only an ebook and another only an audiobook."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DuplicateReason"
+          },
+          "works": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateWork"
+            }
+          }
+        }
+      },
+      "DuplicateItem": {
+        "type": "object",
+        "description": "One format of a copy.",
+        "required": [
+          "id",
+          "library_id",
+          "library",
+          "kind",
+          "path",
+          "size",
+          "missing",
+          "deletable"
+        ],
+        "properties": {
+          "deletable": {
+            "type": "boolean",
+            "description": "It can be deleted with `POST /api/v1/trash`."
+          },
+          "duration_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the book it belongs to."
+          },
+          "library": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "Its files are gone from the disk."
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "path": {
+            "type": "string",
+            "description": "The file or folder, relative to the library folder."
+          },
+          "same_file": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set when another item has the very same files: equal for all of those."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes, all files together."
+          }
+        }
+      },
+      "DuplicatePage": {
+        "type": "object",
+        "description": "One page of groups, the surest first.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many groups there are in all."
+          }
+        }
+      },
+      "DuplicateReason": {
+        "type": "string",
+        "description": "Why the works of a group may be one book.",
+        "enum": [
+          "same_file",
+          "same_id",
+          "similar"
+        ]
+      },
+      "DuplicateWork": {
+        "type": "object",
+        "description": "One of the works of a group.",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "items"
+        ],
+        "properties": {
+          "asin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chapter_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "chapter_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateItem"
+            }
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "volume_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The last number of a file that holds several."
+          },
+          "volume_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Comics: the volume and chapter."
+          }
+        }
+      },
       "EmptiedTrash": {
         "type": "object",
         "description": "What emptying the trash did.",
@@ -13787,6 +15592,18 @@
           "send_to_ereader"
         ],
         "properties": {
+          "fonts": {
+            "type": "boolean",
+            "description": "`/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because\nolder servers do not have it."
+          },
+          "import": {
+            "type": "boolean",
+            "description": "`/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).\nAlways sent; optional here because older servers do not have it."
+          },
+          "in_step": {
+            "type": "boolean",
+            "description": "`GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because\nolder servers do not have it (absent means false)."
+          },
           "library_entries": {
             "type": "boolean",
             "description": "`GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one\nlist (ADR 0034). Always sent; optional here because older servers do not have it (absent\nmeans false)."
@@ -13802,6 +15619,10 @@
           "translate": {
             "type": "boolean",
             "description": "`POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always\nsent; optional here because older servers do not have it (absent means false)."
+          },
+          "words": {
+            "type": "boolean",
+            "description": "`/api/v1/me/words`: the words that are looked up are kept (ADR 0039 slice 7). Always sent;\noptional here because older servers do not have it."
           }
         }
       },
@@ -13891,6 +15712,54 @@
           },
           "item": {
             "$ref": "#/components/schemas/ItemDetail"
+          }
+        }
+      },
+      "FontInfo": {
+        "type": "object",
+        "description": "A font of yours.",
+        "required": [
+          "id",
+          "name",
+          "format",
+          "size",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "format": {
+            "type": "string",
+            "description": "`ttf`, `otf` or `woff2`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "The family name from the font, or from the file's name; unique among your fonts."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes."
+          }
+        }
+      },
+      "FontUpload": {
+        "type": "object",
+        "description": "What the multipart body looks like (documentation only).",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "A TTF, OTF or WOFF2 file, at most 5 MiB."
           }
         }
       },
@@ -14064,6 +15933,363 @@
             "type": "integer",
             "format": "int64",
             "description": "How many match in all."
+          }
+        }
+      },
+      "ImportCounts": {
+        "type": "object",
+        "required": [
+          "lines",
+          "library",
+          "new",
+          "already_there",
+          "unreadable",
+          "nothing",
+          "age_limit",
+          "books",
+          "reads",
+          "reviews",
+          "shelved",
+          "shelves_left_out"
+        ],
+        "properties": {
+          "age_limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "already_there": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "books": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Books that get something."
+          },
+          "library": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lines matched with a book of the library that gets something."
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "new": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lines for books that are not in the library."
+          },
+          "nothing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reads": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shelved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Books put on shelves (once per shelf)."
+          },
+          "shelves_left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Books with shelves that are not in the library, so are put on none."
+          },
+          "unreadable": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ImportInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "created_at",
+          "books",
+          "reads",
+          "reviews",
+          "shelved"
+        ],
+        "properties": {
+          "books": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reads": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shelved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource"
+          },
+          "undo_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Can be taken back until then; null once it cannot be."
+          },
+          "undone_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds; null while it stands."
+          }
+        }
+      },
+      "ImportLine": {
+        "type": "object",
+        "required": [
+          "line",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The line of the file it starts on.",
+            "minimum": 0
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          },
+          "title": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The book of the library it was matched with."
+          },
+          "work_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ImportPreview": {
+        "type": "object",
+        "required": [
+          "source",
+          "counts",
+          "shelves",
+          "lines"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportLine"
+            }
+          },
+          "shelves": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The folders that books would be put in."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource"
+          }
+        }
+      },
+      "ImportProblem": {
+        "type": "string",
+        "enum": [
+          "no_title",
+          "not_text",
+          "broken"
+        ]
+      },
+      "ImportResult": {
+        "type": "object",
+        "required": [
+          "source",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "To take it back with; null when there was nothing to add."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource"
+          }
+        }
+      },
+      "ImportSource": {
+        "type": "string",
+        "enum": [
+          "goodreads",
+          "storygraph"
+        ]
+      },
+      "ImportState": {
+        "type": "string",
+        "enum": [
+          "library",
+          "new",
+          "already_there",
+          "nothing",
+          "age_limit",
+          "unreadable"
+        ]
+      },
+      "ImportUndone": {
+        "type": "object",
+        "required": [
+          "reads",
+          "reviews",
+          "shelved"
+        ],
+        "properties": {
+          "reads": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shelved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "InStep": {
+        "type": "object",
+        "description": "An ebook and its audiobook in step.",
+        "required": [
+          "level",
+          "ebook_item_id",
+          "audio_item_id",
+          "anchors",
+          "chapters",
+          "titles",
+          "made_at"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "`[seconds on the whole audiobook, index into chapters, progression in that file]`, in\norder. Between two anchors a place is estimated in proportion; before the first and after\nthe last the two formats are not in step."
+          },
+          "audio_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `href` of every file of the EPUB's spine."
+          },
+          "ebook_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1: an anchor for each chapter. 2: for each sentence."
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InStepTitle"
+            },
+            "description": "The words of the places."
+          }
+        }
+      },
+      "InStepTitle": {
+        "type": "object",
+        "description": "The words of a place, from a moment on.",
+        "required": [
+          "seconds",
+          "title"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -15183,6 +17409,31 @@
           }
         }
       },
+      "PageChange": {
+        "type": "object",
+        "description": "What hiding or showing a page concerns.",
+        "required": [
+          "comics",
+          "exact",
+          "page_only"
+        ],
+        "properties": {
+          "comics": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comics of the series (or of the book, without one) have the picture.",
+            "minimum": 0
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "False: the page is not among the first or last five, where pictures are counted, so there\nmay be more."
+          },
+          "page_only": {
+            "type": "boolean",
+            "description": "The archive has no checksum for the page: only this page of this file is meant."
+          }
+        }
+      },
       "PageInfo": {
         "type": "object",
         "description": "One page of a comic.",
@@ -15198,6 +17449,10 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "The readers skip this page: a person hid it (ADR 0039 slice 13). It keeps its number and\ncan still be fetched. Absent (also from older servers): false."
           },
           "index": {
             "type": "integer",
@@ -15220,6 +17475,25 @@
           }
         }
       },
+      "PageRef": {
+        "type": "object",
+        "description": "A page to show for a group, and what `.../hide` and `.../show` take.",
+        "required": [
+          "item_id",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PagesResponse": {
         "type": "object",
         "description": "The pages of a comic in reading order.",
@@ -15232,6 +17506,11 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "hidden_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`hidden_pages_revision` of `GET /api/v1/me/changes` when this list was made: a client that\nkeeps the list asks again when that number is another. Absent from older servers, which\ncannot hide pages."
           },
           "pages": {
             "type": "array",
@@ -15893,6 +18172,99 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepeatedGroup": {
+        "type": "object",
+        "description": "A picture that is in several comics of a series, or that was hidden in it.",
+        "required": [
+          "hidden",
+          "count",
+          "pages",
+          "sample"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comics have it among their first or last five pages (a hidden one: at least 1).",
+            "minimum": 0
+          },
+          "crc": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "CRC-32 and size of the picture; null for a single page without a checksum.",
+            "minimum": 0
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepeatedPage"
+            },
+            "description": "Those comics, one page each, in reading order."
+          },
+          "sample": {
+            "$ref": "#/components/schemas/PageRef"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "RepeatedPage": {
+        "type": "object",
+        "description": "One page of a group.",
+        "required": [
+          "item_id",
+          "work_id",
+          "index",
+          "label"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "As in `GET /api/v1/items/{id}/pages`.",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string",
+            "description": "The title of the book."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RepeatedPages": {
+        "type": "object",
+        "required": [
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepeatedGroup"
+            },
+            "description": "Hidden ones first, then by `count`."
+          }
+        }
       },
       "ResetPasswordRequest": {
         "type": "object",
@@ -17618,6 +19990,13 @@
             },
             "description": "The whole list, at most 64 language codes."
           },
+          "keep_words": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Keep the words that are looked up."
+          },
           "library_filter": {
             "oneOf": [
               {
@@ -17717,6 +20096,17 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "UpdateWordRequest": {
+        "type": "object",
+        "required": [
+          "known"
+        ],
+        "properties": {
+          "known": {
+            "type": "boolean"
           }
         }
       },
@@ -17860,6 +20250,83 @@
           "shared"
         ]
       },
+      "WordInfo": {
+        "type": "object",
+        "description": "A word you looked up.",
+        "required": [
+          "id",
+          "word",
+          "language",
+          "known",
+          "count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it was looked up."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "description": "A UUID."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "known": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": "string",
+            "description": "A language tag (`en`, `pt-BR`)."
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The place in the item (a Readium Locator), with `item_id`."
+          },
+          "sentence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sentence it stood in, when known."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "word": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The book it was looked up in, while you may see it. `work_title` stays when the book goes."
+          },
+          "work_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "WordLookup": {
         "type": "object",
         "description": "The entries of one word of the selection.",
@@ -17878,6 +20345,36 @@
           "word": {
             "type": "string",
             "description": "The word as selected, without the punctuation around it."
+          }
+        }
+      },
+      "WordPage": {
+        "type": "object",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WordInfo"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many words match, on all pages."
           }
         }
       },
@@ -18591,6 +21088,14 @@
     {
       "name": "trash",
       "description": "Deleting books, and the trash they stay in for 30 days (admin only, ADR 0030)"
+    },
+    {
+      "name": "words",
+      "description": "The words you looked up (ADR 0039). Private"
+    },
+    {
+      "name": "fonts",
+      "description": "Fonts of your own for the reader (ADR 0039)"
     },
     {
       "name": "works",

@@ -61,6 +61,11 @@ object OutboxKinds {
     /** A change of the account's settings (ADR 0025); sent in the order made. */
     const val SETTINGS_PATCH = "settings_patch"
 
+    // The words that were looked up (ADR 0039).
+    const val WORD_CREATE = "word_create"
+    const val WORD_UPDATE = "word_update"
+    const val WORD_DELETE = "word_delete"
+
     /** The payload fields that hold a folder id, and the one that holds a read id (what a temporary id is replaced in). */
     val COLLECTION_ID_FIELDS = setOf("collection_id", "parent_id")
     val READ_ID_FIELDS = setOf("read_id")
@@ -252,4 +257,25 @@ data class JournalReviewOp(
 data class ReadingGoalOp(
     val year: Int,
     val books: Long? = null,
+)
+
+@Serializable
+data class WordCreateOp(
+    val id: String,
+    val word: String,
+    val language: String,
+    val sentence: String? = null,
+    @SerialName("item_id") val itemId: Long? = null,
+    val locator: JsonObject? = null,
+)
+
+@Serializable
+data class WordUpdateOp(
+    val id: String,
+    val known: Boolean,
+)
+
+@Serializable
+data class WordIdOp(
+    val id: String,
 )

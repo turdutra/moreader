@@ -25,7 +25,16 @@ import { noteBehind, type BookNote } from './notes';
 import { actionForKey, actionForTap, type PageAction } from './pageActions';
 import type { Box } from './popover';
 import { isMarkupType, sanitizeMarkup, stripActiveContent } from './sanitize';
-import { epubCss, marginGap, marginMaxInline, type ReaderSettings } from './settings';
+import {
+	epubCss,
+	marginGap,
+	marginMaxInline,
+	type FontFace,
+	type ReaderSettings
+} from './settings';
+import { chapterLanguage } from './language';
+import { pictureAt, tapOpensPicture, type Picture } from './pictures';
+import { sentenceAround } from './sentence';
 import { EPUB_TYPE, type Locator, type RestoreTarget } from './locator';
 import { quoteOf, sameText } from './textAnchor';
 import { isSwipe, noInput, userTurned } from './turn';
@@ -35,6 +44,8 @@ export interface SelectionInfo {
 	text: string;
 	rect: Box;
 	locator: Locator;
+	/** The sentence around the words. */
+	sentence?: string;
 }
 
 /** A highlight to draw. `color` is the name of a CSS custom property. */
@@ -111,7 +122,13 @@ export interface EpubEngine {
 	 * Download the book and show it in `host`. Rejects with a readable `Error`. `hint` is the name
 	 * and MIME type foliate-js sees (EPUB by default; MOBI, AZW3 and FB2 need theirs, ADR 0012).
 	 */
-	open(url: string, host: HTMLElement, hint?: FileHint): Promise<BookInfo>;
+	/** `language`: the work's, for a file that does not say. */
+	open(
+		url: string,
+		host: HTMLElement,
+		hint?: FileHint,
+		language?: string | null
+	): Promise<BookInfo>;
 	/** Show the saved position (or the first page when there is none). */
 	restore(target: RestoreTarget | null): Promise<void>;
 	next(): Promise<void>;
@@ -119,7 +136,9 @@ export interface EpubEngine {
 	goToHref(href: string): Promise<void>;
 	goToFraction(fraction: number): Promise<void>;
 	/** Apply layout and theme; `systemDark` resolves the `auto` theme. */
-	apply(settings: ReaderSettings, systemDark: boolean): void;
+	apply(settings: ReaderSettings, systemDark: boolean, faces?: FontFace[]): void;
+	/** A picture of the book was tapped (or chosen with the keyboard): show it large. */
+	onPicture(listener: (picture: Picture, keyboard: boolean) => void): void;
 	onRelocate(listener: (r: Relocation) => void): void;
 	/** A key was pressed or the page was tapped (also inside the book's frame). */
 	onAction(listener: (a: PageAction) => void): void;
@@ -194,6 +213,11 @@ export function createEpubEngine(): EpubEngine {
 	const selectionListeners: ((s: SelectionInfo | null) => void)[] = [];
 	const linkListeners: ((link: BookLink) => void)[] = [];
 	const markListeners: ((id: string, rect: Box) => void)[] = [];
+	const pictureListeners: ((picture: Picture, keyboard: boolean) => void)[] = [];
+	const emitPicture = (p: Picture, keyboard: boolean) =>
+		pictureListeners.forEach((l) => l(p, keyboard));
+	/** The book's language, for chapters that do not say theirs. */
+	let bookLanguage: (string | null | undefined)[] = [];
 	let marks = new Map<string, MarkSpec>();
 	/** What is drawn in each chapter's overlay, to take away what was deleted. */
 	const drawn = new WeakMap<Overlayer, Set<string>>();
@@ -332,6 +356,46 @@ export function createEpubEngine(): EpubEngine {
 		};
 	}
 
+	/** The sentence of the paragraph the words are in. */
+	function sentenceOf(doc: Document, range: Range, selected: string): string {
+		const node = range.startContainer;
+		const parent = isElement(node) ? node : node.parentElement;
+		const block =
+			parent?.closest(
+				'p, li, dd, dt, blockquote, td, th, figcaption, h1, h2, h3, h4, h5, h6, pre'
+			) ?? parent?.closest('div, section, body');
+		if (!block) return sentenceAround('', selected, '', doc.documentElement.lang);
+		const before = doc.createRange();
+		before.setStart(block, 0);
+		before.setEnd(range.startContainer, range.startOffset);
+		const after = doc.createRange();
+		// A selection that runs into the next paragraph has nothing after it.
+		after.selectNodeContents(block);
+		if (block.contains(range.endContainer)) after.setStart(range.endContainer, range.endOffset);
+		else after.collapse(false);
+		return sentenceAround(
+			before.toString(),
+			range.toString(),
+			after.toString(),
+			doc.documentElement.lang
+		);
+	}
+
+	/** Pictures can be reached and opened with the keyboard and a screen reader. */
+	function markPictures(doc: Document): void {
+		for (const el of doc.querySelectorAll('img, svg')) {
+			const picture = pictureAt(el);
+			if (!picture || el.hasAttribute('tabindex')) continue;
+			el.setAttribute('tabindex', '0');
+			el.setAttribute('role', 'button');
+			el.setAttribute('data-moreader-picture', '');
+			el.setAttribute(
+				'aria-label',
+				picture.alt ? `${t('reader.pictureOpen')}: ${picture.alt}` : t('reader.pictureOpen')
+			);
+		}
+	}
+
 	function selectionIn(doc: Document, index: number): SelectionInfo | null {
 		const selection = doc.defaultView?.getSelection();
 		if (!view || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -343,6 +407,7 @@ export function createEpubEngine(): EpubEngine {
 		const { before, highlight, after } = described.quote;
 		return {
 			text,
+			sentence: sentenceOf(doc, range, text),
 			rect: boxOf(doc, range),
 			locator: annotationLocator(
 				{ ...described.position, cfi: view.getCFI(index, range) },
@@ -386,6 +451,16 @@ export function createEpubEngine(): EpubEngine {
 
 	function onSectionLoaded(doc: Document): void {
 		watchInput(doc);
+		// Hyphenation and sentence borders need the chapter's language.
+		const root = doc.documentElement;
+		const language = chapterLanguage(
+			root.getAttribute('lang'),
+			root.getAttribute('xml:lang'),
+			bookLanguage
+		);
+		if (language && root.getAttribute('lang') !== language) root.setAttribute('lang', language);
+		// Once the pictures have their size.
+		setTimeout(() => markPictures(doc), 250);
 		// Was something selected or a highlight's editor open when the tap began?
 		let hadSelection = false;
 		doc.addEventListener('keydown', (e) => {
@@ -393,6 +468,17 @@ export function createEpubEngine(): EpubEngine {
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
 				e.preventDefault();
 				return emitCommand('search');
+			}
+			const focused = e.target as Element | null;
+			if (
+				(e.key === 'Enter' || e.key === ' ') &&
+				focused?.hasAttribute?.('data-moreader-picture')
+			) {
+				const picture = pictureAt(focused);
+				if (picture) {
+					e.preventDefault();
+					return emitPicture(picture, true);
+				}
 			}
 			// Shift + arrows extend the selection; other shortcuts belong to the browser.
 			if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key !== ' ')) return;
@@ -424,7 +510,14 @@ export function createEpubEngine(): EpubEngine {
 			const frame = doc.defaultView?.frameElement;
 			if (!frame || !host) return;
 			const x = frame.getBoundingClientRect().left + e.clientX - host.getBoundingClientRect().left;
-			emitAction(actionForTap(x, host.getBoundingClientRect().width, rtl));
+			const width = host.getBoundingClientRect().width;
+			const action = actionForTap(x, width, rtl);
+			const picture = pictureAt(e.target as Element | null);
+			if (picture) {
+				const size = picture.element.getBoundingClientRect();
+				if (tapOpensPicture(action, size, width)) return emitPicture(picture, false);
+			}
+			emitAction(action);
 		});
 	}
 
@@ -538,7 +631,7 @@ export function createEpubEngine(): EpubEngine {
 	}
 
 	return {
-		async open(url, element, hint = { name: 'book.epub', type: 'application/epub+zip' }) {
+		async open(url, element, hint = { name: 'book.epub', type: 'application/epub+zip' }, language) {
 			host = element;
 			let response: Response;
 			try {
@@ -574,6 +667,7 @@ export function createEpubEngine(): EpubEngine {
 				);
 			}
 			const { book } = v;
+			bookLanguage = [v.language?.canonical, language];
 			rtl = book.dir === 'rtl';
 			fixed = v.isFixedLayout;
 
@@ -678,7 +772,7 @@ export function createEpubEngine(): EpubEngine {
 		goToHref: async (href) => void (await view?.goTo(href)),
 		goToFraction: async (fraction) => void (await view?.goToFraction(fraction)),
 
-		apply(settings, systemDark) {
+		apply(settings, systemDark, faces) {
 			const r = view?.renderer;
 			if (!r || fixed) return;
 			r.setAttribute('flow', settings.flow);
@@ -686,11 +780,15 @@ export function createEpubEngine(): EpubEngine {
 			r.setAttribute('max-inline-size', `${marginMaxInline(settings.margin)}px`);
 			if (settings.flow === 'paginated') r.setAttribute('animated', '');
 			else r.removeAttribute('animated');
-			r.setStyles?.(epubCss(settings, systemDark));
+			r.setStyles?.(epubCss(settings, systemDark, faces));
 		},
 
 		onRelocate(listener) {
 			relocateListeners.push(listener);
+		},
+
+		onPicture(listener) {
+			pictureListeners.push(listener);
 		},
 
 		onAction(listener) {

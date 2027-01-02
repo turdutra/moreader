@@ -157,7 +157,7 @@
 				{#if isAdmin}
 					<a
 						href={resolve('/admin')}
-						aria-current={page.url.pathname === '/admin' ? 'page' : undefined}
+						aria-current={page.url.pathname.startsWith(resolve('/admin')) ? 'page' : undefined}
 					>
 						{t('common.admin')}
 					</a>

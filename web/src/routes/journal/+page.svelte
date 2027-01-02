@@ -34,8 +34,11 @@
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import BookRow from '../../lib/components/BookRow.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
+	import ImportDialog from '../../lib/components/journal/ImportDialog.svelte';
+	import Menu from '../../lib/components/Menu.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
+	import { session } from '../../lib/session.svelte';
 	import { errorMessage } from '../../lib/format';
 	import { releasePdfPages } from '../../lib/journal/pdfPage';
 	import { dateOfTimestamp, formatDate } from '../../lib/dates';
@@ -59,6 +62,27 @@
 	const SEARCH_DELAY_MS = 300;
 
 	const params = $derived(parseJournalUrl(page.url.searchParams));
+
+	/** The Journal's menu: the words (ADR 0039) and the export. */
+	const moreSections = $derived([
+		{
+			id: 'more',
+			items: [
+				...(session.info?.features?.words
+					? [{ id: 'words', label: t('common.words'), href: resolve('/journal/words') }]
+					: []),
+				{
+					id: 'export',
+					label: t('common.export'),
+					href: journalExportUrl(params.year),
+					download: true
+				},
+				...(session.info?.features?.import
+					? [{ id: 'import', label: t('common.imports.menu') }]
+					: [])
+			]
+		}
+	]);
 	// The link alone, so that another change of the address (opening the charts) does not land again.
 	const linkedRead = $derived(params.read);
 	const linkedBook = $derived(params.book);
@@ -79,6 +103,8 @@
 	let years = $state<number[]>([]);
 	let loading = $state(true);
 	let loadingMore = $state(false);
+	/** The import dialog is open. */
+	let importing = $state(false);
 	let error = $state<string | null>(null);
 	let generation = 0;
 	/** Counted again after a review is saved. */
@@ -582,8 +608,29 @@
 		{t('web.journal.withReview')}
 	</label>
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an API download -->
-	<a class="export" href={journalExportUrl(params.year)} download>{t('common.export')}</a>
+	<div class="more">
+		<Menu
+			label={t('common.moreActions')}
+			sections={moreSections}
+			end
+			onselect={(id) => {
+				if (id === 'import') importing = true;
+			}}
+		>
+			{#snippet icon()}<span aria-hidden="true">⋯</span>{/snippet}
+		</Menu>
+	</div>
 </form>
+
+{#if importing}
+	<ImportDialog
+		onclose={() => (importing = false)}
+		onchanged={() => {
+			version += 1;
+			void load(null);
+		}}
+	/>
+{/if}
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
@@ -820,9 +867,8 @@
 		align-items: center;
 	}
 
-	.export {
+	.more {
 		margin-left: auto;
-		font-size: var(--text-sm);
 	}
 
 	.fresh {

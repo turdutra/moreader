@@ -233,6 +233,16 @@ private fun OverflowMenu(actions: JournalActions) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.journal_menu))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            actions.onWords?.let { words ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.words_title)) },
+                    onClick = {
+                        open = false
+                        words()
+                    },
+                    modifier = Modifier.testTag(JournalTags.WORDS),
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.journal_export)) },
                 onClick = {
@@ -240,6 +250,14 @@ private fun OverflowMenu(actions: JournalActions) {
                     actions.onExport()
                 },
                 modifier = Modifier.testTag(JournalTags.EXPORT),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.import_menu)) },
+                onClick = {
+                    open = false
+                    actions.onImport()
+                },
+                modifier = Modifier.testTag(JournalTags.IMPORT),
             )
         }
     }

@@ -45,6 +45,43 @@ export async function getPages(itemId: number, client: Api = api): Promise<Comic
 	return body.pages;
 }
 
+// --- repeated pages (ADR 0039 slice 13) ---
+
+export type RepeatedGroup = Schemas['RepeatedGroup'];
+export type PageChange = Schemas['PageChange'];
+
+export async function getRepeatedPages(
+	seriesId: number,
+	client: Api = api
+): Promise<RepeatedGroup[]> {
+	const body = await call(
+		client.GET('/api/v1/series/{id}/repeated-pages', { params: { path: { id: seriesId } } })
+	);
+	return body.groups;
+}
+
+/** Hide a page in every comic of the series that has the same picture; `dryRun` only says how many. */
+export function hidePage(
+	itemId: number,
+	index: number,
+	dryRun = false,
+	client: Api = api
+): Promise<PageChange> {
+	return call(
+		client.POST('/api/v1/items/{id}/pages/{index}/hide', {
+			params: { path: { id: itemId, index }, query: { dry_run: dryRun } }
+		})
+	);
+}
+
+export function showPage(itemId: number, index: number, client: Api = api): Promise<PageChange> {
+	return call(
+		client.POST('/api/v1/items/{id}/pages/{index}/show', {
+			params: { path: { id: itemId, index } }
+		})
+	);
+}
+
 // --- series ---
 
 export type SeriesSummary = Schemas['SeriesSummary'];

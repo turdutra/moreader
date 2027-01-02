@@ -74,6 +74,7 @@ object DetailTags {
     const val TITLE = "detail-title"
     const val COVER = "detail-cover"
     const val DESCRIPTION = "detail-description"
+    const val IN_STEP = "detail-in-step"
     const val SERIES = "detail-series"
     const val VOLUME = "detail-volume"
     const val ABOUT = "detail-about"
@@ -101,6 +102,8 @@ object DetailTags {
     fun read(itemId: Long) = "detail-read-$itemId"
 
     fun format(itemId: Long) = "detail-format-$itemId"
+
+    fun look(itemId: Long) = "detail-look-$itemId"
 }
 
 /** The detail of a work. [onBack] is null in the tablet's detail pane, which has no back button. */
@@ -112,8 +115,12 @@ fun WorkDetailScreen(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onListen: (itemId: Long) -> Unit = {},
+    /** The other format's place was chosen in the Read button's menu: said before the item is opened. */
+    onAskInStep: (itemId: Long) -> Unit = {},
     /** Opens a comic or an ebook in its reader; null hides the Read buttons. */
     onRead: ((WorkItem) -> Unit)? = null,
+    /** "Just look" in the menu of the Read button; null: not offered. */
+    onLook: ((WorkItem) -> Unit)? = null,
     onOpenSeries: (seriesId: Long) -> Unit = {},
     /** Status, rating, review, hide, folders and downloads (ADR 0014/0015); null hides them. */
     personalActions: WorkPersonalActions? = null,
@@ -243,6 +250,9 @@ fun WorkDetailScreen(
                                     actions = personalActions,
                                     onListen = onListen,
                                     onRead = onRead,
+                                    onLook = onLook,
+                                    inStep = state.inStep,
+                                    onAskInStep = onAskInStep,
                                     openDialog = dialog,
                                     admin = onOpenInBrowser != null,
                                     onOpenFolder = onOpenFolder,

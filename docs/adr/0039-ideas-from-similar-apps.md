@@ -29,7 +29,6 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
 | 7 Ebook reader: type, pictures, words | 0030 | 18 |
 | 8 Comic readers | | |
 | 9 PDF in the app | | |
-| 10 Voices | | |
 | 11 In step (ADR 0040) | 0031 | 19 |
 | 12 Finding duplicates | 0032 | |
 | 13 Repeated pages in comics | 0033 | 20 |
@@ -121,6 +120,28 @@ Decided while building it:
   regular scan stays: a watch does not see what other machines write to a network share. When the system has no watches left, or the
   folder is not local, the log says so once. `MOREADER_WATCH=0` turns it off. ADR 0016 left this out; the regular scan is now the safety net, not the only way.
 
+**Decided while building slice 5** (2027-01-01):
+- The duration gain is 0.1 and needs title and author similarity of at least 0.8 each. At equal score the fitting edition is ranked
+  first. An exact ASIN or ISBN match is applied whatever its length: the files name that record. A candidate that is too far off may
+  still let another record of the same book (same title and author) behind it be applied. Our length is the sum of the item's files;
+  none is used when one is unknown or two audio items of the work differ by more than 1%.
+- "A name" is anything but a track number, `Track 2`, the file's name, or, for a single chapter, the book's title. Fetched chapters are
+  kept beside those of the files (`chapters.source`), which are never deleted by the fetch. They go, in the same transaction, when the
+  book's ASIN changes or is cleared, or it is marked "no match" (database triggers). Identifying it as a record without an ASIN keeps the
+  book's ASIN, as everywhere else, and so the chapters.
+- One request for each item, ASIN and length, in the matching job; a failed one waits as a failed match does (5 min doubling, up to a
+  day) for as long as it takes. A list of one chapter is not used. Chapters that start after the item ends are dropped.
+- Downloads: the app reads the chapter list again when it writes a download's manifest, and the route has no cache headers, so a later
+  download has the new list. One that is on the phone already keeps the list it was saved with.
+- Watching uses the `inotify` crate (ISC) and a small tree of its own, not `notify`: `notify` 9 keeps each folder's path three
+  times, and 21,000 folders cost 27 MB (measured), on a server that is about 31 MB idle.
+- Watching: one watch per library, libraries and folders looked at every 30 s (added, removed, gone, another file
+  system mounted at or under them), a failed watch tried again every 10 min. A change counts when the database does not know it already,
+  which is how the server's own deletes and restores, a `chmod`, and temporary files ask for no scan. A scan that skips files still
+  being written is repeated after 65 s, up to 30 times in a row.
+- Not seen or not tried: what other machines write to a network share mounted on the server; a hung network mount stalls the watching
+  (not the server) until it answers; ZFS, SMB and the NAS were not tried.
+
 ### 6. Import from Goodreads and StoryGraph
 - In the Journal's menu: choose the CSV file they export, see what was understood (how many books, found in the library, not in it, lines that
   cannot be read), then import. Dates, stars, reviews, status, and shelves (each can be left out).
@@ -138,6 +159,26 @@ Decided while building it:
 - **"Just look"** in the menu of the Read button opens a book without moving the place, timing it or marking it as being read.
 - **Words.** "Look up" keeps the word, its sentence and the book, unless that is turned off in the language settings. The Journal's menu has the list: search,
   known or not, delete, export as CSV or for Anki. Private, like reviews. Offline through the outbox.
+
+#### Decided while building (slice 7, server and web)
+- **Words.** A word's `id` is a UUID; sending one the server has already is a repeated upload and counts nothing. Two look-ups are one word
+  when the primary language and the word agree after NFC and lower case (accents count). The newest sentence and place win, and a look-up
+  without them keeps the old ones. `work_title` is always shown; `work_id`, `item_id` and the place only while the account may see the book.
+  At 20,000 words new ones are refused (`too_many_words`). The list searches word, sentence and title. The export has all words; a CSV cell
+  that a spreadsheet would read as a formula starts with `'`.
+- **Fonts.** The id is a number that is never used again, so a client may keep the file for a year. TTF and OTF need a table directory inside
+  the file with a `head` table; WOFF2 a sound directory, and takes its name from the file's (its `name` table is compressed). Collections are
+  refused. The web reader's OpenDyslexic comes from `@fontsource/opendyslexic` (SIL OFL 1.1, Latin; licence at
+  `/licenses/OpenDyslexic-OFL.txt`): the app's copy is inside Readium, not in this repository.
+- **Only for this book** covers font, size, line spacing, margins and justification, kept on the device for the 200 books used last. Theme and
+  pages or scroll stay general.
+- **Justified** is off by default, which leaves the book's own alignment. It never touches verse, headings, code, tables, or what the book
+  marks as centred or right. Hyphenation needs a language: the chapter's, else the book's; a chapter without either is not hyphenated.
+- **Pictures** smaller than 48 px either way, and those in links, do not open. A picture as wide as the page still turns it when its outer
+  quarters are tapped, or a cover could not be left by tapping. They can be reached with Tab and opened with Enter.
+- **Just look** is a visit (ADR 0023) that page turns do not end: no place, time or listening is sent. It is in the menu of the Read button for
+  the format the button would open. Highlights, bookmarks and looked-up words are still kept: those are asked for.
+- **A word's place** opens as a visit, like a clipping.
 
 ### 8. The comic readers
 - **Cut margins:** white or black borders are found on the device, on the decoded page, and not shown. Clippings and bookmarks keep the
@@ -162,9 +203,9 @@ settings of a PDF, where the phone supports it, is for those who want to select,
 - **What the library cannot do** (beta01): turn pages sideways (it scrolls; a tap on the left or right side moves a page), give the outline (the contents come from
   Readium), say where in a page's text a selection is (found by searching for its first line), or be told to keep its own selection menu away (its entries are removed).
 
-### 10. Voices
-`MOREADER_TTS_URL` names a speech server of one's own with OpenAI's interface (`/v1/audio/speech`), for example Kokoro. Web and app then offer its voices beside those of the
-device. The text goes to that server and nowhere else, sentence by sentence, prepared one ahead; it is not stored or logged.
+### 10. Voices: left out
+A speech server of one's own (Kokoro and the like) for read aloud was built and not taken in (the owner, 2027-01-02): the voices of the phone and of the browser are
+enough, and moreader stays at one container. The branch `feature/apps-10-voices` has it.
 
 ### 12. Finding duplicates
 Added on 2027-01-01 (the owner), with 13. Today books are joined by themselves when the title and an author are the same and the formats differ (ADR 0006); nobody is told of
@@ -175,6 +216,21 @@ the copies that are left.
 - For each group: merge into one book, delete a copy (to the trash, where the library allows it, ADR 0030), or "These are different", which is remembered. Nothing happens by itself.
 - It is worked out when the page is opened, from the database, without reading files.
 
+Settled when it was built (the text above left it open):
+- **Same file** means all the files of two items are the same, not one of them: audiobooks of one publisher may share a jingle.
+  A single work with two such items is a group of its own, and "These are different" then remembers the items
+  (`different_items`, beside `different_works`).
+- **Also kept out by "These are different":** the files of one book never join the other at a later scan, as after a split
+  (`unlinked_files`). A merge by hand still joins them and forgets it; what the merged book differed from, the one that stays
+  differs from too. Books a person split apart are not suggested again (unless their files are the same).
+- **Same ISBN or ASIN:** only numbers that can be one (ISBN check digit), and not one that more than 20 works share.
+- **Nearly the same title:** no typing differences under 8 letters, one under 20, two from there, and only inside a word of five
+  letters or more whose first and last letter agree. A series number that only one copy has does not keep two apart, unless a
+  third copy has another one. Titles of collected or selected works are never compared by title.
+- **A group's reason** is the least sure one that holds it together. An ebook and an audiobook appear only when linking would
+  not join them by itself.
+- **Left out:** what the admin hid (works and libraries, as in lists), works without a file on disk, and the trash.
+
 ### 13. Repeated pages in comics
 Credits and advertisements of scan groups are the same picture in many volumes.
 - **Found without opening pictures:** the directory of a CBZ, CBR or CB7 has the checksum and size of each page (ADR 0037 keeps them). The same pair in three or more comics of a
@@ -183,6 +239,31 @@ Credits and advertisements of scan groups are the same picture in many volumes.
   picture of each). It changes the comic for everyone, so it is for those who may identify books (ADR 0022). Nothing is hidden by itself, and never a cover.
 - **Hidden is not gone.** The file stays as it is and the page keeps its number, so places, bookmarks and clippings stay right: `PageInfo.hidden` tells the readers to skip it. "Show hidden
   pages" in the reader's settings brings them back, and a bookmark on such a page still opens it. Downloads know it too.
+
+#### Decided while building (slice 13)
+- **Two kinds of knowledge.** Whether a page is skipped is decided when the page list is made, from the checksums that the index of ADR
+  0037 now keeps and the decisions (`hidden_pages`): a volume that arrives later, or a file that was replaced, needs no pass. The
+  `page_marks` of the first and last five pages (never the cover) serve only suggestions and counts.
+- **The marks are filled** when a page list is made, when suggestions or a count are asked for (at most 500 comics of the series then), and
+  by a pass after every scan that reads one directory at a time, with a pause between. A tar is recognised by its first bytes and not
+  listed (it has no checksums). The index version went from 1 to 2 for the checksums; old indexes of a tar are kept.
+- **Threshold.** A suggestion is in at least three comics, and in all of them while the series has three to five. A comic is one file: two
+  copies of a volume are two.
+- **Scope.** A decision is for the series of the book, or the book when it has none (it follows a merge of books). Deleting a series row
+  deletes its decisions. A page without a checksum (CBT, a folder, a RAR with another hash) is hidden by its number in that very file, and
+  a replaced file drops it.
+- **A page hidden from the reader** is hidden wherever the series has the same picture, also in the middle of a comic. The count in the
+  question knows only the first and last five pages: for a page elsewhere the question says so instead of claiming to be complete.
+- **Who.** Those who may identify, also if they see only part of the series: what they hide is hidden for everyone, and counts and lists
+  name only what they may see.
+- **Clients.** The number and order of pages never change. The web asks for the list at every opening. The app does too, and a downloaded
+  comic learns it at the next sync: the changes feed carries `hidden_pages_revision`, a page list `hidden_revision`, and a manifest
+  with another number takes the list again (a dozen bytes when nothing changed; no Room migration: version 20 stays unused).
+- **Place and percent.** The place saved is a page that is not hidden; the percent is counted among those, so the last of them is 100.
+  Page labels keep the pages' own numbers, and "of N" ends at the last page there is to turn to.
+- **Cost.** Per comic, the pass opens the file and reads its directory: about three jumps of a disk that turns for a CBZ or CB7 (30 ms at
+  10 ms a jump), so 5,000 of them are about three minutes, once, beside whatever else runs. A RAR has no directory and costs a jump per
+  page (about 2 s for 200 pages): 5,000 RARs are about three hours. The marks are at most nine rows a comic.
 
 ## Rejected
 - A crop box from the server: it would be there only for pages that were scaled already, and not for books that are only on the phone.

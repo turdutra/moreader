@@ -429,3 +429,75 @@ async fn a_companion_cover_is_not_given_to_the_one_new_book_of_a_folder() {
     assert_eq!(sources.len(), 2);
     assert!(sources.iter().all(|(s,)| s == "embedded"), "{sources:?}");
 }
+
+/// Chapters fetched for a book (ADR 0039) outlive a rescan that finds none in the files, and
+/// chapters found in the files win over them.
+#[tokio::test]
+async fn a_rescan_keeps_fetched_chapters_unless_the_files_have_their_own() {
+    let lib = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        common::fixtures_library().join("the_raven_librivox.m4b"),
+        lib.path().join("raven.m4b"),
+    )
+    .unwrap();
+    // The fixture has a single chapter: give it two with names.
+    let path = lib.path().join("raven.m4b");
+    let mut tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+    let chapters = tag.chapter_list_mut();
+    chapters.clear();
+    chapters.push(mp4ameta::Chapter::new(Duration::ZERO, "The Midnight"));
+    chapters.push(mp4ameta::Chapter::new(Duration::from_secs(5), "The Bust"));
+    tag.write_to_path(&path).unwrap();
+    for n in 1..=2 {
+        write_mp3(
+            &lib.path().join(format!("Book/0{n}.mp3")),
+            Some("Book"),
+            Some(n),
+            Some(&format!("Track {n}")),
+            Some("Reader"),
+        );
+    }
+    let env = Env::new(lib.path()).await;
+    let full = ScanOptions {
+        full: true,
+        ..no_age()
+    };
+    scan(&env, &no_age()).await;
+    let item = async |root: &str| {
+        env.items()
+            .await
+            .into_iter()
+            .find(|i| i.root_path.starts_with(root))
+            .unwrap()
+            .id
+    };
+    let (raven, tracks) = (item("raven").await, item("Book").await);
+    let stored = async |id| db::items::chapters(&env.db, id).await.unwrap();
+    let from_file = stored(raven).await;
+    assert!(from_file.len() > 1, "the fixture has chapters");
+    for id in [raven, tracks] {
+        sqlx::query(
+            "INSERT INTO chapters (item_id, position, title, start_s, source)
+             VALUES (?, 0, 'Fetched', 0, 'audnexus')",
+        )
+        .bind(id)
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    }
+
+    scan(&env, &full).await;
+    assert_eq!(stored(raven).await, from_file, "those of the file win");
+    assert_eq!(stored(tracks).await[0].title, "Fetched");
+
+    // A rescan after a change in the folder, too.
+    write_mp3(
+        &lib.path().join("Book/03.mp3"),
+        Some("Book"),
+        Some(3),
+        Some("Track 3"),
+        Some("Reader"),
+    );
+    scan(&env, &no_age()).await;
+    assert_eq!(stored(tracks).await[0].title, "Fetched");
+}

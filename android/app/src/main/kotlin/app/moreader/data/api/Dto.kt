@@ -31,6 +31,12 @@ data class FeaturesDto(
     @SerialName("library_entries") val libraryEntries: Boolean = false,
     /** Shelves and one filter (ADR 0036). */
     val shelves: Boolean = false,
+    /** The list of looked-up words (ADR 0039). */
+    val words: Boolean = false,
+    /** Fonts of one's own (ADR 0039). */
+    val fonts: Boolean = false,
+    /** A reading history from Goodreads or StoryGraph can be imported (ADR 0039). */
+    @SerialName("import") val imports: Boolean = false,
 )
 
 @Serializable
@@ -279,12 +285,54 @@ data class PageInfoDto(
     val name: String,
     val width: Int? = null,
     val height: Int? = null,
+    /** The readers skip it (ADR 0039 slice 13); absent from older servers and older manifests. */
+    val hidden: Boolean = false,
 )
 
 @Serializable
 data class PagesResponseDto(
     val count: Int,
     val pages: List<PageInfoDto>,
+    /** Null: a server that cannot hide pages. */
+    @SerialName("hidden_revision") val hiddenRevision: Long? = null,
+)
+
+/** What hiding or showing a page concerns. */
+@Serializable
+data class PageChangeDto(
+    val comics: Int,
+    val exact: Boolean,
+    @SerialName("page_only") val pageOnly: Boolean,
+)
+
+@Serializable
+data class PageRefDto(
+    @SerialName("item_id") val itemId: Long,
+    val index: Int,
+)
+
+@Serializable
+data class RepeatedPageDto(
+    @SerialName("item_id") val itemId: Long,
+    @SerialName("work_id") val workId: Long,
+    val index: Int,
+    val label: String,
+)
+
+/** A picture that is in several comics of a series, or was hidden in it. */
+@Serializable
+data class RepeatedGroupDto(
+    val hidden: Boolean,
+    val count: Int,
+    val pages: List<RepeatedPageDto>,
+    val sample: PageRefDto,
+    val crc: Long? = null,
+    val size: Long? = null,
+)
+
+@Serializable
+data class RepeatedPagesDto(
+    val groups: List<RepeatedGroupDto>,
 )
 
 @Serializable
@@ -424,4 +472,23 @@ data class DeviceInfoDto(
     @SerialName("created_at") val createdAt: Long,
     @SerialName("last_seen") val lastSeen: Long,
     val current: Boolean,
+)
+
+/** An ebook and its audiobook in step (ADR 0040). */
+@Serializable
+data class InStepDto(
+    val level: Int,
+    @SerialName("ebook_item_id") val ebookItemId: Long,
+    @SerialName("audio_item_id") val audioItemId: Long,
+    /** `[seconds, index into chapters, progression]`. */
+    val anchors: List<List<Double>>,
+    val chapters: List<String>,
+    val titles: List<InStepTitleDto>,
+    @SerialName("made_at") val madeAt: Long,
+)
+
+@Serializable
+data class InStepTitleDto(
+    val seconds: Double,
+    val title: String,
 )
