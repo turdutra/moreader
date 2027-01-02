@@ -1,7 +1,7 @@
 # Progress
 
-## In progress: what similar apps do better (ADR 0039, 0040)
-Branch `feature/similar-apps`, on top of #80 (on #78). The list with sources is in `logs/similar-apps-2027-01-01.md` of the main checkout. Pull requests
+## What similar apps do better (ADR 0039, 0040; in `main` since 2027-01-02)
+Merged with #111 (which holds #78 and #80) and #113. The list with sources is in `logs/similar-apps-2027-01-01.md` of the main checkout. Pull requests
 of the slices go into this branch; the owner merges it, #78 and #80 into `main`. Agents take turns with builds (memory of the machine:
 `.toolchains/AGENT-WORKFLOW.md`).
 
@@ -41,6 +41,7 @@ gone (server there and away), "Keep this place" after Android ended the app, a s
   for its other format when that was used lately too); the book page has a button to read and one to listen (ADR 0023, amendment). Room v17, no migration on the server.
 
 ## Done
+- 2027-01-02: v0.5.0 prepared from #111 and #113. Migrations 0025 to 0036: an older server cannot open the database afterwards. Room 17 in the app.
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
   times it gave to the devices that sync (migration 0025) and tells one that comes with another; the app asks once and sends back
   what only it has. The API has one more optional field and one more refusal (`412 restored`). Not tried: a phone, a real ZFS rollback.
