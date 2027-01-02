@@ -143,4 +143,4 @@ internal fun ReadAloudBar(
     }
 }
 
-private fun speedText(speed: Float): String = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
+internal fun speedText(speed: Float): String = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()

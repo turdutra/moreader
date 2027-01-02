@@ -273,6 +273,8 @@ class DownloadManager(
     private val copiesDir: File? = null,
     /** An item has arrived: what goes with a download besides its files (the map of ADR 0040). */
     private val onComplete: suspend (itemId: Long) -> Unit = {},
+    /** An item's files are gone: what was kept with them elsewhere goes too. */
+    private val onRemoved: suspend (itemId: Long) -> Unit = {},
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
@@ -1290,6 +1292,7 @@ class DownloadManager(
 
     private suspend fun deleteFiles(itemId: Long) {
         withContext(Dispatchers.IO) { dirOf(itemId).deleteRecursively() }
+        onRemoved(itemId)
     }
 
     /**

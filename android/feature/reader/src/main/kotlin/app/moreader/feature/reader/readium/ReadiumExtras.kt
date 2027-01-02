@@ -7,6 +7,9 @@ import android.view.Menu
 import android.view.MenuItem
 import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderSession
+import app.moreader.feature.reader.VoiceSentence
+import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.locator.normalizeHref
 import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.SearchHit
@@ -164,6 +167,31 @@ internal class EpubExtras(
                 if (locator != null) navigator.go(locator)
                 draw(locator, SPEECH)
             }
+
+            override suspend fun showVoice(
+                sentence: VoiceSentence?,
+                turn: Boolean,
+                now: () -> Double,
+            ) {
+                val locator = sentence?.let { voiceLocator(it, book) }
+                val mark = locator?.let { Decoration(VOICE, it, Decoration.Style.Highlight(tint = opaque(FOUND_COLOR))) }
+                navigator.applyDecorations(listOfNotNull(mark), VOICE)
+                if (sentence == null || locator == null || !turn) return
+                keepInSight(sentence, now, look = { look(sentence, locator) }) { at ->
+                    // Through Readium, so that the slide and the keeping of the place know of it.
+                    voiceLocator(sentence.restFrom(at), book)?.let { navigator.go(it) }
+                }
+            }
+
+            /** What of [sentence] is on screen; null also while another chapter is. */
+            private suspend fun look(
+                sentence: VoiceSentence,
+                locator: Locator,
+            ): Seen? {
+                val shown = navigator.currentLocator.value.href
+                if (normalizeHref(shown.path.orEmpty()) != normalizeHref(locator.href.path.orEmpty())) return null
+                return seenOf(navigator.evaluateJavascript(VoiceLook.script(sentence)))
+            }
         }
 
     private fun draw(
@@ -188,8 +216,25 @@ internal class EpubExtras(
         const val MARKS = "moreader-marks"
         const val SEARCH = "moreader-search"
         const val SPEECH = "moreader-speech"
+        const val VOICE = "moreader-voice"
     }
 }
+
+/** Where [sentence] is in the book: its file, about where in it, and its words with those beside it. */
+internal suspend fun voiceLocator(
+    sentence: VoiceSentence,
+    book: ReadiumBook,
+): Locator? =
+    BookPosition(sentence.href, type = BookPosition.EPUB_TYPE, progression = sentence.progression)
+        .toReadiumLocator(book.publication, book.format)
+        ?.copy(
+            text =
+                Locator.Text(
+                    before = sentence.before.ifEmpty { null },
+                    highlight = sentence.text,
+                    after = sentence.after.ifEmpty { null },
+                ),
+        )
 
 /** The colour of a search hit and of the sentence being read. */
 private const val FOUND_COLOR = 0xFF8A00

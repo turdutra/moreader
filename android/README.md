@@ -210,6 +210,9 @@ when zoomed further. A file it failed with opens in the simple view.
 - **Own fonts** (TTF, OTF, WOFF2) are the account's: downloaded into `filesDir/fonts`, there offline, wiped at sign-out. An
   EPUB gets them from the container Readium serves (`FontContainer`), MOBI and FB2 from the asset loader under `/font/`.
   An EPUB is opened again when the set of fonts changes: Readium takes them when it opens.
+- **Listen** (ADR 0040, level 2) plays the audiobook from the page: `VoiceFollower` (which sentence, what to save, no views),
+  `VoiceStore` (sentences, `follow.json` beside a download), `VoiceFollow` in the reader (mark, turn, let go). Turn and jump
+  for it only through Readium's navigator, never by scrolling the page from a script.
 - **Volume keys** turn pages when switched on, except while the book is read aloud or something plays. The activity hands
   the keys no view took to the reader (`ReaderKeys`).
 - **Pictures** open large with a tap. In MOBI and FB2 the page sends only the size and SHA-256 of the tapped picture; the

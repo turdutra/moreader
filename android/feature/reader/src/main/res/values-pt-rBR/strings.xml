@@ -102,6 +102,13 @@
     <string name="reader_speak_next">Próxima frase</string>
     <string name="reader_speak_previous">Frase anterior</string>
     <string name="reader_speak_stop">Parar de ler em voz alta</string>
+    <string name="reader_voice_listen">Ouvir</string>
+    <string name="reader_voice_play">Reproduzir</string>
+    <string name="reader_voice_pause">Pausar</string>
+    <string name="reader_voice_stop">Parar de ouvir</string>
+    <string name="reader_voice_back">Voltar à voz</string>
+    <string name="reader_voice_from_here">Ouvir daqui</string>
+    <string name="reader_voice_failed">Não foi possível tocar o audiolivro daqui.</string>
     <string name="reader_speak_speed">%1$s×</string>
     <string name="reader_speak_voice">Voz</string>
     <string name="reader_speak_voice_default">A padrão do celular</string>

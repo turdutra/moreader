@@ -47,6 +47,7 @@ import app.moreader.data.export.PhoneNotes
 import app.moreader.data.fonts.FontRepository
 import app.moreader.data.instep.InStepOffers
 import app.moreader.data.instep.InStepStore
+import app.moreader.data.instep.VoiceStore
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.lang.DictionaryFiles
@@ -422,6 +423,7 @@ class AppContainer(
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
         val inStepStore = InStepStore(api, database.journal(), session.serverId)
+        lateinit var voice: VoiceStore
         val downloads =
             DownloadManager(
                 filesDir = context.filesDir,
@@ -439,8 +441,21 @@ class AppContainer(
                 copiesDir = BookCache.dirFor(context.cacheDir, session.serverId),
                 onComplete = { itemId ->
                     // For reading and listening without a connection. A download without its map is a download.
-                    runCatching { inStepStore.refresh(itemId) }.onFailure { if (it is CancellationException) throw it }
+                    runCatching {
+                        inStepStore.refresh(itemId)
+                        voice.keep(itemId)
+                    }.onFailure { if (it is CancellationException) throw it }
                 },
+                onRemoved = { itemId ->
+                    runCatching { voice.removed(itemId) }.onFailure { if (it is CancellationException) throw it }
+                },
+            )
+        voice =
+            VoiceStore(
+                api = api,
+                maps = inStepStore,
+                downloaded = downloads::directory,
+                folderOf = { DownloadLayout.itemDir(context.filesDir, session.serverId, session.user.id, it) },
             )
         val finished =
             FinishedDownloads(
@@ -521,6 +536,7 @@ class AppContainer(
             writer = writer,
             progress = progress,
             inStep = InStepOffers(inStepStore, progress::get),
+            voice = voice,
             recentFiles = recentFiles,
             ahead = continueAhead(session, api, progress, downloads, recentFiles),
             nextVolume =

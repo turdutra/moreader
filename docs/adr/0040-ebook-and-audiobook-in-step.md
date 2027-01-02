@@ -255,3 +255,19 @@ not enabled and are said to be unreadable too.
 - **Saving.** While the pages follow, the ebook's place is the spoken sentence (not the top of the page), saved as it changes and on a pause.
 - **Time.** While the reader is in "Listen" and the audiobook plays, also after letting go, the time counts as listening only: no reading time,
   words or pace. Paused, it is reading again. (Read aloud stays reading time: it has no listening time of its own.)
+
+## Level 2 in the app (2027-01-02)
+
+- **Listen** sits in the reader's bar beside "Read aloud" (EPUB, level 2 map). It plays from the first sentence on the page with the
+  audiobook's own player. The sentence is marked and the page turned as read aloud does both (Readium's decorations and `go`).
+- The page moves only when the spoken words are not on it. A sentence across a break turns when the voice, going evenly
+  through it, passes the share of its characters that is on screen (a script over the page's words; the turn is Readium's `go`).
+- **A tap on a sentence does not seek**: every tap already turns a page or opens the bar. A long press selects words, and the panel
+  has **Listen from here**.
+- A turn or jump by hand lets go; **Back to the voice** returns. Stopping pauses the audiobook; leaving the reader leaves it playing.
+- While following, the place in the text is the sentence's start, saved through the reader's saver (the `409` rule and the outbox
+  as always), also with the screen off, when no page is touched. While the audiobook plays this way no reading time is counted.
+- A sentence is looked for by its words, with its neighbours when they are neighbours in the file. A short one without them is not
+  marked, so that no other like it is.
+- For a book with both formats downloaded the whole list is kept in `follow.json` in the ebook download's folder, replaced when the
+  map's `made_at` is another, and removed with either download.

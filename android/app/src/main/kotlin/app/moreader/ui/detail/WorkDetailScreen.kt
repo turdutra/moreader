@@ -88,6 +88,7 @@ object DetailTags {
     const val FILE_DETAILS = "detail-file-details"
     const val OPEN_IN_BROWSER = "detail-open-in-browser"
     const val IDENTIFY = "detail-identify"
+    const val FOLLOW_VOICE = "detail-follow-voice"
     const val DELETE = "detail-delete"
     const val DELETE_CONFIRM = "detail-delete-confirm"
 
@@ -142,6 +143,8 @@ fun WorkDetailScreen(
     deleteActions: DeleteActions? = null,
     /** Corrects the genres and tags (ADR 0036); null: not offered. */
     onSaveAbout: ((genres: List<String>?, tags: List<String>?, asFound: Boolean) -> Unit)? = null,
+    /** "Follow the voice…" for admins; null: not offered. */
+    onFollowVoice: (() -> Unit)? = null,
 ) {
     // The gear sits in the top bar and the dialogs it opens belong to the page: one per book.
     val dialog = rememberSaveable(state.work?.summary?.id) { mutableStateOf<BookDialog?>(null) }
@@ -172,6 +175,7 @@ fun WorkDetailScreen(
                                 offline = state.error == LoadError.Offline,
                                 onRetry = onRetry,
                                 onJournal = onJournal,
+                                onFollowVoice = onFollowVoice,
                             )
                         }
                     },

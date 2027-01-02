@@ -50,7 +50,8 @@ class InStepStore(
         }
     }
 
-    private suspend fun kept(itemId: Long): InStepDto? =
+    /** The map of [itemId] as it was last heard. */
+    suspend fun kept(itemId: Long): InStepDto? =
         cache.cache(serverId, key(itemId))?.let {
             runCatching { ApiJson.decodeFromString(InStepDto.serializer(), it.json) }.getOrNull()
         }
