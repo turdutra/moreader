@@ -24,6 +24,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub mod access;
+pub mod alignments;
 pub mod annotations;
 pub mod app_passwords;
 pub mod authors;
