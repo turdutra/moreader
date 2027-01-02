@@ -238,7 +238,11 @@ the recording cannot be read. With SBR not announced, its AAC-LC core is decoded
 the times are right (`align`, test `he_aac_is_refused_or_read_at_the_rate_of_its_core`). Opus and Ogg are
 not enabled and are said to be unreadable too.
 
-**Not tried:** a real job on the NAS, under the container's limit.
+**A whole book on a NAS** (2027-01-02): *Dom Casmurro*, 8 h 29 min in one M4B, against Gutenberg's EPUB. 4,539 sentences, 95.9 % of them, from the first
+minute to the last; 18 minutes on 4 threads beside builds and tests (load 17), 311 MB at most, the server at 16 MB throughout. The silences of over 20 s between
+sentences (15) are LibriVox's introductions. Until then the aligner counted 200 MB for a thread where 40 are used, and took one thread of the four it may have.
+
+**Not tried:** under the limit of a container.
 
 ## Level 2 on the website
 
