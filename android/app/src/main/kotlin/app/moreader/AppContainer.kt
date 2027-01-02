@@ -44,6 +44,7 @@ import app.moreader.data.download.OpenBooks
 import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.export.PhoneNotes
+import app.moreader.data.fonts.FontRepository
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.lang.DictionaryFiles
@@ -106,6 +107,7 @@ import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncResult
 import app.moreader.data.sync.SyncRuns
 import app.moreader.data.sync.SyncWriter
+import app.moreader.data.words.WordRepository
 import app.moreader.feature.reader.prefs.DataStoreReaderPrefsStore
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.marks.timed
@@ -555,6 +557,25 @@ class AppContainer(
                     onUnauthorized = onUnauthorized,
                 ),
             clippings = ClippingRepository(database, writer, session.user.id, api),
+            words =
+                WordRepository(
+                    database,
+                    session.serverId,
+                    api,
+                    writer,
+                    context.cacheDir,
+                    wanted = { settings.current()?.keepWords != false },
+                    flush = { outboxRunner.drainNow(ignoreBackoff = true) },
+                    onUnauthorized = onUnauthorized,
+                ),
+            fonts =
+                FontRepository(
+                    FontRepository.dir(context.filesDir, session.serverId, session.user.id),
+                    api,
+                    database.journal(),
+                    session.serverId,
+                    onUnauthorized,
+                ),
             local = DownloadsAndPhoneBooks(downloads, phoneBooks),
             phoneLinker = phoneLinker,
             phoneBooks = phoneBooks,
@@ -657,6 +678,8 @@ class AppContainer(
             // Books this account added offline, or whose link was cut short, when new books are looked up (ADR 0024).
             // Books the server deleted become books of the phone, and those it has again its own (ADR 0030).
             quietly { account.downloads.checkDeleted() }
+            // Fonts added on another device are there offline too.
+            quietly { account.fonts.refresh() }
             quietly { account.phoneLinker?.checkPending { downloadSettings.current().checkPhoneBooks } }
         }
         return result
@@ -981,6 +1004,7 @@ class AppContainer(
             // Cancelling a job does not wait for it: a transfer still running would write files again after the clear.
             clear { synchronized(accountLock) { cachedAccount }?.downloads?.close() }
             clear { DownloadLayout.clear(context.filesDir) }
+            clear { FontRepository.clear(context.filesDir) }
             clear { comicSettings.clear() }
             clear { accountSettings.clear() }
             // The dictionaries came with this login, and the exports are its notes.

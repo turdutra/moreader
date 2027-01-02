@@ -160,6 +160,26 @@ Decided while building it:
 - **Words.** "Look up" keeps the word, its sentence and the book, unless that is turned off in the language settings. The Journal's menu has the list: search,
   known or not, delete, export as CSV or for Anki. Private, like reviews. Offline through the outbox.
 
+#### Decided while building (slice 7, server and web)
+- **Words.** A word's `id` is a UUID; sending one the server has already is a repeated upload and counts nothing. Two look-ups are one word
+  when the primary language and the word agree after NFC and lower case (accents count). The newest sentence and place win, and a look-up
+  without them keeps the old ones. `work_title` is always shown; `work_id`, `item_id` and the place only while the account may see the book.
+  At 20,000 words new ones are refused (`too_many_words`). The list searches word, sentence and title. The export has all words; a CSV cell
+  that a spreadsheet would read as a formula starts with `'`.
+- **Fonts.** The id is a number that is never used again, so a client may keep the file for a year. TTF and OTF need a table directory inside
+  the file with a `head` table; WOFF2 a sound directory, and takes its name from the file's (its `name` table is compressed). Collections are
+  refused. The web reader's OpenDyslexic comes from `@fontsource/opendyslexic` (SIL OFL 1.1, Latin; licence at
+  `/licenses/OpenDyslexic-OFL.txt`): the app's copy is inside Readium, not in this repository.
+- **Only for this book** covers font, size, line spacing, margins and justification, kept on the device for the 200 books used last. Theme and
+  pages or scroll stay general.
+- **Justified** is off by default, which leaves the book's own alignment. It never touches verse, headings, code, tables, or what the book
+  marks as centred or right. Hyphenation needs a language: the chapter's, else the book's; a chapter without either is not hyphenated.
+- **Pictures** smaller than 48 px either way, and those in links, do not open. A picture as wide as the page still turns it when its outer
+  quarters are tapped, or a cover could not be left by tapping. They can be reached with Tab and opened with Enter.
+- **Just look** is a visit (ADR 0023) that page turns do not end: no place, time or listening is sent. It is in the menu of the Read button for
+  the format the button would open. Highlights, bookmarks and looked-up words are still kept: those are asked for.
+- **A word's place** opens as a visit, like a clipping.
+
 ### 8. The comic readers
 - **Cut margins:** white or black borders are found on the device, on the decoded page, and not shown. Clippings and bookmarks keep the
   coordinates of the whole page. **Split wide pages** in two, in reading order, when one page is shown at a time. **Colours:** brightness, warmth, grey. All in the settings sheet,

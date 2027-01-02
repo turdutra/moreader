@@ -106,6 +106,18 @@ object Endpoints {
     val getJournalSummary =
         Endpoint("get_my_journal_summary", "GET", "/api/v1/me/journal/summary", setOf("year", "tz_offset_minutes"))
     val getMyStats = Endpoint("get_my_stats", "GET", "/api/v1/me/stats", setOf("year", "tz_offset_minutes"))
+
+    // ---- the words that were looked up, and the user's own fonts (ADR 0039) ----
+    val listMyWords = Endpoint("list_my_words", "GET", "/api/v1/me/words", setOf("q", "known", "limit", "offset"))
+    val createMyWord = Endpoint("save_my_word", "POST", "/api/v1/me/words")
+    val updateMyWord = Endpoint("update_my_word", "PATCH", "/api/v1/me/words/{id}")
+    val deleteMyWord = Endpoint("delete_my_word", "DELETE", "/api/v1/me/words/{id}")
+    val exportMyWords = Endpoint("export_my_words", "GET", "/api/v1/me/words/export", setOf("format"))
+    val listMyFonts = Endpoint("list_my_fonts", "GET", "/api/v1/me/fonts")
+    val uploadMyFont = Endpoint("upload_my_font", "POST", "/api/v1/me/fonts")
+    val deleteMyFont = Endpoint("delete_my_font", "DELETE", "/api/v1/me/fonts/{id}")
+    val getMyFontFile = Endpoint("get_my_font_file", "GET", "/api/v1/me/fonts/{id}/file")
+
     val getMyActivity = Endpoint("get_my_activity", "GET", "/api/v1/me/activity", setOf("year", "tz_offset_minutes"))
     val createPastReadReview = Endpoint("create_past_read_review", "POST", "/api/v1/works/{id}/journal-review")
     val putReadingGoal = Endpoint("put_reading_goal", "PUT", "/api/v1/me/reading-goals/{year}")
@@ -204,6 +216,15 @@ object Endpoints {
             getJournalSummary,
             getMyStats,
             getMyActivity,
+            listMyWords,
+            createMyWord,
+            updateMyWord,
+            deleteMyWord,
+            exportMyWords,
+            listMyFonts,
+            uploadMyFont,
+            deleteMyFont,
+            getMyFontFile,
             createPastReadReview,
             putReadingGoal,
             exportMyJournal,
@@ -222,6 +243,11 @@ object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
+            "WordInfo" to WordDto.serializer().descriptor,
+            "WordPage" to WordPageDto.serializer().descriptor,
+            "CreateWordRequest" to CreateWordRequestDto.serializer().descriptor,
+            "UpdateWordRequest" to UpdateWordRequestDto.serializer().descriptor,
+            "FontInfo" to FontDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
             "LanguageCount" to LanguageCountDto.serializer().descriptor,

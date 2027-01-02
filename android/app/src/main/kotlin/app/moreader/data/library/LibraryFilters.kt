@@ -9,8 +9,10 @@ import app.moreader.data.api.FacetsDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.fonts.FontRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
 import app.moreader.data.sync.MyLibrary
+import app.moreader.data.words.WordRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -215,6 +217,10 @@ class AccountLibraryFilters(
             db.journal().putCache(JournalCacheEntity(serverId, ENTRIES_KEY, has.toString(), clock()))
             val shelves = features?.shelves == true
             db.journal().putCache(JournalCacheEntity(serverId, SHELVES_KEY, shelves.toString(), clock()))
+            val words = features?.words == true
+            db.journal().putCache(JournalCacheEntity(serverId, WordRepository.FEATURE_KEY, words.toString(), clock()))
+            val fonts = features?.fonts == true
+            db.journal().putCache(JournalCacheEntity(serverId, FontRepository.FEATURE_KEY, fonts.toString(), clock()))
         }
         quietly {
             val facets = api.facets()

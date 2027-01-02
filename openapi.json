@@ -6118,6 +6118,271 @@
         ]
       }
     },
+    "/api/v1/me/fonts": {
+      "get": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "Your fonts.",
+        "operationId": "list_my_fonts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FontInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "Upload a font. At most 10 per account.",
+        "operationId": "upload_my_font",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/FontUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FontInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `file` part (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You have 10 fonts (`too_many_fonts`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More than 5 MiB (`font_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not a TTF, OTF or WOFF2 font (`unsupported_font`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/fonts/{id}": {
+      "delete": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "Delete a font of yours.",
+        "operationId": "delete_my_font",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Font id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such font",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/fonts/{id}/file": {
+      "get": {
+        "tags": [
+          "fonts"
+        ],
+        "summary": "The bytes of a font of yours. It never changes, so it can be kept for a year.",
+        "operationId": "get_my_font_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Font id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The font (`font/ttf`, `font/otf` or `font/woff2`)",
+            "content": {
+              "font/woff2": {
+                "schema": {
+                  "$ref": "#/components/schemas/Binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "You have it (`If-None-Match`)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such font",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/hidden": {
       "get": {
         "tags": [
@@ -7207,6 +7472,389 @@
           },
           "401": {
             "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/words": {
+      "get": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Your words, the latest look-up first.",
+        "operationId": "list_my_words",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to find in the word, its sentence or the book's title.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "description": "Only the words marked as known, or only the others.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 500, default 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad `limit`, `offset` or `q` (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Keep a word you looked up. A word you have in that language already (compared without case) is\ncounted again and takes the newest sentence and place.",
+        "operationId": "save_my_word",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "You had it (or this `id` was sent before)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordInfo"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty or too long word or sentence, or a bad language, id or locator (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You keep 20,000 words already (`too_many_words`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/words/export": {
+      "get": {
+        "tags": [
+          "words"
+        ],
+        "summary": "All your words as a file: CSV for a spreadsheet, or text for Anki.",
+        "operationId": "export_my_words",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`csv` or `anki` (tab separated text that Anki imports).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An attachment",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown format (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/words/{id}": {
+      "delete": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Delete a word.",
+        "operationId": "delete_my_word",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Word id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such word",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Mark a word as known or not.",
+        "operationId": "update_my_word",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Word id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WordInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such word",
             "content": {
               "application/json": {
                 "schema": {
@@ -11351,6 +11999,10 @@
             },
             "description": "The languages whose dictionaries you want on your devices."
           },
+          "keep_words": {
+            "type": "boolean",
+            "description": "Keep the words that are looked up (on by default). Always sent; optional here because\nolder servers do not have it."
+          },
           "library_filter": {
             "oneOf": [
               {
@@ -13278,6 +13930,51 @@
           }
         }
       },
+      "CreateWordRequest": {
+        "type": "object",
+        "required": [
+          "word",
+          "language"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A UUID made by the client, so that a repeated upload counts once; the server makes one when\nit is left out."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "language": {
+            "type": "string",
+            "description": "A language tag (`en`, `pt-BR`); `und` when the book does not say."
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The place in the item; ignored without `item_id`."
+          },
+          "sentence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 1,000 characters."
+          },
+          "word": {
+            "type": "string",
+            "description": "At most 200 characters."
+          }
+        }
+      },
       "CreatedAppPassword": {
         "allOf": [
           {
@@ -14198,6 +14895,10 @@
           "send_to_ereader"
         ],
         "properties": {
+          "fonts": {
+            "type": "boolean",
+            "description": "`/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because\nolder servers do not have it."
+          },
           "library_entries": {
             "type": "boolean",
             "description": "`GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one\nlist (ADR 0034). Always sent; optional here because older servers do not have it (absent\nmeans false)."
@@ -14213,6 +14914,10 @@
           "translate": {
             "type": "boolean",
             "description": "`POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always\nsent; optional here because older servers do not have it (absent means false)."
+          },
+          "words": {
+            "type": "boolean",
+            "description": "`/api/v1/me/words`: the words that are looked up are kept (ADR 0039 slice 7). Always sent;\noptional here because older servers do not have it."
           }
         }
       },
@@ -14302,6 +15007,54 @@
           },
           "item": {
             "$ref": "#/components/schemas/ItemDetail"
+          }
+        }
+      },
+      "FontInfo": {
+        "type": "object",
+        "description": "A font of yours.",
+        "required": [
+          "id",
+          "name",
+          "format",
+          "size",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "format": {
+            "type": "string",
+            "description": "`ttf`, `otf` or `woff2`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "The family name from the font, or from the file's name; unique among your fonts."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes."
+          }
+        }
+      },
+      "FontUpload": {
+        "type": "object",
+        "description": "What the multipart body looks like (documentation only).",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "A TTF, OTF or WOFF2 file, at most 5 MiB."
           }
         }
       },
@@ -18029,6 +18782,13 @@
             },
             "description": "The whole list, at most 64 language codes."
           },
+          "keep_words": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Keep the words that are looked up."
+          },
           "library_filter": {
             "oneOf": [
               {
@@ -18128,6 +18888,17 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "UpdateWordRequest": {
+        "type": "object",
+        "required": [
+          "known"
+        ],
+        "properties": {
+          "known": {
+            "type": "boolean"
           }
         }
       },
@@ -18271,6 +19042,83 @@
           "shared"
         ]
       },
+      "WordInfo": {
+        "type": "object",
+        "description": "A word you looked up.",
+        "required": [
+          "id",
+          "word",
+          "language",
+          "known",
+          "count",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it was looked up."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "description": "A UUID."
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "known": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": "string",
+            "description": "A language tag (`en`, `pt-BR`)."
+          },
+          "locator": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The place in the item (a Readium Locator), with `item_id`."
+          },
+          "sentence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sentence it stood in, when known."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "word": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The book it was looked up in, while you may see it. `work_title` stays when the book goes."
+          },
+          "work_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "WordLookup": {
         "type": "object",
         "description": "The entries of one word of the selection.",
@@ -18289,6 +19137,36 @@
           "word": {
             "type": "string",
             "description": "The word as selected, without the punctuation around it."
+          }
+        }
+      },
+      "WordPage": {
+        "type": "object",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WordInfo"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many words match, on all pages."
           }
         }
       },
@@ -19002,6 +19880,14 @@
     {
       "name": "trash",
       "description": "Deleting books, and the trash they stay in for 30 days (admin only, ADR 0030)"
+    },
+    {
+      "name": "words",
+      "description": "The words you looked up (ADR 0039). Private"
+    },
+    {
+      "name": "fonts",
+      "description": "Fonts of your own for the reader (ADR 0039)"
     },
     {
       "name": "works",

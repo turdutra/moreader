@@ -5,6 +5,7 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.SearchHit
 import app.moreader.feature.reader.marks.SearchState
+import app.moreader.feature.reader.picture.BookPictures
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -92,6 +93,13 @@ sealed interface FoliateEvent {
     ) : FoliateEvent
 
     data object SelectionCleared : FoliateEvent
+
+    /** A picture was tapped: which one, by what it is. Its bytes are read from the book, never sent by the page. */
+    data class Picture(
+        val size: Int,
+        val sha256: String,
+        val alt: String?,
+    ) : FoliateEvent
 
     /** A drawn highlight was tapped. */
     data class MarkTapped(
@@ -203,6 +211,10 @@ object FoliateMessages {
                 if (obj.only("type")) FoliateEvent.SelectionCleared else null
             }
 
+            "picture" -> {
+                picture(obj)
+            }
+
             "mark-tap" -> {
                 val id = obj.string("id")?.takeIf { MARK_ID.matches(it) }
                 if (id != null && obj.only("type", "id")) FoliateEvent.MarkTapped(id) else null
@@ -269,6 +281,15 @@ object FoliateMessages {
                     ),
             )
         return FoliateEvent.Selected(ReaderSelection(text, locator, lowerHalf))
+    }
+
+    private fun picture(obj: JsonObject): FoliateEvent? {
+        if (!obj.only("type", "size", "sha256", "alt")) return null
+        val number = obj.number("size") ?: return null
+        val size = number.toInt().takeIf { it.toDouble() == number && it in 1..BookPictures.MAX_BYTES } ?: return null
+        val sha256 = obj.string("sha256")?.takeIf { SHA256.matches(it) } ?: return null
+        val alt = obj.optionalText("alt") ?: return null
+        return FoliateEvent.Picture(size, sha256, alt.value)
     }
 
     private fun link(obj: JsonObject): FoliateEvent? {
@@ -376,6 +397,7 @@ object FoliateMessages {
     private const val MAX_HREF_CHARS = 1_024
     private const val MAX_LABEL_CHARS = 200
     private const val MAX_SENTENCES = 2_000
+    private val SHA256 = Regex("[0-9a-f]{64}")
     private val MARK_ID = Regex("[A-Za-z0-9-]{8,64}")
     private val SENTENCE_ID = Regex("[0-9]{1,6}")
     private val LANGUAGE = Regex("[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}")

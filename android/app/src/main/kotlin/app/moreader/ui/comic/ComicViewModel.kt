@@ -133,7 +133,21 @@ class ComicViewModel(
     private val prefsStore: ReaderPrefsStore? = null,
     /** Makes the volume that follows ready near the end of this one; null: it is not. */
     private val nextVolume: NextVolumeAhead? = null,
+    /** "Just look" (ADR 0039): nothing is kept, until [keepPlace]. */
+    look: Boolean = false,
 ) : ViewModel() {
+    private val _looking = MutableStateFlow(look)
+    val looking: StateFlow<Boolean> = _looking
+
+    /** "Keep this place": a normal reading from the page that is shown. */
+    fun keepPlace() {
+        if (!_looking.value) return
+        _looking.value = false
+        moved = true
+        saveScope.launch { progress?.startReading(itemId) }
+        if (shownPage > 0 && shownPages > 0) saver.offer(ProgressBodies.comic(shownPage, shownPages, clock() / 1000))
+    }
+
     /** What the reader is shown in, for the pages of the next volume. */
     var window: ComicWindow? = null
 
@@ -167,6 +181,7 @@ class ComicViewModel(
         val before = screen.value
         screen.value = Triple(first, last, count)
         val timer = reading ?: return
+        if (_looking.value) return
         val spot = visiting
         if (spot != null && spot in first..last) {
             timer.leave()
@@ -182,7 +197,7 @@ class ComicViewModel(
     }
 
     fun readingShown() {
-        reading?.show(viewModelScope)
+        if (!_looking.value) reading?.show(viewModelScope)
     }
 
     override fun onCleared() {
@@ -278,7 +293,8 @@ class ComicViewModel(
                 nearTheEnd(comic.startPage)
                 moved = false
                 _state.value = ComicLoadState.Ready(comic)
-                opened?.let { refreshLocal(it.row) }
+                // Looking keeps nothing, so nothing is asked about another device's place.
+                if (!_looking.value) opened?.let { refreshLocal(it.row) }
                 seriesToAsk?.let { (seriesId, workId) ->
                     asks.launch {
                         afterThePage()
@@ -310,6 +326,9 @@ class ComicViewModel(
         return saveScope.launch { store.toggle(itemId, page, pages) }
     }
 
+    /** Reading begins from the stored row; not while only looking. */
+    private suspend fun begin(): ProgressInfoDto? = if (_looking.value) progress?.local(itemId) else progress?.startReading(itemId)
+
     private suspend fun savedPosition(): ProgressInfoDto? =
         runCatching { if (progress == null) api.progress(itemId) else progress.get(itemId) }
             .onFailure { if (it is CancellationException) throw it }
@@ -333,7 +352,7 @@ class ComicViewModel(
         spot: Int?,
     ): ComicReady {
         val work = prepared.work
-        val row = progress?.startReading(itemId)
+        val row = begin()
         if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
         val seriesDetail = work.series?.let { series.cachedDetail(it.id) }
         val key = ComicSettingsStore.key(work.series?.id, work.id)
@@ -370,7 +389,7 @@ class ComicViewModel(
         val page = spot ?: startPage(local)
         if (page > pages) return null
         pageCount = pages
-        val row = timed({ "comic.begin" }) { progress.startReading(itemId) }
+        val row = timed({ "comic.begin" }) { begin() }
         if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
         val seriesDetail = comic.seriesId?.let { series.cachedDetail(it) }
         val key = ComicSettingsStore.key(comic.seriesId, comic.workId)
@@ -531,7 +550,7 @@ class ComicViewModel(
             val source = ApiPageSource(api, itemId)
             val saved =
                 async {
-                    timed({ "comic.position" }) { savedPosition() }.also { timed({ "comic.begin" }) { progress?.startReading(itemId) } }
+                    timed({ "comic.position" }) { savedPosition() }.also { timed({ "comic.begin" }) { begin() } }
                 }
             val work = timed({ "comic.work" }) { askedWork() }
             viewModelScope.launch { keep(work) }
@@ -587,7 +606,7 @@ class ComicViewModel(
     ): ComicReady {
         val work = manifest.work
         // All from this device: the server is only asked afterwards (see [refreshLocal]).
-        val progress = progress?.startReading(itemId)
+        val progress = begin()
         if (spot != null) _returnPage.value = startPage(progress).takeIf { progress != null }
         val seriesDetail = work?.series?.let { series.cachedDetail(it.id) }
         val workId = manifest.workId
@@ -706,6 +725,7 @@ class ComicViewModel(
         shownPages = pages
         pageCount = pages
         nearTheEnd(page)
+        if (_looking.value) return
         if (!moved && page == openedPage) return
         moved = true
         saver.offer(ProgressBodies.comic(page, pages, clock() / 1000))

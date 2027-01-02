@@ -214,7 +214,7 @@ fn etag_for(len: u64, modified: SystemTime) -> String {
 }
 
 /// True if an `If-None-Match` value matches `etag` (weak comparison; `*` matches anything).
-fn none_match(value: &str, etag: &str) -> bool {
+pub(crate) fn none_match(value: &str, etag: &str) -> bool {
     value.split(',').map(str::trim).any(|candidate| {
         candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == etag
     })

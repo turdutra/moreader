@@ -8,7 +8,7 @@ use sqlx::FromRow;
 use crate::{Db, Result};
 
 /// The settings of one account. `None` means "never chosen".
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub ui_language: Option<String>,
     pub appearance: Option<String>,
@@ -20,6 +20,23 @@ pub struct Settings {
     pub library_filter: Option<String>,
     /// The Library's default sort, as `GET /api/v1/works` takes it.
     pub library_sort: Option<String>,
+    /// Keep the words that are looked up (ADR 0039 slice 7).
+    pub keep_words: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ui_language: None,
+            appearance: None,
+            translation_target: None,
+            dictionaries: Vec::new(),
+            setup_done: false,
+            library_filter: None,
+            library_sort: None,
+            keep_words: true,
+        }
+    }
 }
 
 /// What to change: `None` leaves a value as it is.
@@ -35,6 +52,7 @@ pub struct Patch {
     pub library_filter: Option<Option<String>>,
     /// `Some(None)` removes the default.
     pub library_sort: Option<Option<String>>,
+    pub keep_words: Option<bool>,
 }
 
 #[derive(FromRow)]
@@ -46,6 +64,7 @@ struct Row {
     setup_done: bool,
     library_filter: Option<String>,
     library_sort: Option<String>,
+    keep_words: bool,
 }
 
 impl From<Row> for Settings {
@@ -59,6 +78,7 @@ impl From<Row> for Settings {
             setup_done: r.setup_done,
             library_filter: r.library_filter,
             library_sort: r.library_sort,
+            keep_words: r.keep_words,
         }
     }
 }
@@ -85,7 +105,7 @@ fn keep_newer_groups(stored: Option<&str>, new: String) -> String {
 }
 
 const SELECT: &str = "SELECT ui_language, appearance, translation_target, dictionaries, setup_done,
-     library_filter, library_sort FROM user_settings WHERE user_id = ?";
+     library_filter, library_sort, keep_words FROM user_settings WHERE user_id = ?";
 
 /// The settings of a user.
 pub async fn get(db: &Db, user_id: i64) -> Result<Settings> {
@@ -126,12 +146,15 @@ pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Set
     if let Some(v) = patch.library_sort {
         s.library_sort = v;
     }
+    if let Some(v) = patch.keep_words {
+        s.keep_words = v;
+    }
     let dictionaries = serde_json::to_string(&s.dictionaries).unwrap_or_else(|_| "[]".to_owned());
     sqlx::query(
         "INSERT INTO user_settings (user_id, ui_language, appearance, translation_target,
              dictionaries, setup_done, updated_at, library_filter,
-             library_sort)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             library_sort, keep_words)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id) DO UPDATE SET
              ui_language = excluded.ui_language,
              appearance = excluded.appearance,
@@ -140,7 +163,8 @@ pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Set
              setup_done = excluded.setup_done,
              updated_at = excluded.updated_at,
              library_filter = excluded.library_filter,
-             library_sort = excluded.library_sort",
+             library_sort = excluded.library_sort,
+             keep_words = excluded.keep_words",
     )
     .bind(user_id)
     .bind(&s.ui_language)
@@ -151,6 +175,7 @@ pub async fn update(db: &Db, user_id: i64, patch: Patch, now: i64) -> Result<Set
     .bind(now)
     .bind(&s.library_filter)
     .bind(&s.library_sort)
+    .bind(s.keep_words)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

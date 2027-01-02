@@ -334,6 +334,24 @@ impl World {
             )
             .await
             .unwrap();
+            let looked_up = format!("lookup{label}");
+            db::words::save(
+                db,
+                &unrestricted,
+                &db::words::NewWord {
+                    id: &format!("00000000-0000-4000-8000-00000000000{tag}"),
+                    word: &looked_up,
+                    word_key: &looked_up,
+                    language: "en",
+                    lang_key: "en",
+                    sentence: None,
+                    item_id: Some(item),
+                    locator_json: Some("{\"href\":\"c1\"}"),
+                },
+                250,
+            )
+            .await
+            .unwrap();
             let bookmark = format!("bookmark-{label}-0001");
             db::annotations::add_bookmark(
                 db,
@@ -1444,6 +1462,59 @@ const PROBES: &[Probe] = &[
         "/api/v1/me/journal/export.md",
         &[TITLE, "review of allowed", "note on allowed"],
         &[TITLE, "{author_name}"],
+    ),
+    // The kid's own words stay listed, with the title they were saved with, but lead to no book
+    // they may not see (tests/words.rs).
+    listing(
+        "GET",
+        "/api/v1/me/words",
+        "/api/v1/me/words",
+        &["lookupallowed", WORK_ID, ITEM_ID],
+        &[WORK_ID, ITEM_ID],
+    ),
+    direct(
+        "POST",
+        "/api/v1/me/words",
+        "/api/v1/me/words",
+        Some("{\"word\": \"spice\", \"language\": \"en\", \"item_id\": {item}}"),
+        &[200, 201],
+    ),
+    exempt(
+        "PATCH",
+        "/api/v1/me/words/{id}",
+        "the user's own word; tests/words.rs",
+    ),
+    exempt(
+        "DELETE",
+        "/api/v1/me/words/{id}",
+        "the user's own word; tests/words.rs",
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/words/export",
+        "/api/v1/me/words/export?format=csv",
+        &["lookupallowed"],
+        &[],
+    ),
+    exempt(
+        "GET",
+        "/api/v1/me/fonts",
+        "the user's own files; tests/fonts.rs",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/me/fonts",
+        "the user's own files; tests/fonts.rs",
+    ),
+    exempt(
+        "DELETE",
+        "/api/v1/me/fonts/{id}",
+        "the user's own files; tests/fonts.rs",
+    ),
+    exempt(
+        "GET",
+        "/api/v1/me/fonts/{id}/file",
+        "the user's own files; tests/fonts.rs",
     ),
     // The allowed book already has a finished read, so 409; the others must look missing.
     direct(

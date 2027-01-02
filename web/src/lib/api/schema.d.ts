@@ -1171,6 +1171,58 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/fonts': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your fonts. */
+		get: operations['list_my_fonts'];
+		put?: never;
+		/** Upload a font. At most 10 per account. */
+		post: operations['upload_my_font'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/fonts/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete a font of yours. */
+		delete: operations['delete_my_font'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/fonts/{id}/file': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The bytes of a font of yours. It never changes, so it can be kept for a year. */
+		get: operations['get_my_font_file'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/hidden': {
 		parameters: {
 			query?: never;
@@ -1390,6 +1442,62 @@ export interface paths {
 		options?: never;
 		head?: never;
 		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/words': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your words, the latest look-up first. */
+		get: operations['list_my_words'];
+		put?: never;
+		/**
+		 * Keep a word you looked up. A word you have in that language already (compared without case) is
+		 *     counted again and takes the newest sentence and place.
+		 */
+		post: operations['save_my_word'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/words/export': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** All your words as a file: CSV for a spreadsheet, or text for Anki. */
+		get: operations['export_my_words'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/words/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete a word. */
+		delete: operations['delete_my_word'];
+		options?: never;
+		head?: never;
+		/** Mark a word as known or not. */
+		patch: operations['update_my_word'];
 		trace?: never;
 	};
 	'/api/v1/progress': {
@@ -2179,6 +2287,11 @@ export interface components {
 			appearance?: components['schemas']['Appearance'] | null;
 			/** @description The languages whose dictionaries you want on your devices. */
 			dictionaries: string[];
+			/**
+			 * @description Keep the words that are looked up (on by default). Always sent; optional here because
+			 *     older servers do not have it.
+			 */
+			keep_words?: boolean;
 			library_filter?: components['schemas']['LibraryFilter'] | null;
 			/** @description The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title. */
 			library_sort?: string | null;
@@ -2975,6 +3088,23 @@ export interface components {
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case. */
 			username: string;
 		};
+		CreateWordRequest: {
+			/**
+			 * @description A UUID made by the client, so that a repeated upload counts once; the server makes one when
+			 *     it is left out.
+			 */
+			id?: string | null;
+			/** Format: int64 */
+			item_id?: number | null;
+			/** @description A language tag (`en`, `pt-BR`); `und` when the book does not say. */
+			language: string;
+			/** @description The place in the item; ignored without `item_id`. */
+			locator?: Record<string, never> | null;
+			/** @description At most 1,000 characters. */
+			sentence?: string | null;
+			/** @description At most 200 characters. */
+			word: string;
+		};
 		/** @description A new app password. */
 		CreatedAppPassword: components['schemas']['AppPasswordInfo'] & {
 			/** @description The password to enter in the app. Shown only once: the server keeps a hash. */
@@ -3316,6 +3446,11 @@ export interface components {
 		/** @description Optional features, switched on by the server's configuration. */
 		Features: {
 			/**
+			 * @description `/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because
+			 *     older servers do not have it.
+			 */
+			fonts?: boolean;
+			/**
 			 * @description `GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one
 			 *     list (ADR 0034). Always sent; optional here because older servers do not have it (absent
 			 *     means false).
@@ -3337,6 +3472,11 @@ export interface components {
 			 *     sent; optional here because older servers do not have it (absent means false).
 			 */
 			translate?: boolean;
+			/**
+			 * @description `/api/v1/me/words`: the words that are looked up are kept (ADR 0039 slice 7). Always sent;
+			 *     optional here because older servers do not have it.
+			 */
+			words?: boolean;
 		};
 		/** @description One file of an item. */
 		FileInfo: {
@@ -3382,6 +3522,30 @@ export interface components {
 			 */
 			file_size: number;
 			item: components['schemas']['ItemDetail'];
+		};
+		/** @description A font of yours. */
+		FontInfo: {
+			/** Format: int64 */
+			created_at: number;
+			/** @description `ttf`, `otf` or `woff2`. */
+			format: string;
+			/** Format: int64 */
+			id: number;
+			/** @description The family name from the font, or from the file's name; unique among your fonts. */
+			name: string;
+			/**
+			 * Format: int64
+			 * @description Bytes.
+			 */
+			size: number;
+		};
+		/** @description What the multipart body looks like (documentation only). */
+		FontUpload: {
+			/**
+			 * Format: binary
+			 * @description A TTF, OTF or WOFF2 file, at most 5 MiB.
+			 */
+			file: string;
 		};
 		/** @description A format and how many books have it. */
 		FormatCount: {
@@ -5026,6 +5190,8 @@ export interface components {
 			appearance?: components['schemas']['Appearance'] | null;
 			/** @description The whole list, at most 64 language codes. */
 			dictionaries?: string[] | null;
+			/** @description Keep the words that are looked up. */
+			keep_words?: boolean | null;
 			library_filter?: components['schemas']['LibraryFilter'] | null;
 			/** @description A works sort (`title`, `author`, `-added`, ...); `null` removes the default. */
 			library_sort?: string | null;
@@ -5056,6 +5222,9 @@ export interface components {
 			 */
 			max_age_rating?: string | null;
 			role?: components['schemas']['Role'] | null;
+		};
+		UpdateWordRequest: {
+			known: boolean;
 		};
 		/** @description A user as admins see them. */
 		UserDetail: {
@@ -5121,12 +5290,54 @@ export interface components {
 		 * @enum {string}
 		 */
 		Visibility: 'private' | 'shared';
+		/** @description A word you looked up. */
+		WordInfo: {
+			/**
+			 * Format: int64
+			 * @description How many times it was looked up.
+			 */
+			count: number;
+			/** Format: int64 */
+			created_at: number;
+			/** @description A UUID. */
+			id: string;
+			/** Format: int64 */
+			item_id?: number | null;
+			known: boolean;
+			/** @description A language tag (`en`, `pt-BR`). */
+			language: string;
+			/** @description The place in the item (a Readium Locator), with `item_id`. */
+			locator?: Record<string, never> | null;
+			/** @description The sentence it stood in, when known. */
+			sentence?: string | null;
+			/** Format: int64 */
+			updated_at: number;
+			word: string;
+			/**
+			 * Format: int64
+			 * @description The book it was looked up in, while you may see it. `work_title` stays when the book goes.
+			 */
+			work_id?: number | null;
+			work_title?: string | null;
+		};
 		/** @description The entries of one word of the selection. */
 		WordLookup: {
 			/** @description Empty: not in the dictionary. */
 			entries: components['schemas']['DictionaryEntry'][];
 			/** @description The word as selected, without the punctuation around it. */
 			word: string;
+		};
+		WordPage: {
+			items: components['schemas']['WordInfo'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many words match, on all pages.
+			 */
+			total: number;
 		};
 		/** @description A work with everything the detail page needs. */
 		WorkDetail: {
@@ -9637,6 +9848,207 @@ export interface operations {
 			};
 		};
 	};
+	list_my_fonts: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FontInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	upload_my_font: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'multipart/form-data': components['schemas']['FontUpload'];
+			};
+		};
+		responses: {
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FontInfo'];
+				};
+			};
+			/** @description No `file` part (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You have 10 fonts (`too_many_fonts`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description More than 5 MiB (`font_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not a TTF, OTF or WOFF2 font (`unsupported_font`) */
+			415: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_my_font: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Font id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such font */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_my_font_file: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Font id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The font (`font/ttf`, `font/otf` or `font/woff2`) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'font/woff2': components['schemas']['Binary'];
+				};
+			};
+			/** @description You have it (`If-None-Match`) */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such font */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_hidden_works: {
 		parameters: {
 			query?: {
@@ -10369,6 +10781,270 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_my_words: {
+		parameters: {
+			query?: {
+				/** @description Text to find in the word, its sentence or the book's title. */
+				q?: string;
+				/** @description Only the words marked as known, or only the others. */
+				known?: boolean;
+				/** @description 1 to 500, default 100. */
+				limit?: number;
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WordPage'];
+				};
+			};
+			/** @description A bad `limit`, `offset` or `q` (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	save_my_word: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['CreateWordRequest'];
+			};
+		};
+		responses: {
+			/** @description You had it (or this `id` was sent before) */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WordInfo'];
+				};
+			};
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WordInfo'];
+				};
+			};
+			/** @description An empty or too long word or sentence, or a bad language, id or locator (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description You keep 20,000 words already (`too_many_words`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	export_my_words: {
+		parameters: {
+			query: {
+				/** @description `csv` or `anki` (tab separated text that Anki imports). */
+				format: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description An attachment */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'text/csv': string;
+				};
+			};
+			/** @description An unknown format (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	delete_my_word: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Word id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such word */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	update_my_word: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Word id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['UpdateWordRequest'];
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['WordInfo'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such word */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

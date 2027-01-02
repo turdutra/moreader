@@ -19,6 +19,7 @@
 		SPEEDS,
 		closePlayer,
 		continueFromHere,
+		keepListening,
 		currentFileId,
 		forward,
 		goToChapter,
@@ -309,7 +310,7 @@
 		</form>
 	{/if}
 
-	<VisitBanner itemId={player.itemId} oncontinue={continueFromHere} />
+	<VisitBanner itemId={player.itemId} oncontinue={continueFromHere} onkeep={keepListening} />
 
 	{#if moment}
 		<NoteDialog

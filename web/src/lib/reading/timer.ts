@@ -88,7 +88,7 @@ export function createReadingTimer(
 			else send(tracker.shown(Date.now(), page, turned));
 		},
 		speaking(on) {
-			if (!disposed) send(tracker.speaking(Date.now(), on));
+			if (!disposed) send(tracker.speaking(Date.now(), on && !visiting(itemId)));
 		},
 		dispose() {
 			if (disposed) return;

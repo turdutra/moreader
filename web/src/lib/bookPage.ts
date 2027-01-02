@@ -132,12 +132,16 @@ export function progressText(format: Format): string {
 		: percent;
 }
 
-/** The entries behind the ▾ of the Read button. `readHref` is the reader's address of an item. */
+/**
+ * The entries behind the ▾ of the Read button: the formats when there are several, and "Just look"
+ * (ADR 0039) in `primary`. `readHref` is the reader's address of an item.
+ */
 export function formatSections(
 	formats: Format[],
-	readHref: (itemId: number) => string
+	readHref: (itemId: number) => string,
+	primary: Format | null = null
 ): MenuSection[] {
-	return [
+	const sections: MenuSection[] = [
 		{
 			id: 'formats',
 			items: formats.map((f) => ({
@@ -149,6 +153,20 @@ export function formatSections(
 			}))
 		}
 	];
+	if (!primary) return sections;
+	const look: MenuSection = {
+		id: 'look',
+		items: [
+			{
+				id: `look:${primary.item.id}`,
+				label: t('common.justLook'),
+				disabled: primary.item.missing,
+				href:
+					primary.audio || primary.item.missing ? undefined : `${readHref(primary.item.id)}?look=1`
+			}
+		]
+	};
+	return formats.length > 1 ? [...sections, look] : [look];
 }
 
 // --- Download -------------------------------------------------------------------------------------

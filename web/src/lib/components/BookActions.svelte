@@ -167,6 +167,11 @@
 	);
 
 	function chooseFormat(id: string) {
+		if (id.startsWith('look:')) {
+			// The others are links to the reader.
+			if (primary?.audio) void openAudio(primary.item.id, { autoplay: true, look: true });
+			return;
+		}
 		const itemId = Number(id.slice('format:'.length));
 		// The other formats are links; only the audio ones need code.
 		if (formats.find((f) => f.item.id === itemId)?.audio)
@@ -381,16 +386,14 @@
 			{:else}
 				<a class="btn" href={readHref(primary.item.id)}>{label}</a>
 			{/if}
-			{#if formats.length > 1}
-				<Menu
-					label={t('common.chooseFormat')}
-					sections={formatSections(formats, readHref)}
-					onselect={chooseFormat}
-					buttonClass="btn caret"
-				>
-					{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
-				</Menu>
-			{/if}
+			<Menu
+				label={formats.length > 1 ? t('common.chooseFormat') : t('common.moreActions')}
+				sections={formatSections(formats, readHref, primary)}
+				onselect={chooseFormat}
+				buttonClass="btn caret"
+			>
+				{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
+			</Menu>
 		</div>
 	{:else}
 		<button class="btn" type="button" disabled>{label}</button>
