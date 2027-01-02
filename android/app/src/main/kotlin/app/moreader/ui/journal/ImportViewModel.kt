@@ -39,6 +39,12 @@ class ImportViewModel(
         viewModelScope.launch { loadEarlier() }
     }
 
+    /** The dialog is gone, and the file with it: up to 10 MB, and the Journal stays for as long as the app runs. */
+    fun close() {
+        reading?.cancel()
+        file = null
+    }
+
     /** [load] gives the bytes of the file, at most one more than the limit, or null when it cannot be opened. */
     fun choose(load: suspend () -> ByteArray?) {
         reading?.cancel()

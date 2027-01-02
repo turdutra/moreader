@@ -1877,7 +1877,10 @@ private fun JournalRoute(
     ExportDialog(exporting, viewModel::dismissExport)
     if (importing) {
         val state by importer.state.collectAsStateWithLifecycle()
-        ImportDialog(importer, state, onDismiss = { importing = false })
+        ImportDialog(importer, state, onDismiss = {
+            importing = false
+            importer.close()
+        })
     }
 }
 

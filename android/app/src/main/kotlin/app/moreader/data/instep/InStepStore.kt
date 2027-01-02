@@ -3,12 +3,20 @@ package app.moreader.data.instep
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
+import app.moreader.data.api.InStepAnswer
 import app.moreader.data.api.InStepDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.JournalDao
 import app.moreader.data.phone.PhoneIds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
@@ -20,21 +28,83 @@ class InStepStore(
     private val cache: JournalDao,
     private val serverId: Long,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The book an item is in, as far as this phone knows: the server is asked only when it does not. */
+    private val knownWork: suspend (itemId: Long) -> Long? = { null },
 ) {
-    /** Asks the server and keeps what it says; null when the two cannot be matched. Throws when it cannot be asked. */
+    /** What the server said to the one who asked first, for those who wait meanwhile. */
+    private class Heard(
+        val itemId: Long,
+        val map: InStepDto?,
+    )
+
+    private val turn = Mutex()
+    private val waiting = AtomicInteger()
+
+    @Volatile
+    private var heard: Heard? = null
+
+    /**
+     * Asks the server and keeps what it says; null when the two cannot be matched. Throws when it cannot be asked. A book that
+     * opens asks for the question about its place and for "Listen" at the same moment: that is one request.
+     */
     suspend fun refresh(itemId: Long): InStepDto? {
         if (PhoneIds.isPhone(itemId)) return null
-        val map = api.inStep(api.item(itemId).workId, itemId)
-        if (map == null) {
-            cache.deleteCache(serverId, key(itemId))
-        } else {
-            val json = ApiJson.encodeToString(InStepDto.serializer(), map)
-            for (id in listOf(map.ebookItemId, map.audioItemId)) {
-                cache.upsertCache(JournalCacheEntity(serverId, key(id), json, clock()))
+        waiting.incrementAndGet()
+        try {
+            return turn.withLock {
+                val said = heard?.takeIf { it.itemId == itemId } ?: Heard(itemId, ask(itemId)).also { heard = it }
+                said.map
+            }
+        } finally {
+            // The map of a whole book is not small: it stays with who uses it.
+            if (waiting.decrementAndGet() == 0) heard = null
+        }
+    }
+
+    /** The book [itemId] is in. */
+    suspend fun workOf(itemId: Long): Long = knownWork(itemId) ?: api.item(itemId).workId
+
+    private suspend fun ask(itemId: Long): InStepDto? {
+        val rows = cache.caches(serverId, listOf(key(itemId), etagKey(itemId))).associate { it.key to it.json }
+        val stored = rows[key(itemId)]?.let { read(it) }
+        val etag = rows[etagKey(itemId)]?.takeIf { stored != null && it.isNotEmpty() }
+        val known = knownWork(itemId)
+        val work = known ?: api.item(itemId).workId
+        var answer = api.inStep(work, itemId, etag)
+        if (answer is InStepAnswer.NotFound && known != null) {
+            // The item may be in another book by now.
+            val now = api.item(itemId).workId
+            if (now != known) answer = api.inStep(now, itemId, etag)
+        }
+        return when (answer) {
+            InStepAnswer.Unchanged -> {
+                stored
+            }
+
+            is InStepAnswer.Found -> {
+                answer.map.also { map -> keep(map, answer.text, answer.etag) }
+            }
+
+            InStepAnswer.None, InStepAnswer.NotFound -> {
+                if (rows.isNotEmpty()) cache.deleteCaches(serverId, listOf(key(itemId), etagKey(itemId)))
+                null
             }
         }
-        return map
     }
+
+    /** The `ETag` is stored with the very text it is of. */
+    private suspend fun keep(
+        map: InStepDto,
+        text: String,
+        etag: String?,
+    ) = cache.putCaches(
+        listOf(map.ebookItemId, map.audioItemId).flatMap { id ->
+            listOf(
+                JournalCacheEntity(serverId, key(id), text, clock()),
+                JournalCacheEntity(serverId, etagKey(id), etag.orEmpty(), clock()),
+            )
+        },
+    )
 
     /** The map of [itemId]: the server's, or the one kept when it cannot be asked. */
     suspend fun map(itemId: Long): InStepDto? {
@@ -51,10 +121,10 @@ class InStepStore(
     }
 
     /** The map of [itemId] as it was last heard. */
-    suspend fun kept(itemId: Long): InStepDto? =
-        cache.cache(serverId, key(itemId))?.let {
-            runCatching { ApiJson.decodeFromString(InStepDto.serializer(), it.json) }.getOrNull()
-        }
+    suspend fun kept(itemId: Long): InStepDto? = cache.cache(serverId, key(itemId))?.let { read(it.json) }
+
+    private suspend fun read(text: String): InStepDto? =
+        withContext(Dispatchers.Default) { runCatching { ApiJson.decodeFromString(InStepDto.serializer(), text) }.getOrNull() }
 
     /** The offer made in [itemId] was turned down: not made again until the other place moves. */
     suspend fun decline(
@@ -71,6 +141,8 @@ class InStepStore(
     }
 
     private fun key(itemId: Long) = "instep:$itemId"
+
+    private fun etagKey(itemId: Long) = "instep-etag:$itemId"
 
     private fun declinedKey(itemId: Long) = "instep-declined:$itemId"
 
@@ -132,9 +204,10 @@ class InStepOffers(
         val wanted = asked.remove(itemId)
         return quietly {
             val map = store.map(itemId)?.takeIf { it.ebookItemId == itemId } ?: return@quietly null
+            val (ebook, audio) = places(map)
             map
                 .toMap()
-                .readingOffer(here, progressOf(itemId), progressOf(map.audioItemId))
+                .readingOffer(here, ebook, audio)
                 ?.takeUnless { !wanted && store.declined(itemId, it.seconds) }
                 ?.copy(asked = wanted)
         }
@@ -147,9 +220,10 @@ class InStepOffers(
         val wanted = asked.remove(itemId)
         return quietly {
             val map = store.map(itemId)?.takeIf { it.audioItemId == itemId } ?: return@quietly null
+            val (ebook, audio) = places(map)
             map
                 .toMap()
-                .listeningOffer(hereS, progressOf(map.ebookItemId), progressOf(itemId))
+                .listeningOffer(hereS, ebook, audio)
                 ?.takeUnless { !wanted && store.declined(itemId, it.seconds) }
                 ?.copy(asked = wanted)
         }
@@ -159,8 +233,7 @@ class InStepOffers(
         quietly {
             val dto = store.map(ebookId)?.takeIf { it.ebookItemId == ebookId } ?: return@quietly null
             val map = dto.toMap()
-            val ebook = progressOf(ebookId)
-            val audio = progressOf(dto.audioItemId)
+            val (ebook, audio) = places(dto)
             when {
                 map.readingOffer(placeOfProgress(ebook), ebook, audio) != null -> InStepEntry(ebookId, read = true)
                 map.listeningOffer(audio?.positionS ?: 0.0, ebook, audio) != null -> InStepEntry(dto.audioItemId, read = false)
@@ -173,10 +246,17 @@ class InStepOffers(
         seconds: Double,
     ) = store.decline(itemId, seconds)
 
-    /** A failure of any of it is no offer: a book opens all the same. */
+    /** The places in the ebook and the audiobook, asked for together. */
+    private suspend fun places(map: InStepDto): Pair<ProgressInfoDto?, ProgressInfoDto?> =
+        coroutineScope {
+            val audio = async { progressOf(map.audioItemId) }
+            progressOf(map.ebookItemId) to audio.await()
+        }
+
+    /** A failure of any of it is no offer: a book opens all the same. Off the main thread: a map can have an anchor a sentence. */
     private suspend fun <T> quietly(find: suspend () -> T?): T? =
         try {
-            find()
+            withContext(Dispatchers.Default) { find() }
         } catch (_: java.io.IOException) {
             null
         } catch (_: ApiException) {

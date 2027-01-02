@@ -128,4 +128,27 @@ class VoiceStoreTest {
             assertNull(store().open(1))
             assertFalse(kept.exists())
         }
+
+    @Test fun `a book that is opened and not listened to has its sentences neither read nor asked for`() =
+        runBlocking {
+            first()
+            complete.remove(2)
+            assertEquals(2L, store().open(1)?.audioId)
+            assertEquals("only as the chapter is wanted", 1, asked())
+            complete.add(2)
+            // The file is only looked at for which map it is of: what is damaged shows when somebody listens.
+            kept.writeText("""{"mapMadeAt":1,"sentences":{"ebook_item""")
+            val book = store().open(1)!!
+            assertEquals(1, asked())
+            assertEquals(
+                "First words of the book.",
+                book
+                    .chapter(0)
+                    ?.single()
+                    ?.sentence
+                    ?.text,
+            )
+            assertEquals("from the server then", 2, asked())
+            assertFalse(kept.exists())
+        }
 }

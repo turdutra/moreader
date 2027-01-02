@@ -5,9 +5,13 @@ import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.InStepDto
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.SentenceChapterDto
 import app.moreader.data.api.SentencesDto
 import app.moreader.data.phone.PhoneIds
+import app.moreader.marks.timed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.File
@@ -31,13 +35,15 @@ interface VoiceSource {
 /** The whole list as it is kept beside a download, with the map it was made for. */
 @Serializable
 private data class KeptSentences(
+    /** First in the file: [VoiceStore] looks at it without reading the rest. */
     val mapMadeAt: Long,
     val sentences: SentencesDto,
 )
 
 /**
  * Where the sentences come from: the server, chapter by chapter, and for a book whose ebook and audiobook are both
- * downloaded a file in the ebook download's folder, which is there without the server and goes with the download.
+ * downloaded a file in the ebook download's folder, which is there without the server and goes with the download. Every
+ * EPUB that is opened asks whether it can be listened to; its sentences are only read once somebody listens.
  */
 class VoiceStore(
     private val api: MoreaderApi,
@@ -64,26 +70,44 @@ class VoiceStore(
             if (online) forget(ebookId)
             return null
         }
-        val whole = keptOrFetched(map, online)
-        if (whole != null) {
-            val chapters = whole.chapters.associate { it.chapter to it.spoken() }
-            return VoiceBook(map.audioItemId, map.toMap()) { chapters[it].orEmpty() }
-        }
-        if (!online) return null
-        val workId = quietly { api.item(ebookId).workId }.value ?: return null
-        return VoiceBook(map.audioItemId, map.toMap()) { index ->
-            val answer = quietly { api.sentences(workId, ebookId, index) }
-            if (answer.failed) {
-                null
-            } else {
-                answer.value
-                    ?.chapters
-                    ?.firstOrNull { it.chapter == index }
-                    ?.spoken()
-                    .orEmpty()
-            }
-        }
+        val file = keptOrFetched(map, online)
+        if (file == null && !online) return null
+        val sentences = Sentences(map, file)
+        return VoiceBook(map.audioItemId, withContext(Dispatchers.Default) { map.toMap() }, sentences::chapter)
     }
+
+    /** The sentences of a book that is open: from [file] when it is there, else from the server. */
+    private inner class Sentences(
+        private val map: InStepDto,
+        private val file: File?,
+    ) {
+        private val reading = Mutex()
+        private var whole: Map<Int, SentenceChapterDto>? = null
+        private var unreadable = file == null
+
+        suspend fun chapter(index: Int): List<Spoken>? {
+            val kept = fromFile()
+            if (kept != null) return withContext(Dispatchers.Default) { kept[index]?.spoken().orEmpty() }
+            val answer = quietly { api.sentences(maps.workOf(map.ebookItemId), map.ebookItemId, index) }
+            if (answer.failed) return null
+            val chapter = answer.value?.chapters?.firstOrNull { it.chapter == index }
+            return withContext(Dispatchers.Default) { chapter?.spoken().orEmpty() }
+        }
+
+        private suspend fun fromFile(): Map<Int, SentenceChapterDto>? =
+            reading.withLock {
+                if (whole == null && !unreadable) {
+                    val read = timed({ "voice.list" }) { withContext(Dispatchers.IO) { file?.let(::read) } }?.takeIf { it.isOf(map) }
+                    whole = read?.chapters?.associateBy { it.chapter }
+                    unreadable = whole == null
+                    // Damaged, or another book's: as good as none, and made anew the next time.
+                    if (unreadable) forget(map.ebookItemId)
+                }
+                whole
+            }
+    }
+
+    private fun SentencesDto.isOf(map: InStepDto) = ebookItemId == map.ebookItemId && audioItemId == map.audioItemId
 
     /** A download of [itemId] is complete: when both formats are, their list is kept. */
     suspend fun keep(itemId: Long) {
@@ -102,45 +126,52 @@ class VoiceStore(
             File(folderOf(ebookId), FILE).delete()
         }
 
+    /** The file with the list for [map], fetched when it is not there or is for another one; null: there is none to have. */
     private suspend fun keptOrFetched(
         map: InStepDto,
         online: Boolean,
-    ): SentencesDto? {
+    ): File? {
         val folder = downloaded(map.ebookItemId) ?: return null
         if (downloaded(map.audioItemId) == null) return null
         val file = File(folder, FILE)
-        val stored =
-            withContext(Dispatchers.IO) { read(file) }
-                ?.takeIf { it.sentences.ebookItemId == map.ebookItemId && it.sentences.audioItemId == map.audioItemId }
+        val stored = withContext(Dispatchers.IO) { madeAt(file) }
         // Without the server there is no telling whether it is old: it is what there is.
-        if (stored != null && (!online || stored.mapMadeAt == map.madeAt)) return stored.sentences
+        if (stored != null && (!online || stored == map.madeAt)) return file
         if (!online) return null
-        val workId = quietly { api.item(map.ebookItemId).workId }.value ?: return null
-        val fresh = quietly { api.sentences(workId, map.ebookItemId) }.value ?: return null
-        withContext(Dispatchers.IO) { write(file, KeptSentences(map.madeAt, fresh)) }
-        return fresh
+        val fresh = quietly { api.sentences(maps.workOf(map.ebookItemId), map.ebookItemId) }.value ?: return null
+        return file.takeIf { withContext(Dispatchers.IO) { write(file, KeptSentences(map.madeAt, fresh)) } }
     }
 
-    private fun read(file: File): KeptSentences? =
-        if (!file.isFile) {
+    /** Of which map the list in [file] is, from its first characters: the file of a long book is a megabyte. */
+    private fun madeAt(file: File): Long? =
+        try {
+            val head = CharArray(HEAD)
+            val read = if (file.isFile) file.reader().use { it.read(head) } else 0
+            MADE_AT
+                .find(String(head, 0, read.coerceAtLeast(0)))
+                ?.groupValues
+                ?.get(1)
+                ?.toLongOrNull()
+        } catch (_: IOException) {
             null
-        } else {
-            // A damaged file is as good as none: it is fetched again.
-            runCatching { ApiJson.decodeFromString(KeptSentences.serializer(), file.readText()) }.getOrNull()
         }
 
+    private fun read(file: File): SentencesDto? =
+        // A damaged file is as good as none: it is fetched again.
+        runCatching { ApiJson.decodeFromString(KeptSentences.serializer(), file.readText()).sentences }.getOrNull()
+
+    /** False when it is not there now: no space, or the download was removed meanwhile. The server still has the list. */
     private fun write(
         file: File,
         kept: KeptSentences,
-    ) {
+    ): Boolean =
         try {
             val part = File(file.path + ".part")
             part.writeText(ApiJson.encodeToString(KeptSentences.serializer(), kept))
-            if (!part.renameTo(file)) part.delete()
+            part.renameTo(file).also { if (!it) part.delete() }
         } catch (_: IOException) {
-            // No space, or the download was removed meanwhile: the server still has the list.
+            false
         }
-    }
 
     private class Answer<T>(
         val value: T?,
@@ -161,5 +192,9 @@ class VoiceStore(
     companion object {
         const val FILE = "follow.json"
         private const val LEVEL = 2
+
+        /** More than `{"mapMadeAt":1767312000` takes. */
+        private const val HEAD = 64
+        private val MADE_AT = Regex("\\{\\s*\"mapMadeAt\"\\s*:\\s*(\\d+)\\D")
     }
 }

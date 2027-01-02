@@ -7,19 +7,28 @@ import app.moreader.data.instep.InStepStore
 import app.moreader.support.Broken
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import mockwebserver3.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The map is kept, so that the offer works without the server; a "no" is remembered. */
 @RunWith(RobolectricTestRunner::class)
@@ -91,5 +100,62 @@ class InStepOffersTest {
             // Without the server nothing of the old one is left.
             server.broken = Broken.BadGateway
             assertNull(offers().forReading(1, null))
+        }
+
+    private fun asked(path: String) = server.requests.count { it.url.encodedPath == path }
+
+    private val map = """{"level":1,"ebook_item_id":1,"audio_item_id":2,"chapters":["a.xhtml"],"made_at":0,
+               "anchors":[[0,0,0],[3000,0,1]],"titles":[{"seconds":0,"title":"One"}]}"""
+
+    private fun store(knownWork: Long? = 7) =
+        InStepStore(TestHttp(listOf(server.baseUrl)).api(server.baseUrl), db.journal(), serverId = 1, knownWork = { knownWork })
+
+    @Test fun `those who ask at the same moment ask once, and a book this phone knows is not asked for`() =
+        runBlocking {
+            val store = store()
+            val maps = List(3) { async(start = CoroutineStart.UNDISPATCHED) { store.refresh(1) } }.awaitAll()
+            assertEquals(listOf(2L, 2L, 2L), maps.map { it?.audioItemId })
+            assertEquals(1, asked("/api/v1/works/7/in-step"))
+            assertEquals(0, asked("/api/v1/items/1"))
+            // Later it may be another one.
+            store.refresh(1)
+            assertEquals(2, asked("/api/v1/works/7/in-step"))
+        }
+
+    @Test fun `a map that is the same is neither sent nor written again`() =
+        runBlocking {
+            var sent = 0
+            server.on("GET", "/api/v1/works/7/in-step") { request ->
+                if (request.headers["If-None-Match"] == "\"m1\"") {
+                    MockResponse.Builder().code(304).build()
+                } else {
+                    sent++
+                    FakeServer.jsonResponse(map, 200, "ETag" to "\"m1\"")
+                }
+            }
+            store().refresh(1)
+            val kept = db.journal().cache(1, "instep:1")
+            assertEquals(2, store().refresh(1)?.anchors?.size)
+            assertEquals("the audiobook has the same one", 2L, store().refresh(2)?.audioItemId)
+            assertEquals(1, sent)
+            assertEquals(kept, db.journal().cache(1, "instep:1"))
+        }
+
+    @Test fun `an item that is in another book by now is asked about there`() =
+        runBlocking {
+            assertEquals(2L, store(knownWork = 99).refresh(1)?.audioItemId)
+            assertEquals(1, asked("/api/v1/items/1"))
+        }
+
+    @Test fun `the places of both are asked for together`() =
+        runBlocking {
+            val both = CountDownLatch(2)
+            val offers =
+                InStepOffers(store()) {
+                    both.countDown()
+                    withContext(Dispatchers.IO) { assertTrue("one waited for the other", both.await(5, TimeUnit.SECONDS)) }
+                    null
+                }
+            assertNull(offers.forReading(1, null))
         }
 }

@@ -422,7 +422,8 @@ class AppContainer(
             }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
-        val inStepStore = InStepStore(api, database.journal(), session.serverId)
+        val inStepStore =
+            InStepStore(api, database.journal(), session.serverId, knownWork = { database.library().item(session.serverId, it)?.workId })
         lateinit var voice: VoiceStore
         val downloads =
             DownloadManager(
@@ -439,12 +440,14 @@ class AppContainer(
                 otherBytes = { phoneBooks.usedBytes() },
                 deletedCopies = DownloadKeeper(phoneBooks, database, session.serverId, session.user.id),
                 copiesDir = BookCache.dirFor(context.cacheDir, session.serverId),
-                onComplete = { itemId ->
+                onComplete = { itemId, kind ->
                     // For reading and listening without a connection. A download without its map is a download.
-                    runCatching {
-                        inStepStore.refresh(itemId)
-                        voice.keep(itemId)
-                    }.onFailure { if (it is CancellationException) throw it }
+                    if (kind == ItemKind.Epub.wire || kind == ItemKind.Audio.wire) {
+                        runCatching {
+                            inStepStore.refresh(itemId)
+                            voice.keep(itemId)
+                        }.onFailure { if (it is CancellationException) throw it }
+                    }
                 },
                 onRemoved = { itemId ->
                     runCatching { voice.removed(itemId) }.onFailure { if (it is CancellationException) throw it }

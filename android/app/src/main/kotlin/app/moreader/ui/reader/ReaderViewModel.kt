@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 sealed interface ReaderLoad {
@@ -203,7 +204,7 @@ class ReaderViewModel(
 
     init {
         if (voiceSource != null && player != null && kind == ItemKind.Epub) {
-            follower = VoiceFollower(itemId, viewModelScope, voiceSource, player, ::followed)
+            follower = VoiceFollower(itemId, viewModelScope, voiceSource, player, ::followed, ::afterThePage)
             follower?.let(::watchVoice)
         }
         open()
@@ -394,12 +395,22 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * What the page on screen does not need waits for it: the map of a whole book is some hundred KB, and the book's first
+     * chapter comes over the same line (ADR 0035). Not for ever: the page may be slow.
+     */
+    private suspend fun afterThePage() {
+        withTimeoutOrNull(PAGE_FIRST_MS) { page.first { it != null } }
+    }
+
     /** "You listened on, to about here", asked of the audiobook's place. */
     private fun offerInStep(saved: BookPosition?) {
         val port = inStep ?: return
         viewModelScope.launch {
+            // Chosen on the book's page: the reader goes there, and the sooner the better.
+            if (!port.isAsked(itemId)) afterThePage()
             val here = saved?.let { place -> place.progression?.let { InStepPlace(place.href, it) } }
-            val offer = port.forReading(itemId, here) ?: return@launch
+            val offer = timed({ "instep.offer item=$itemId" }) { port.forReading(itemId, here) } ?: return@launch
             val place = offer.place ?: return@launch
             // A page turned while this was on its way: the reader is reading.
             if (moved || visiting || follower?.state?.value?.on == true) return@launch
@@ -621,6 +632,9 @@ class ReaderViewModel(
     private companion object {
         /** How long after a gesture the position it leads to may arrive. */
         const val TURN_MS = 3_000L
+
+        /** How long what can wait does wait for the first page, as in a comic. */
+        const val PAGE_FIRST_MS = 3_000L
     }
 
     private fun sameSpot(
