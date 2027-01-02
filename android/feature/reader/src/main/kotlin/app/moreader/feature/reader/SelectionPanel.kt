@@ -71,6 +71,7 @@ object SelectionTags {
     const val LOOKUP = "reader-selection-lookup"
     const val TRANSLATE = "reader-selection-translate"
     const val CLOSE = "reader-selection-close"
+    const val LISTEN = "reader-selection-listen"
 
     fun color(color: HighlightColor) = "reader-selection-${color.wire}"
 }
@@ -140,6 +141,7 @@ internal fun SelectionPanel(
     lookup: SelectionLookup? = null,
     /** "Save as clipping". */
     onClip: (() -> Unit)? = null,
+    onListenFrom: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // False: "Look up" is open; true: "Translate".
@@ -170,6 +172,11 @@ internal fun SelectionPanel(
             if (onClip != null) {
                 TextButton(onClick = onClip, modifier = Modifier.testTag(SelectionTags.CLIP)) {
                     Text(stringResource(R.string.reader_clip))
+                }
+            }
+            if (onListenFrom != null) {
+                TextButton(onClick = onListenFrom, modifier = Modifier.testTag(SelectionTags.LISTEN)) {
+                    Text(stringResource(R.string.reader_voice_from_here))
                 }
             }
             val shown = open?.takeIf { if (it) translatable else short }

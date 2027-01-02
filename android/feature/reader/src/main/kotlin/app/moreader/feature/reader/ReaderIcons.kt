@@ -87,6 +87,30 @@ internal object ReaderIcons {
         }
     }
 
+    /** Headphones: listen to the audiobook. */
+    val Listen: ImageVector by lazy {
+        icon("Listen") {
+            moveTo(12f, 3f)
+            curveTo(7f, 3f, 3f, 7f, 3f, 12f)
+            lineTo(3f, 19f)
+            curveTo(3f, 20.1f, 3.9f, 21f, 5f, 21f)
+            lineTo(9f, 21f)
+            lineTo(9f, 13f)
+            lineTo(5f, 13f)
+            lineTo(5f, 12f)
+            curveTo(5f, 8.1f, 8.1f, 5f, 12f, 5f)
+            curveTo(15.9f, 5f, 19f, 8.1f, 19f, 12f)
+            lineTo(19f, 13f)
+            lineTo(15f, 13f)
+            lineTo(15f, 21f)
+            lineTo(19f, 21f)
+            curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f)
+            lineTo(21f, 12f)
+            curveTo(21f, 7f, 17f, 3f, 12f, 3f)
+            close()
+        }
+    }
+
     val Pause: ImageVector by lazy {
         icon("Pause") {
             moveTo(6f, 5f)

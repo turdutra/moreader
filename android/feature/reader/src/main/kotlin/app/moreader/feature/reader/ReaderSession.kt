@@ -52,6 +52,12 @@ internal interface ReaderCommands {
 
     /** Follows reading aloud: marks the sentence being spoken (null: nothing is). */
     fun showSentence(sentence: JsonObject?) {}
+
+    /** Follows the audiobook: marks the sentence it speaks and, when [turn], goes to its page (EPUB only). */
+    fun showVoice(
+        sentence: VoiceSentence?,
+        turn: Boolean,
+    ) {}
 }
 
 /** Why the book is not shown. */
@@ -139,6 +145,9 @@ internal class ReaderSession(
     /** The book's language (`en`, `pt-BR`), when it says. */
     var language by mutableStateOf<String?>(null)
 
+    /** How a place of one of its files is a place in the whole book, once the book is open (EPUB only). */
+    var placeOf by mutableStateOf<((String, Double) -> BookPosition?)?>(null)
+
     /** Reads this book aloud from where it is, when the engine can (not the simple PDF view). */
     var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
 
@@ -168,6 +177,7 @@ internal class ReaderSession(
         commands = null
         selection = null
         speech = null
+        placeOf = null
         if (goneAt.size > MAX_REBUILDS) {
             gaveUp = true
             loading = false

@@ -81,6 +81,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.HighlightColor
 import app.moreader.feature.reader.marks.ReaderClips
@@ -113,6 +114,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.readium.r2.shared.util.Try
 import java.io.File
 import java.io.IOException
@@ -238,12 +241,18 @@ fun BookReader(
     onInStepAnswer: (accept: Boolean) -> Unit = {},
     /** Waved away: no answer. */
     onInStepDismiss: () -> Unit = {},
+    /** "Listen": the audiobook of this book, with the page going along (EPUB only). */
+    voice: VoiceFollow? = null,
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
     val session = remember(book) { ReaderSession(book.format, book.title) }
     val latestTurn by rememberUpdatedState(onUserTurn)
-    session.userTurn = { latestTurn() }
+    val listening = voice?.takeIf { book.format == BookFormat.Epub }
+    session.userTurn = {
+        latestTurn()
+        listening?.letGo()
+    }
     session.visitedFrom = returnTo
     val latestPage by rememberUpdatedState(onPage)
     LaunchedEffect(session) { snapshotFlow { session.page }.filterNotNull().collect { latestPage(it) } }
@@ -322,6 +331,18 @@ fun BookReader(
         flashing = null
     }
     LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
+    var voiceState by remember(listening) { mutableStateOf(VoiceState()) }
+    val shownIn = LocalLifecycleOwner.current
+    // Only while the reader is shown: with the screen off no page is turned; shown again it goes to the voice.
+    LaunchedEffect(listening, shownIn) {
+        val follow = listening ?: return@LaunchedEffect
+        shownIn.repeatOnLifecycle(Lifecycle.State.STARTED) { follow.state.collect { voiceState = it } }
+    }
+    LaunchedEffect(listening, session.placeOf) { session.placeOf?.let { listening?.opened(it) } }
+    LaunchedEffect(session.commands, session.loading, voiceState.on, voiceState.following, voiceState.sentence) {
+        if (session.loading) return@LaunchedEffect
+        session.commands?.showVoice(voiceState.sentence.takeIf { voiceState.on }, turn = voiceState.following)
+    }
     LaunchedEffect(session.tappedMark) {
         session.tappedMark?.let {
             editing = it
@@ -354,7 +375,7 @@ fun BookReader(
             else -> onExit()
         }
     }
-    VolumeKeysEffect(session, prefs.volumeKeys, speaking = aloud?.speech?.playing == true)
+    VolumeKeysEffect(session, prefs.volumeKeys, speaking = aloud?.speech?.playing == true || voiceState.playing)
     SystemBarsEffect(
         hidden = !session.chromeVisible && !showSettings && !showContents && !showMarks && !showSearch,
         keepScreenOn = prefs.keepScreenOn,
@@ -459,6 +480,7 @@ fun BookReader(
                             session.commands?.goTo(returnTo)
                             onReturn()
                         } else {
+                            listening?.letGo()
                             session.wayBack()?.let { session.commands?.goTo(it) }
                         }
                     },
@@ -534,48 +556,76 @@ fun BookReader(
                         onStop = { readAloud?.stop() },
                     )
                 } else {
+                    val away = voiceState.on && !voiceState.following
+                    if (away && !session.chromeVisible && selection == null && session.error == null) {
+                        Surface(
+                            Modifier.align(Alignment.CenterHorizontally).windowInsetsPadding(WindowInsets.navigationBars).padding(8.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            shadowElevation = 4.dp,
+                        ) { BackToVoice(onBack = { listening?.back() }) }
+                    }
                     AnimatedVisibility(
                         visible = session.chromeVisible && session.error == null && selection == null,
                         enter = fadeIn(),
                         exit = fadeOut(),
                     ) {
                         val speech = session.speech
-                        BottomBar(
-                            session = session,
-                            timeLeft = timeLeft,
-                            onSearch = if (session.searchable) ({ showSearch = true }) else null,
-                            onMarks = if (notes != null) ({ showMarks = true }) else null,
-                            onReadAloud =
-                                if (readAloud != null && (book.format != BookFormat.Pdf || speech != null)) {
-                                    {
-                                        val create =
-                                            if (book.format == BookFormat.Epub) {
-                                                {
-                                                    if (book.isHere()) {
-                                                        ReadiumSpeech.create(
-                                                            context.applicationContext,
-                                                            book.file,
-                                                            session.position,
-                                                            session.title,
-                                                            speed = 1f,
-                                                            onStopRequested = readAloud::stop,
-                                                        )
-                                                    } else {
-                                                        null
+                        Column {
+                            if (voiceState.on) {
+                                VoiceBar(
+                                    state = voiceState,
+                                    onToggle = { listening?.toggle() },
+                                    onSpeed = { listening?.setSpeed(it) },
+                                    onBack = { listening?.back() },
+                                    onStop = { listening?.stop() },
+                                )
+                            }
+                            BottomBar(
+                                session = session,
+                                timeLeft = timeLeft,
+                                onSearch = if (session.searchable) ({ showSearch = true }) else null,
+                                onMarks = if (notes != null) ({ showMarks = true }) else null,
+                                onReadAloud =
+                                    if (readAloud != null && (book.format != BookFormat.Pdf || speech != null)) {
+                                        {
+                                            val create =
+                                                if (book.format == BookFormat.Epub) {
+                                                    {
+                                                        if (book.isHere()) {
+                                                            ReadiumSpeech.create(
+                                                                context.applicationContext,
+                                                                book.file,
+                                                                session.position,
+                                                                session.title,
+                                                                speed = 1f,
+                                                                onStopRequested = readAloud::stop,
+                                                            )
+                                                        } else {
+                                                            null
+                                                        }
                                                     }
+                                                } else {
+                                                    speech
                                                 }
-                                            } else {
-                                                speech
+                                            if (create != null) {
+                                                onReadAloud()
+                                                listening?.stop()
+                                                readAloud.start(book.key, create)
                                             }
-                                        if (create != null) {
-                                            onReadAloud()
-                                            readAloud.start(book.key, create)
                                         }
-                                    }
-                                } else {
-                                    null
-                                },
-                        )
+                                    } else {
+                                        null
+                                    },
+                                onListen =
+                                    listening?.takeIf { voiceState.offered && !voiceState.on }?.let { follow ->
+                                        {
+                                            readAloud?.stop()
+                                            session.chromeVisible = false
+                                            follow.listen(session.position)
+                                        }
+                                    },
+                            )
+                        }
                     }
                 }
             }
@@ -601,6 +651,18 @@ fun BookReader(
                             }
                         },
                     onClose = { session.commands?.clearSelection() },
+                    onListenFrom =
+                        listening?.takeIf { voiceState.offered }?.let { follow ->
+                            {
+                                val text = selection.locator["text"] as? JsonObject
+
+                                fun part(name: String) = (text?.get(name) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                readAloud?.stop()
+                                follow.listenFrom(selection.text, part("before"), part("after"), session.position)
+                                session.commands?.clearSelection()
+                                session.chromeVisible = false
+                            }
+                        },
                     modifier =
                         Modifier
                             .align(if (selection.lowerHalf) Alignment.TopCenter else Alignment.BottomCenter)
@@ -1100,6 +1162,7 @@ internal fun BottomBar(
     onSearch: (() -> Unit)?,
     onMarks: (() -> Unit)?,
     onReadAloud: (() -> Unit)?,
+    onListen: (() -> Unit)? = null,
 ) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val value = dragging ?: session.fraction
@@ -1151,6 +1214,11 @@ internal fun BottomBar(
                 onMarks?.let {
                     IconButton(onClick = it, modifier = Modifier.testTag(ReaderTags.MARKS)) {
                         Icon(ReaderIcons.Bookmark, contentDescription = stringResource(R.string.reader_marks))
+                    }
+                }
+                onListen?.let {
+                    IconButton(onClick = it, modifier = Modifier.testTag(VoiceTags.LISTEN)) {
+                        Icon(ReaderIcons.Listen, contentDescription = stringResource(R.string.reader_voice_listen))
                     }
                 }
                 onReadAloud?.let {
