@@ -477,7 +477,10 @@ async fn a_book_is_aligned_and_followed() {
     // Both are long and are asked for at every opening: their tags are weak, so that they are
     // compressed (`webui::with_compression`), and who has them is told so without reading them.
     let tag = map.headers["etag"].to_str().unwrap().to_owned();
-    assert!(tag.starts_with("W/") && etag.starts_with("W/"), "{tag} {etag}");
+    assert!(
+        tag.starts_with("W/") && etag.starts_with("W/"),
+        "{tag} {etag}"
+    );
     let kept: String = sqlx::query_scalar("SELECT map_json FROM alignments")
         .fetch_one(w.app.db().pool())
         .await
