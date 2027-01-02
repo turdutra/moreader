@@ -127,7 +127,7 @@
 
 <ul class="words">
 	{#each words as word (word.id)}
-		{@const href = wordHref(word)}
+		{const href = $derived(wordHref(word))}
 		<li class="card" data-testid="word">
 			<div class="head">
 				<strong lang={word.language}>{word.word}</strong>
