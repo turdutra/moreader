@@ -1,6 +1,7 @@
 # :feature:reader
 
-The ebook reader of the Android app (ADR 0013): EPUB and PDF through the Readium Kotlin toolkit, MOBI, AZW3 and
+The ebook reader of the Android app (ADR 0013): EPUB and PDF through the Readium Kotlin toolkit (PDFs by default through
+`androidx.pdf` where the phone can, ADR 0039), MOBI, AZW3 and
 FB2 through foliate-js in a locked-down WebView. It knows nothing about the server, networking or auth: the app
 downloads the book with its own HTTP client and gives the reader a local file.
 
@@ -32,6 +33,9 @@ prefs/                   ReaderPrefs (+ DataStore store), brand themes live in R
 ProgressSaver.kt         5 s debounce, 30 s maximum wait, flush, retry on the next report
 readium/                 ReadiumBook (open from a file, sanitizing container, no-network HTTP client),
                          ReadiumReaderHost (the navigator fragment in Compose), preferences and locator mapping
+pdf/                     the new PDF view (androidx.pdf, ADR 0039, 9): which phones (PdfSupport), the host and its controller,
+                         pages behind an interface (PdfPages), words to rectangles and back, sentences, search, and the
+                         marker that falls back to the simple view after a crash (PdfGuard)
 safety/MarkupSanitizer   the Kotlin twin of web/src/lib/reader/sanitize.ts (jsoup)
 marks/                   highlights, bookmarks, the selection and search hits, and the ReaderNotes the app implements
 speech/                  read aloud: Readium's TTS navigator (EPUB) and the sentence engine for foliate (MOBI/FB2)
@@ -49,7 +53,7 @@ A test checks that every module the page imports ends up in the assets.
 
 `BookReader` takes three optional things from the app: `notes: ReaderNotes` (marks of this book and what to do with
 them), `lookup` (a composable shown for exactly the selected text) and `readAloud: ReadAloud` (which owns the engine,
-so that it outlives a rotation). Without them the reader behaves as before. PDF offers bookmarks only.
+so that it outlives a rotation). Without them the reader behaves as before. The simple PDF view offers bookmarks only.
 
 The new bridge messages of the foliate page (selection, mark-tap, search results, sentences) are accepted only in
 exactly their documented shape (`FoliateMessages`, `Reader2BridgeTest`). Commands to the page are JSON built in

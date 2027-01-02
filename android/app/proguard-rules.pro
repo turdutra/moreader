@@ -45,6 +45,14 @@
 -keep class com.shockwave.pdfium.** { *; }
 -dontwarn org.readium.**
 
+# ---- androidx.pdf (the new PDF view, ADR 0039) ----
+# It ships no rules of its own (beta01). What crosses between the app and its isolated process is read by both with the
+# same code (AIDL and Parcelables); the service is started by name.
+-keep class androidx.pdf.PdfDocumentRemote** { *; }
+-keep class androidx.pdf.service.** { *; }
+-keep class androidx.pdf.models.** { *; }
+-keep class androidx.pdf.content.** { *; }
+
 # ---- WebView bridges (foliate-js reader, Readium's own) ----
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;

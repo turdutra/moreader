@@ -3,6 +3,8 @@ package app.moreader
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import android.os.Build
+import android.os.Process
 import app.moreader.crash.CrashLog
 import app.moreader.data.net.forImages
 import app.moreader.i18n.AppLocales
@@ -18,8 +20,15 @@ open class MoreaderApplication :
     lateinit var container: AppContainer
         private set
 
+    /**
+     * The process of `androidx.pdf` that parses a PDF (ADR 0039, 9) has no files, no network and nothing of the app:
+     * Android still makes this object there, and it must do nothing.
+     */
+    protected open fun isolated(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && Process.isIsolated()
+
     override fun onCreate() {
         super.onCreate()
+        if (isolated()) return
         mark { "app.create" }
         // First, so that a crash while the app starts is written too.
         val crashes = CrashLog(this).also { it.install() }
@@ -31,13 +40,14 @@ open class MoreaderApplication :
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (isolated()) return
         AppLocales.apply(this)
     }
 
     // The image loaders listen for this themselves.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) container.pictureCache.clear()
+        if (!isolated() && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) container.pictureCache.clear()
     }
 
     /** Covers load through the app's one HTTP client: bearer token, cleartext guard, no redirects. */

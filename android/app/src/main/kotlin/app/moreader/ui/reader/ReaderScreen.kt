@@ -44,6 +44,8 @@ fun ReaderScreen(
     clips: ReaderClips? = null,
     /** The locator of the clipping the book was opened at: marked for a moment. */
     spot: JsonObject? = null,
+    /** The reader got over a failure: for the crash reports. */
+    onProblem: (Throwable) -> Unit = {},
 ) {
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
@@ -79,6 +81,7 @@ fun ReaderScreen(
         is ReaderLoad.Ready -> {
             val start = remember(state) { viewModel.resumeAt(state.start) }
             BookReader(
+                onProblem = onProblem,
                 book = ReaderBook(state.book.file, state.book.format, viewModel.title, state.book.sourceName, state.book.arriving),
                 start = start,
                 onUserTurn = viewModel::userTurned,

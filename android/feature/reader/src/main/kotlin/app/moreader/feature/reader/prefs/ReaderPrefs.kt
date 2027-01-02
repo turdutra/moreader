@@ -57,6 +57,11 @@ data class ReaderPrefs(
     /** Keep the book's own styles (fonts, spacing). Off lets line height and the font apply fully. */
     val publisherStyles: Boolean = true,
     val keepScreenOn: Boolean = false,
+    /**
+     * The present PDF view instead of the new one (text, highlights, search), where the phone can run the new one
+     * (ADR 0039, 9). One choice for all PDFs.
+     */
+    val simplePdfView: Boolean = false,
 ) {
     /** The values clamped to what the readers support, snapped to the steps of the sliders. */
     fun normalized(): ReaderPrefs =
