@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use crate::access::Access;
+use crate::series::READING_ORDER;
 use crate::works::Contributor;
 use crate::{Db, ItemKind, Result};
 
@@ -23,6 +24,8 @@ pub const FINISHED_PERCENT: f64 = 99.0;
 pub const CONTINUE_RECENT_SECS: i64 = 14 * 24 * 60 * 60;
 /// ...and at least this many of the latest, so that it is not empty after a holiday.
 pub const CONTINUE_ALWAYS: usize = 3;
+/// Two formats of a book whose places were saved within this many seconds were used as one.
+const TOGETHER_SECS: i64 = 60;
 
 #[derive(Debug, Clone, PartialEq, FromRow)]
 pub struct Progress {
@@ -201,7 +204,12 @@ pub async fn changed_since(db: &Db, access: &Access, since: i64) -> Result<Vec<P
 /// One entry of the Continue row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContinueEntry {
-    pub progress: Progress,
+    pub item_id: i64,
+    /// 0 for a [`Self::next`] volume.
+    pub percent: f64,
+    pub position_s: Option<f64>,
+    /// When this book was read; for a [`Self::next`] volume, when the one before it was.
+    pub updated_at: i64,
     pub work_id: i64,
     pub kind: ItemKind,
     pub item_duration_s: Option<f64>,
@@ -212,13 +220,31 @@ pub struct ContinueEntry {
     pub authors: Vec<Contributor>,
     /// The user hid the work.
     pub hidden: bool,
+    /// The volume before it was finished, and this one is to be begun (also when it was read before).
+    pub next: bool,
+    /// The other format of the book, when it was used lately too.
+    pub other: Option<ContinueOther>,
+}
+
+/// The ebook of a book that is listened to, or the audiobook of one that is read.
+#[derive(Debug, Clone, PartialEq, FromRow)]
+pub struct ContinueOther {
+    pub item_id: i64,
+    #[sqlx(try_from = "String")]
+    pub kind: ItemKind,
+    pub percent: f64,
+    pub position_s: Option<f64>,
+    pub updated_at: i64,
 }
 
 #[derive(FromRow)]
 struct ContinueRow {
-    #[sqlx(flatten)]
-    progress: Progress,
+    item_id: i64,
+    percent: f64,
+    position_s: Option<f64>,
+    updated_at: i64,
     work_id: i64,
+    series_id: Option<i64>,
     #[sqlx(try_from = "String")]
     kind: ItemKind,
     item_duration_s: Option<f64>,
@@ -226,11 +252,30 @@ struct ContinueRow {
     subtitle: Option<String>,
     has_cover: bool,
     hidden: bool,
+    /// `finished` or `abandoned`, when that was said of the book after it was last read.
+    ended: Option<String>,
+    /// Of the volume to go on with: others of the series were read after the place in it.
+    passed: bool,
 }
 
-/// The items `user_id` has started and not finished (above 0% and below [`FINISHED_PERCENT`]),
-/// most recently read first: those of the last two weeks before `now`, and always the
-/// [`CONTINUE_ALWAYS`] latest. Items whose files are all missing are left out.
+/// SQL: what a [`ContinueRow`] needs of the work `w` and its item `i`, without the place.
+fn continue_columns(access: &Access) -> String {
+    format!(
+        "i.id AS item_id, i.work_id, i.kind, i.duration_s AS item_duration_s, w.series_id, w.title, w.subtitle,
+         EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
+         NOT ({}) AS hidden",
+        access.not_hidden_cond("w")
+    )
+}
+
+/// What `user_id` goes on with, most recently read first: one entry for each series and for each book
+/// of none. Of a series it is the volume read last, so that reading it again from the start is
+/// followed too; when that one is finished, the volume after it, from its beginning unless they had
+/// begun it just before. What was read in the last two weeks
+/// before `now` is listed, and always the [`CONTINUE_ALWAYS`] latest.
+///
+/// Finished is from [`FINISHED_PERCENT`] on, or said so after it was last read; a book that was given
+/// up leaves the row. Items whose files are all missing are left out.
 pub async fn continue_list(
     db: &Db,
     access: &Access,
@@ -238,43 +283,122 @@ pub async fn continue_list(
     limit: i64,
     now: i64,
 ) -> Result<Vec<ContinueEntry>> {
+    let limit = usize::try_from(limit).unwrap_or(0);
     let mut tx = db.pool().begin().await?;
     let hidden = if include_hidden {
         "1".to_owned()
     } else {
         access.shown_cond("w")
     };
-    let mut rows: Vec<ContinueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT p.*, i.work_id, i.kind, i.duration_s AS item_duration_s, w.title, w.subtitle,
-                EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover,
-                NOT ({shown}) AS hidden
-         FROM progress p
-         JOIN items i ON i.id = p.item_id
-         JOIN works w ON w.id = i.work_id
-         WHERE p.user_id = ?1 AND p.percent > 0 AND p.percent < ?2 AND i.missing_since IS NULL
-           AND {item} AND {work} AND {hidden}
-         ORDER BY p.updated_at DESC, p.item_id
-         LIMIT ?3",
-        item = access.item_cond("i"),
-        work = access.work_cond("w"),
-        shown = access.not_hidden_cond("w"),
+    let columns = continue_columns(access);
+    let (item, work) = (access.item_cond("i"), access.work_cond("w"));
+    let latest: Vec<ContinueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT * FROM (
+            SELECT {columns}, p.percent, p.position_s, p.updated_at,
+                   (SELECT r.status FROM reads r
+                    WHERE r.user_id = ?1 AND r.work_id = w.id AND r.deleted_at IS NULL
+                      AND r.status IN ('finished', 'abandoned') AND r.updated_at >= p.updated_at
+                      -- The day is the reader's own, an import or a corrected date is of long ago.
+                      AND COALESCE(r.finished_on, date(r.updated_at, 'unixepoch'))
+                          >= date(p.updated_at, 'unixepoch', '-1 day')
+                    ORDER BY r.updated_at DESC LIMIT 1) AS ended, 0 AS passed,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY w.series_id IS NULL, COALESCE(w.series_id, w.id)
+                       ORDER BY p.updated_at DESC, p.item_id) AS nth
+            FROM progress p
+            JOIN items i ON i.id = p.item_id
+            JOIN works w ON w.id = i.work_id
+            WHERE p.user_id = ?1 AND p.percent > 0 AND i.missing_since IS NULL
+              AND {item} AND {work} AND {hidden})
+         WHERE nth = 1 ORDER BY updated_at DESC, item_id",
     )))
     .bind(access.user_id)
-    .bind(FINISHED_PERCENT)
-    .bind(limit)
     .fetch_all(&mut *tx)
     .await?;
-    // The latest come first: from the first one that is too old on, all are.
-    let recent = rows
-        .iter()
-        .take_while(|r| r.progress.updated_at >= now - CONTINUE_RECENT_SECS)
-        .count();
-    rows.truncate(recent.max(CONTINUE_ALWAYS));
+
+    let since = now - CONTINUE_RECENT_SECS;
+    let mut rows: Vec<(ContinueRow, bool, Option<ContinueOther>)> = Vec::new();
+    for mut row in latest {
+        // The latest come first: from the first one that is too old on, all are.
+        if rows.len() >= limit || (row.updated_at < since && rows.len() >= CONTINUE_ALWAYS) {
+            break;
+        }
+        if row.ended.as_deref() == Some("abandoned") {
+            continue;
+        }
+        if row.percent < FINISHED_PERCENT && row.ended.is_none() {
+            // The other format: the latest item of the book that is to be read where this one is to
+            // be listened to, or the other way round.
+            let other: Option<ContinueOther> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT i.id AS item_id, i.kind, p.percent, p.position_s, p.updated_at
+                 FROM items i JOIN progress p ON p.item_id = i.id AND p.user_id = ?1
+                 WHERE i.work_id = ?2 AND (i.kind = 'audio') <> (?3 = 'audio') AND i.missing_since IS NULL
+                   AND p.percent > 0 AND p.percent < ?4 AND p.updated_at >= ?5 AND {item}
+                 ORDER BY p.updated_at DESC, i.id LIMIT 1",
+            )))
+            .bind(access.user_id)
+            .bind(row.work_id)
+            .bind(row.kind.as_str())
+            .bind(FINISHED_PERCENT)
+            .bind(since)
+            .fetch_optional(&mut *tx)
+            .await?;
+            rows.push(with_the_page(row, other));
+            continue;
+        }
+        let Some(series) = row.series_id else {
+            continue;
+        };
+        // The volume after it: the same format if it has that.
+        let after: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT next FROM (
+                SELECT w.id, LEAD(w.id) OVER (ORDER BY {READING_ORDER}) AS next
+                FROM works w
+                WHERE w.series_id = ?1 AND {work}
+                  AND (w.id = ?2 OR ({hidden} AND EXISTS (
+                       SELECT 1 FROM items i WHERE i.work_id = w.id AND i.missing_since IS NULL AND {item}))))
+             WHERE id = ?2 AND next IS NOT NULL",
+        )))
+        .bind(series)
+        .bind(row.work_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((after,)) = after else {
+            continue;
+        };
+        let begun: ContinueRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {columns}, COALESCE(p.percent, 0.0) AS percent, p.position_s, NULL AS ended,
+                    EXISTS (SELECT 1 FROM progress q JOIN items j ON j.id = q.item_id
+                            JOIN works v ON v.id = j.work_id
+                            WHERE q.user_id = ?1 AND v.series_id = ?5 AND v.id NOT IN (?2, ?6)
+                              AND q.percent > 0 AND q.updated_at > p.updated_at) AS passed,
+                    ?3 AS updated_at
+             FROM works w JOIN items i ON i.work_id = w.id
+             LEFT JOIN progress p ON p.item_id = i.id AND p.user_id = ?1
+             WHERE w.id = ?2 AND i.missing_since IS NULL AND {item}
+             ORDER BY i.kind <> ?4, (i.kind = 'audio') <> (?4 = 'audio'), i.id LIMIT 1",
+        )))
+        .bind(access.user_id)
+        .bind(after)
+        .bind(row.updated_at)
+        .bind(row.kind.as_str())
+        .bind(series)
+        .bind(row.work_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        row = begun;
+        // A place from before the others is of an earlier reading, often at the credits.
+        let next = row.percent <= 0.0 || row.percent >= FINISHED_PERCENT || row.passed;
+        if next {
+            (row.percent, row.position_s) = (0.0, None);
+        }
+        rows.push((row, next, None));
+    }
 
     let ids = format!(
         "[{}]",
         rows.iter()
-            .map(|r| r.work_id.to_string())
+            .map(|(r, ..)| r.work_id.to_string())
             .collect::<Vec<_>>()
             .join(",")
     );
@@ -304,9 +428,12 @@ pub async fn continue_list(
     }
     Ok(rows
         .into_iter()
-        .map(|row| ContinueEntry {
+        .map(|(row, next, other)| ContinueEntry {
             authors: by_work.get(&row.work_id).cloned().unwrap_or_default(),
-            progress: row.progress,
+            item_id: row.item_id,
+            percent: row.percent,
+            position_s: row.position_s,
+            updated_at: row.updated_at,
             work_id: row.work_id,
             kind: row.kind,
             item_duration_s: row.item_duration_s,
@@ -314,8 +441,30 @@ pub async fn continue_list(
             subtitle: row.subtitle,
             has_cover: row.has_cover,
             hidden: row.hidden,
+            next,
+            other,
         })
         .collect())
+}
+
+/// "Listen" on an ebook's page saves the place in both formats as it goes, now the one last and now
+/// the other: the card is then the page's, which is where it was listened to.
+fn with_the_page(
+    mut row: ContinueRow,
+    other: Option<ContinueOther>,
+) -> (ContinueRow, bool, Option<ContinueOther>) {
+    let Some(mut other) = other else {
+        return (row, false, None);
+    };
+    if row.kind == ItemKind::Audio && row.updated_at - other.updated_at <= TOGETHER_SECS {
+        std::mem::swap(&mut row.item_id, &mut other.item_id);
+        std::mem::swap(&mut row.kind, &mut other.kind);
+        std::mem::swap(&mut row.percent, &mut other.percent);
+        std::mem::swap(&mut row.position_s, &mut other.position_s);
+        std::mem::swap(&mut row.updated_at, &mut other.updated_at);
+        row.item_duration_s = None;
+    }
+    (row, false, Some(other))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]

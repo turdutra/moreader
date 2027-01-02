@@ -301,7 +301,8 @@ impl World {
                     locator_json: "{\"href\":\"c1\"}".into(),
                     percent: 40.0,
                     position_s: None,
-                    updated_at: 100,
+                    // After the read of 2024 below: they are reading it again, so it is in Continue.
+                    updated_at: 1_750_000_000,
                     device_id: None,
                 },
                 100,
