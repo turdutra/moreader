@@ -226,6 +226,7 @@ mod tests {
             metadata,
             clues: Vec::new(),
             cover: None,
+            page_marks: None,
             companion: Companion::default(),
             needs_review: false,
             review_reasons: Vec::new(),

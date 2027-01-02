@@ -376,3 +376,34 @@ fn a_comic_next_to_audio_in_a_disc_folder_is_not_lost() {
     );
     assert!(report.items.iter().any(|i| i.kind == MediaKind::Audio));
 }
+
+/// The scan says which page is the cover and reads none: the picture is read when it is stored.
+#[test]
+fn the_cover_of_a_comic_is_named_and_not_read() {
+    use crate::comic::{read_archive, read_archive_cover};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Saga v01.cbz");
+    write_cbz(&path, &[], 3);
+    // The first page is damaged, which only who reads it can know.
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes.windows(6).position(|w| w == b"page-1").unwrap();
+    bytes[at] = b'X';
+    fs::write(&path, bytes).unwrap();
+
+    let read = read_archive(&path).unwrap();
+    assert_eq!(read.cover.as_deref(), Some("image/png"));
+    assert_eq!(read.page_count, 3);
+    assert!(read_archive_cover(&path).unwrap().is_none());
+
+    // The page that ComicInfo names is damaged: the first one is the cover.
+    let info = b"<ComicInfo><Pages><Page Image=\"1\" Type=\"FrontCover\"/></Pages></ComicInfo>";
+    write_cbz(&path, &[("ComicInfo.xml", info)], 3);
+    let whole = read_archive_cover(&path).unwrap().unwrap();
+    assert_eq!(whole.bytes, page_bytes(2));
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes.windows(6).position(|w| w == b"page-2").unwrap();
+    bytes[at] = b'X';
+    fs::write(&path, bytes).unwrap();
+    let first = read_archive_cover(&path).unwrap().unwrap();
+    assert_eq!(first.bytes, page_bytes(1));
+}

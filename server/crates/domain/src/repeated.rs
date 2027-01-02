@@ -19,6 +19,17 @@ pub fn is_noted(index: u32, count: u32) -> bool {
     index != 0 && index < count && (index < ENDS || index >= count.saturating_sub(ENDS))
 }
 
+/// The pages of `contents`, the pages of a comic in order, that are noted. One whose archive has no
+/// checksum (`None`) is not.
+pub fn noted(contents: impl ExactSizeIterator<Item = Option<Content>>) -> Vec<(u32, Content)> {
+    let count = u32::try_from(contents.len()).unwrap_or(u32::MAX);
+    contents
+        .zip(0u32..)
+        .filter(|&(_, index)| is_noted(index, count))
+        .filter_map(|(content, index)| Some((index, content?)))
+        .collect()
+}
+
 /// A noted page of one comic of a series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
@@ -96,6 +107,12 @@ mod tests {
         assert!(noted(1).is_empty());
         assert!(noted(0).is_empty());
         assert!(!is_noted(20, 20));
+        // One without a checksum keeps its number and is left out.
+        let page = |crc: u32| (crc != 2).then(|| content(crc));
+        let list = noted((0..20).map(page).collect::<Vec<_>>().into_iter());
+        let numbers: Vec<u32> = list.iter().map(|(index, _)| *index).collect();
+        assert_eq!(numbers, [1, 3, 4, 15, 16, 17, 18, 19]);
+        assert_eq!(list[1], (3, content(3)));
     }
 
     fn content(crc32: u32) -> Content {

@@ -42,7 +42,9 @@ was read from disk four times a day.
   a full scan if a release says so.
 - Files the library does not keep (a plain `.zip` that is not a comic) have no row, so they are
   looked at on every scan.
-- A new file is opened twice for its cover (the scan learns that there is one, ingest reads it).
+- A new file is opened twice for its cover (the scan learns that there is one, ingest reads it). Of a
+  comic the scan reads the directory and `ComicInfo.xml` only: which page is the cover is known from
+  those, and the checksums of its first and last pages are noted at the same time (ADR 0039, 13).
 - The report still holds the metadata of every item that was *read* (about 1.6 KB per item in a
   test library), so a first scan grows with the number of books, not with their size.
 

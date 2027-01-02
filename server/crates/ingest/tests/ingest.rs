@@ -1157,6 +1157,7 @@ async fn an_audiobook_with_untagged_files_attached_is_counted_for_review() {
         },
         clues: Vec::new(),
         cover: None,
+        page_marks: None,
         companion: scanner::Companion::default(),
         needs_review: true,
         review_reasons: vec![scanner::ReviewReason::UntaggedFilesAttached],

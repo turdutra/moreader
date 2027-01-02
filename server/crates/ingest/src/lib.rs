@@ -561,19 +561,41 @@ pub async fn ingest(
         )
         .await;
         match result {
-            // Only what is stored may be skipped next time.
-            Ok(()) => stats.extend(new_stats(
-                p,
-                &entries[range.clone()],
-                &classified.outcomes[range],
-                &rows,
-            )),
+            Ok(item_id) => {
+                if let Some(marks) = &p.item.page_marks
+                    && let Err(e) =
+                        note_pages(db, item_id, &entries[p.first].fingerprint, marks).await
+                {
+                    s.error(p.rel_path.clone(), e.to_string());
+                }
+                // Only what is stored may be skipped next time.
+                stats.extend(new_stats(
+                    p,
+                    &entries[range.clone()],
+                    &classified.outcomes[range],
+                    &rows,
+                ));
+            }
             Err(e) => s.error(p.rel_path.clone(), e.to_string()),
         }
     }
     db::items::record_stats(db, library.id, &stats, now).await?;
 
     Ok(s)
+}
+
+/// Note the checksums of a comic's first and last pages (ADR 0039 slice 13) while they are at hand:
+/// for what is not noted here, the archive has to be opened once more in the background.
+async fn note_pages(
+    db: &Db,
+    item_id: i64,
+    fingerprint: &str,
+    marks: &[(u32, domain::repeated::Content)],
+) -> db::Result<()> {
+    if db::repeated::is_read(db, item_id, fingerprint).await? {
+        return Ok(());
+    }
+    db::repeated::store(db, item_id, fingerprint, marks).await
 }
 
 fn new_file(p: &Planned, entry: &Entry, index: usize) -> NewItemFile {
@@ -616,7 +638,7 @@ fn new_stats(
 }
 
 /// One scanned item: bring its item up to date, or create it. `entries` and `outcomes` are the
-/// ones of its files.
+/// ones of its files. Returns the item's id.
 #[allow(clippy::too_many_arguments)]
 async fn apply_item(
     db: &Db,
@@ -630,7 +652,7 @@ async fn apply_item(
     options: &ScanOptions,
     now: i64,
     s: &mut IngestSummary,
-) -> db::Result<()> {
+) -> db::Result<i64> {
     // The stored item this one is: the one most of its known files belong to (the oldest on a tie).
     let mut votes: std::collections::BTreeMap<i64, usize> = Default::default();
     for r in outcomes.iter().filter_map(|o| o.row()) {
@@ -712,7 +734,7 @@ async fn apply_item(
             s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
         }
     }
-    Ok(())
+    Ok(item_id)
 }
 
 /// Log, once per distinct text and run, an age rating that the normaliser cannot read (see
@@ -751,7 +773,7 @@ async fn create_item(
     options: &ScanOptions,
     now: i64,
     s: &mut IngestSummary,
-) -> db::Result<()> {
+) -> db::Result<i64> {
     let item = &p.item;
     let described = work::describe(item);
     let (isbn, asin) = (described.work.isbn.clone(), described.work.asin.clone());
@@ -831,7 +853,7 @@ async fn create_item(
     {
         s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
     }
-    Ok(())
+    Ok(item_id)
 }
 
 /// The chapters the files have, bounded.
