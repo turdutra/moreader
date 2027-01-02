@@ -64,3 +64,98 @@ First level 1 in server, web and app. At the same time the trial of the aligner.
 - EPUBs with audio inside (media overlays) as a result: a second copy of the audio, and a file in the library.
 - A second container for the aligner (the plan of 2027-01-01): the owner wants one.
 - Estimating over the whole book without chapters: an introduction or credits move everything by minutes.
+
+## The trial (2027-01-02)
+
+**Passed: level 2 is built on this aligner.** Pure Rust (`tract`), in the one binary; no ONNX Runtime, no Node, no fallback.
+
+| Goal | Asked | Measured |
+|---|---|---|
+| Sentences within one second | 90% | 97 to 100% on each of eight recordings (97 to 100% within 0.25 s) |
+| Time for an hour of audio, four cores | 10 min | about 1 min (2 h 43 min in 134 to 170 s) |
+| Peak memory | 1.5 GB | 0.38 GB |
+
+**What there is:** the crate `crates/align` (decode, model, align; no network) and the hidden command `moreader align --model <dir> --epub
+<file> --audio <file>... --out <json> [--language en|pt] [--threads n] [--memory-mb n]`. A model folder is `model.onnx`, `vocab.txt` and
+`voice.json` (`{"language":"en"}`). Nothing is wired into the server, the API or the clients, and level 1's anchors are not used yet.
+
+**How it works.** 30 s windows (2 s of context each side), several at once. The letters the model hears are matched with the text by stretches that
+occur once in the whole book (which finds the chapter, and passes over credits and foreign audio), and between two such places a CTC forced
+alignment lays the text over the frames, with a "star" for audio that is not in the text and a "gap" that leaves text unread at an open end or a skipped
+stretch. A sentence is matched when its letters are heard (confidence 0.4 or more). Because of the gap, a book whose audio covers one chapter
+gives that chapter and nothing else.
+
+### Models
+Both are NeMo QuartzNet 15x5, character CTC, exported to ONNX by OpenVoiceOS; no conversion of ours was needed.
+
+| | English | Portuguese (Brazilian) |
+|---|---|---|
+| Hugging Face (`OpenVoiceOS-Model-Exports/`) | `stt_en_quartznet15x5_onnx` at `7a983936e91e` | `dominguesm-stt_pt_quartznet15x5_ctc_small_onnx` at `f05e27624aa9` |
+| Licence (model card) | CC-BY-4.0 (weights: NVIDIA) | CC-BY-4.0 (weights: dominguesm, 26 h of Common Voice) |
+| `model.onnx` | 75,611,329 bytes | 75,607,229 bytes |
+| SHA-256 | `a8e0a53087cb5deacc90653f186e774906bdee7c54d58f6e0656816f3e571d12` | `fdfa875c79770d7b552cb60a30942848f6ffbcef6ea4586cf9c49ab160e68639` |
+| `vocab.txt` SHA-256 | `f84c21f3272894d3e3456bb94e4c55e54a40731e2a89076849907722ae59b60d` | `a55c19c9e97d6ed50cc01e69997fb65d8fea3e7efb3f92673d8f7b4131d08846` |
+| Letters | space, a to z, `'`, blank (29) | space, a to z without accents, blank (28) |
+
+Input: **mel features**, not samples: 16 kHz, pre-emphasis 0.97, 20 ms Hann window every 10 ms, 512 point FFT, 64 Slaney mel bands, natural log
+(+2⁻²⁴), each band to mean 0 and deviation 1 over the window. Output: log probabilities every 20 ms. Rust's features differ from torch's by at most
+0.0001, `tract`'s answers from ONNX Runtime's by at most 0.0001, and the decoder and resampler match ffmpeg (no delay; 53 dB for the English MP3,
+30 dB for the Portuguese one, where the two resamplers differ more).
+
+Both cards say CC-BY-4.0, which asks for attribution where the licence is shown. NVIDIA's own page for the English model was not read. The Portuguese
+model is weak as a transcriber (49% of words wrong) and still aligns as well as the English one, since the text is known. Other languages:
+Storyteller's Hugging Face mirror (`storyteller-platform/quartznet15x5-*`) has QuartzNet for about 17 more, mostly CC-BY-4.0 (Maltese is
+non-commercial). No small multilingual model with a usable licence was found; Meta's MMS is CC-BY-NC.
+
+### Exactness
+Reference: torchaudio's `MMS_FA` (another network, on raw samples, and its own aligner), used only to measure. It shares our cut into sentences and
+our spelling, so it says nothing about those. It agrees with where a pause ends to 0.06 s (median), a check that uses no model. Start of each
+sentence; an unmatched sentence counts as wrong.
+
+| Recording (LibriVox), reader | Sentences | within 0.25 s | within 1 s |
+|---|---|---|---|
+| Alice 1, Yearsley (with the whole 2 h 43 min) | 72 | 100% | 100% |
+| Alice 2, the same | 104 | 98.1% | 98.1% |
+| Alice 3, the same | 96 | 97.9% | 97.9% |
+| Alice 2, Bush | 104 | 100% | 100% |
+| The Raven (M4B, AAC) | 109 | 100% | 100% |
+| Dom Casmurro I–V, Leni | 181 | 99.4% | 99.4% |
+| Dom Casmurro VI–X, Moraes | 148 | 97.3% | 97.3% |
+| Dom Casmurro XI–XV, Mayah | 196 | 96.9% | 99.0% |
+| I–V with 3 min of another book put in and 1 min cut out | 169 | 97.6% | 98.2% |
+
+- The misses are mostly chapter headings: LibriVox says "chapter two of ..." before it reads the heading.
+- The starts were 0.22 s late, alike on all recordings, and that is taken off in the code. The amount was measured on the same recordings, so the
+  last percent at 0.25 s is a little flattering; the 1 s figures do not depend on it (they were 94 to 100% before).
+- Matches outside what was read: only title and author, which the introductions do say. None of the nine sentences cut out was matched.
+- Each file was aligned against the whole book (the Dom Casmurro ones against all 4,733 sentences), with no help from chapters.
+- A FLAC copy gave the same times as the MP3.
+- Ends were 0.08 to 0.2 s late; 0.12 s is taken off since, and was not measured again.
+
+### Time, memory, size
+GitHub runner, 4 vCPUs (2 physical cores).
+
+| | time | peak memory |
+|---|---|---|
+| 13 min chapter, 1 thread | 19.9 s | 255 MB |
+| the same, 4 threads | 11.3 s | 373 MB |
+| the same, `--memory-mb 700` (2 threads) | 11.7 s | 301 MB |
+| 16 to 24 min files, 4 threads | 14 to 22 s | 368 to 375 MB |
+| 2 h 43 min, 12 files, 4 threads | 134 s (170 s in an earlier run) | 375 MB |
+
+An **11 hour book**, worked out from these: 9 to 12 minutes and about 0.45 GB. `tract` on one thread is about as fast as ONNX Runtime (0.8 s for
+34 s of audio), so `ort` would gain nothing.
+
+The **release binary grows from 38.1 to 64.0 MB** (+25.8 MB, mostly `tract`, without its transformer operators). It still needs only glibc and
+libgcc, as before. Symphonia is **MPL-2.0** (copyleft per file; moreader stays MIT): an exception in `deny.toml`.
+
+### Not tested, and left for level 2
+- On the NAS, inside the image or under the container's memory limit; an 11 hour book actually run.
+- HE-AAC: symphonia decodes AAC-LC only, and what it makes of the HE-AAC of some M4B files is not known. Nor Opus or Ogg (not enabled).
+- Music under the voice, several readers in one file, abridged or dramatised readings, European Portuguese, EPUBs other than Gutenberg's
+  (footnote marks are left out by rules that no real book has tried).
+- Low priority, stopping and going on after a restart; the memory limit is kept by choosing the number of threads and the size of the tables and
+  by checking the process between windows, not by the system.
+- A changed `tract` or model must be measured again: the trial's workflow and scripts are in commit `8f37aa81` (removed after).
+- The tests of the crate use a made-up model and download nothing.
+

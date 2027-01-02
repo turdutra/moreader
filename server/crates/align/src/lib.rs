@@ -6,8 +6,8 @@
 //!    audio is which text ([`anchor`]), whatever intro, credits or unread chapters there are.
 //! 3. Between two anchors the known text is laid over the answer letter by letter ([`ctc`]).
 //!
-//! No network, no `unsafe`; memory grows by about 2 MB for an hour of audio, beside a fixed part
-//! for the model.
+//! No network, no `unsafe`; the model's answers kept for the alignment are about 5 MB for an hour
+//! of audio, beside a fixed part for the model and its windows.
 
 pub mod anchor;
 pub mod audio;
@@ -104,9 +104,10 @@ const SEGMENT_LETTERS: usize = 400;
 const MOST_LETTERS_PER_FRAME: f64 = 0.5;
 /// The largest table of one forced alignment (one byte a cell).
 const MAX_CELLS: usize = 80_000_000;
-/// Where the model puts a letter against where it is heard.
+/// QuartzNet writes a letter this much after it is heard; the end is measured after the last
+/// letter's frame. Both from the trial of ADR 0040, against another model's alignment.
 const START_OFFSET: f64 = -0.22;
-const END_OFFSET: f64 = 0.0;
+const END_OFFSET: f64 = -0.12;
 
 /// The memory of this process, in MB; `None` where there is no `/proc`.
 fn resident_mb() -> Option<usize> {
