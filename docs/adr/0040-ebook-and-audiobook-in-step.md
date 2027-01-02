@@ -205,3 +205,17 @@ libgcc, as before. Symphonia is **MPL-2.0** (copyleft per file; moreader stays M
   by checking the process between windows, not by the system.
 - A changed `tract` or model must be measured again: the trial's workflow and scripts are in commit `8f37aa81` (removed after).
 - The tests of the crate use a made-up model and download nothing.
+
+## Level 2 in the app (2027-01-02)
+
+- **Listen** sits in the reader's bar beside "Read aloud" (EPUB, level 2 map). It plays from the first sentence on the page with the
+  audiobook's own player. The sentence is marked and the page turned as read aloud does both (Readium's decorations and `go`).
+- **A tap on a sentence does not seek**: every tap already turns a page or opens the bar. A long press selects words, and the panel
+  has **Listen from here**.
+- A turn or jump by hand lets go; **Back to the voice** returns. Stopping pauses the audiobook; leaving the reader leaves it playing.
+- While following, the place in the text is the sentence's start, saved through the reader's saver (the `409` rule and the outbox
+  as always), also with the screen off, when no page is touched. While the audiobook plays this way no reading time is counted.
+- A sentence is looked for by its words, with its neighbours when they are neighbours in the file. A short one without them is not
+  marked, so that no other like it is.
+- For a book with both formats downloaded the whole list is kept in `follow.json` in the ebook download's folder, replaced when the
+  map's `made_at` is another, and removed with either download.
