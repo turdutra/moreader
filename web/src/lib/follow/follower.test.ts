@@ -97,6 +97,14 @@ describe('which sentence at which second', () => {
 		expect((await follower.first(0, 500))?.start).toBe(60);
 		expect(await follower.first(1, 500)).toBeNull();
 	});
+
+	it('does not take a server that is away for a book without a voice', async () => {
+		const { follower, state } = book();
+		state.fail = true;
+		await expect(follower.first(0, 0)).rejects.toThrow();
+		// Asked once, not chapter by chapter to the end of the book.
+		expect(state.loaded).toEqual([0]);
+	});
 });
 
 describe('following', () => {

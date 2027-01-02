@@ -45,7 +45,10 @@
 				offset
 			});
 			if (mine !== run) return;
-			words = offset === 0 ? page.items : [...words, ...page.items];
+			// One looked up meanwhile moved the others on: what is here already is not listed again.
+			const before = offset === 0 ? [] : words;
+			const more = page.items.filter((w) => !before.some((b) => b.id === w.id));
+			words = [...before, ...more];
 			total = page.total;
 		} catch (e) {
 			if (mine === run) error = errorMessage(e);
