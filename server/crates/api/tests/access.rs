@@ -1574,6 +1574,19 @@ const PROBES: &[Probe] = &[
         "/api/v1/works/link-duplicates",
         "/api/v1/works/link-duplicates",
     ),
+    // Finding duplicates (ADR 0039, 12): not there for anybody but an admin.
+    hidden_admin(
+        "GET",
+        "/api/v1/works/duplicates",
+        "/api/v1/works/duplicates",
+        None,
+    ),
+    hidden_admin(
+        "POST",
+        "/api/v1/works/duplicates/different",
+        "/api/v1/works/duplicates/different",
+        Some(r#"{"work_ids":[1,2]}"#),
+    ),
     // Genres and tags are for who may identify the book (ADR 0036), the rest for admins.
     direct(
         "PATCH",

@@ -9323,6 +9323,149 @@
         ]
       }
     },
+    "/api/v1/works/duplicates": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Books that may be in the library twice.",
+        "description": "Grouped by the same files, the same ISBN or ASIN, or nearly the same title and an author in\ncommon. Worked out from the database when asked; no file is read. Works you hid, gone and\ntrashed ones are left out.",
+        "operationId": "list_duplicate_works",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Groups per page (default 20, at most 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicatePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/duplicates/different": {
+      "post": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "These are not one book.",
+        "description": "Every pair of the works (or of the items) is remembered: \"Find duplicates\" does not show them\ntogether again, and neither \"Merge duplicate books\" nor a scan joins them. A merge by hand\nstill does.",
+        "operationId": "set_works_different",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DifferentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Remembered"
+          },
+          "400": {
+            "description": "Not one list of 2 to 100 ids (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not an admin, or no such work or item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/ids": {
       "get": {
         "tags": [
@@ -13604,6 +13747,274 @@
               "$ref": "#/components/schemas/DictionaryLanguage"
             },
             "description": "Languages offered for translations."
+          }
+        }
+      },
+      "DifferentRequest": {
+        "type": "object",
+        "description": "Give works, or items that are the same file, as not one book: exactly one of the two lists,\nwith 2 to 100 ids.",
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "work_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "DuplicateGroup": {
+        "type": "object",
+        "description": "Works that may be one book. A single work: two of its items are the same file.",
+        "required": [
+          "reason",
+          "formats_differ",
+          "works"
+        ],
+        "properties": {
+          "formats_differ": {
+            "type": "boolean",
+            "description": "One has only an ebook and another only an audiobook."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DuplicateReason"
+          },
+          "works": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateWork"
+            }
+          }
+        }
+      },
+      "DuplicateItem": {
+        "type": "object",
+        "description": "One format of a copy.",
+        "required": [
+          "id",
+          "library_id",
+          "library",
+          "kind",
+          "path",
+          "size",
+          "missing",
+          "deletable"
+        ],
+        "properties": {
+          "deletable": {
+            "type": "boolean",
+            "description": "It can be deleted with `POST /api/v1/trash`."
+          },
+          "duration_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ItemKind"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the book it belongs to."
+          },
+          "library": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "Its files are gone from the disk."
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "path": {
+            "type": "string",
+            "description": "The file or folder, relative to the library folder."
+          },
+          "same_file": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set when another item has the very same files: equal for all of those."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes, all files together."
+          }
+        }
+      },
+      "DuplicatePage": {
+        "type": "object",
+        "description": "One page of groups, the surest first.",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many groups there are in all."
+          }
+        }
+      },
+      "DuplicateReason": {
+        "type": "string",
+        "description": "Why the works of a group may be one book.",
+        "enum": [
+          "same_file",
+          "same_id",
+          "similar"
+        ]
+      },
+      "DuplicateWork": {
+        "type": "object",
+        "description": "One of the works of a group.",
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "items"
+        ],
+        "properties": {
+          "asin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chapter_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "chapter_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "cover_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateItem"
+            }
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "volume_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The last number of a file that holds several."
+          },
+          "volume_number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Comics: the volume and chapter."
           }
         }
       },
