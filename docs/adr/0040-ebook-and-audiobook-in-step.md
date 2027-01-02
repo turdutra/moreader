@@ -242,6 +242,11 @@ not enabled and are said to be unreadable too.
 minute to the last; 18 minutes on 4 threads beside builds and tests (load 17), 311 MB at most, the server at 16 MB throughout. The silences of over 20 s between
 sentences (15) are LibriVox's introductions. Until then the aligner counted 200 MB for a thread where 40 are used, and took one thread of the four it may have.
 
+**The model does not wait for the audio** (2027-01-02, efficiency audit). Until then the recording was decoded between two rounds of windows, with every model
+thread idle, and 30 s of it took 0.35 s to bring to 16 kHz. Its weights are now worked out once (0.012 s), and the windows go through a queue. What is
+found in 20 minutes of it is the same, byte for byte. Of the time of a window the model takes nearly all: 81 to 84 % matrix products and the rest depthwise
+convolutions, in `tract`'s own code.
+
 **Not tried:** under the limit of a container.
 
 ## Level 2 on the website
