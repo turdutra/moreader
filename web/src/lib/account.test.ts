@@ -20,7 +20,8 @@ import {
 	needsSetup,
 	resetAccountSettings,
 	restoreSetupOriginals,
-	settingsAhead
+	settingsAhead,
+	takenOver
 } from './account.svelte';
 import { loadTargetLanguage, safeStorage } from './dictionary/language';
 import { languageChoice, locale, setLanguage } from './i18n/index.svelte';
@@ -240,5 +241,18 @@ describe('the settings before the user is known', () => {
 		server.get.mockResolvedValue(settings({ appearance: 'dark' }));
 		await loadAccountSettings(1, ahead);
 		expect(theme.preference).toBe('dark');
+	});
+
+	it('tell when somebody else signed in with this browser, in another tab', async () => {
+		server.get.mockResolvedValue(settings({ setup_done: true }));
+		expect(takenOver()).toBe(false);
+		await loadAccountSettings(1);
+		expect(takenOver()).toBe(false);
+		localStorage.setItem('moreader.account.signedIn', '2');
+		expect(takenOver()).toBe(true);
+		// This page's session ends: the other one's is not forgotten.
+		resetAccountSettings();
+		expect(localStorage.getItem('moreader.account.signedIn')).toBe('2');
+		expect(takenOver()).toBe(false);
 	});
 });
