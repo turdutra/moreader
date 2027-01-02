@@ -82,7 +82,8 @@ needs.
 
 ### Audnexus (`audnexus`)
 - No key. `GET https://api.audnex.us/books/{asin}` (optional `?region=us|uk|de|fr|ca|au|it|es|jp|in`)
-  and `/books/{asin}/chapters` (`Audnexus::chapters`, not part of the trait). Returns Audible's
+  and `/books/{asin}/chapters` (`MetadataProvider::chapters`, ADR 0039: asked once per audio item
+  whose files have no named chapters, and only for this provider). Returns Audible's
   data: title, authors, narrators, `seriesPrimary` (name and position), release date, runtime in
   minutes, language, ISBN (if Audible knows it), cover (`m.media-amazon.com`), HTML summary.
 - No search: find the ASIN first (audio file tags, another provider). `search` and `lookup_isbn`

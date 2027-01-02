@@ -636,6 +636,46 @@ pub async fn forget_stats(db: &Db, library_id: i64, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Does the database agree with what is at `path` (relative to the library root) already, so that
+/// a scan would find nothing new there? With `stat` (`size, mtime_ns, inode` of a file that is
+/// there): a file stored like that. Without (nothing is there): no file at or under it.
+pub async fn agrees_with_disk(
+    db: &Db,
+    library_id: i64,
+    path: &str,
+    stat: Option<(i64, i64, i64)>,
+) -> Result<bool> {
+    let agrees = match stat {
+        Some((size, mtime_ns, inode)) => {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM item_files WHERE library_id = ? AND path = ?
+                     AND missing_since IS NULL AND size = ? AND mtime_ns = ? AND inode = ?)",
+            )
+            .bind(library_id)
+            .bind(path)
+            .bind(size)
+            .bind(mtime_ns)
+            .bind(inode)
+            .fetch_one(db.pool())
+            .await?
+        }
+        // At it, under it (a folder went), or above it (a picture left a folder of images).
+        None => {
+            sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM item_files WHERE library_id = ?1
+                     AND missing_since IS NULL
+                     AND (path = ?2 OR substr(path, 1, length(?2) + 1) = ?2 || '/'
+                          OR substr(?2, 1, length(path) + 1) = path || '/'))",
+            )
+            .bind(library_id)
+            .bind(path)
+            .fetch_one(db.pool())
+            .await?
+        }
+    };
+    Ok(agrees)
+}
+
 /// Record the page count of an item that was read again (a comic that gained a page). Does
 /// nothing, and leaves `updated_at` alone, when the count is the same.
 pub async fn set_pages(db: &Db, item_id: i64, pages: i64, now: i64) -> Result<()> {
@@ -678,10 +718,14 @@ pub struct Chapter {
     pub href: Option<String>,
 }
 
-/// The chapters of an item in order.
+/// The chapters of an item in order: those fetched for it (ADR 0039) when there are any, else
+/// those of its files.
 pub async fn chapters(db: &Db, item_id: i64) -> Result<Vec<Chapter>> {
     let rows = sqlx::query_as(
-        "SELECT position, title, start_s, href FROM chapters WHERE item_id = ? ORDER BY position",
+        "SELECT position, title, start_s, href FROM chapters
+         WHERE item_id = ?1 AND (source = 'audnexus' OR NOT EXISTS
+             (SELECT 1 FROM chapters f WHERE f.item_id = ?1 AND f.source = 'audnexus'))
+         ORDER BY position",
     )
     .bind(item_id)
     .fetch_all(db.pool())

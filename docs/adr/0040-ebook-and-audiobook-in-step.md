@@ -8,7 +8,7 @@ the evening. It is the feature most asked for at Audiobookshelf that fits moread
 aligner: a speech model gives the probable letters for every moment of the audio, and the text of the book is laid over them. It needs no
 transcription, but a model, a lot of memory and minutes to hours of a processor: nothing for the server itself (ADR 0018: 31 MB idle).
 
-**Licence.** `@storyteller/align` is MIT, but it works with `@storyteller/ghost-story`, which is **GPL-3.0** (npm, 2027-01-02). moreader is MIT.
+**What the owner decided (2027-01-02):** one container, as today; moreader's licence may change if it has to.
 
 ## Decision
 **One map, two levels.** What joins the two formats is a list of **anchors** in order: a moment of the audio (seconds on the whole book) and a place
@@ -24,15 +24,20 @@ for each sentence. The clients know one format and one rule.
 - It is made when a book with both formats is opened, and kept (migration 0031) with the fingerprints of both files; a changed file or chapter
   list makes it anew.
 
-### Level 2: sentences, by a worker, when an admin asks for it
-- **`moreader-align` is a program of its own**, in `align/`, under **GPL-3.0-or-later** because of what it is made of. It talks to the server over HTTP only and is not
-  part of the server, its image or the apps; those stay MIT. It is optional and off by default.
-- **It asks for work; the server never calls it.** With `MOREADER_ALIGN_TOKEN` set, the worker takes a job, fetches the EPUB and the audio over the same
-  HTTP, aligns, sends back the anchors and forgets the files. So it needs no access to the library, can run on a faster machine, and only needs the
-  internet once per language, for the model.
-- It sends **only times**: some tens of KB per book. No book is written, no audio copied into the library.
-- An admin starts it in the book's gear ("Follow the voice…"), sees the progress, and can stop or remove it. One job at a time. A result that matches less than
-  80% of the sentences is shown as doubtful and not used before the admin says so.
+### Level 2: sentences, in the same container, when an admin asks for it
+- **The aligner is ours, in Rust, in the same binary** (`moreader align`, as `moreader dict build`): the audio is decoded with what the scanner uses, a small speech
+  model (a CTC model such as QuartzNet, some tens of MB per language) runs with `tract` (pure Rust, MIT/Apache-2.0), and the known text is laid over its answer
+  chapter by chapter, between the anchors of level 1. No Node, no ffmpeg, no second image; moreader stays MIT and its image small.
+- **It runs as a process of its own** that the server starts for one job and that ends with it, so the server is as small as before afterwards. At low priority, one job at a time, with a
+  limit of memory it keeps to; the audio is read and answered piece by piece, never as a whole. It can be stopped and goes on where it was after a restart.
+- **The model is not in the image.** An admin installs the voice model of a language as they install a dictionary (ADR 0020): downloaded once, checked, kept in the config folder, removable. Only
+  models whose licence allows it; the licence is shown.
+- It keeps **only times**: some tens of KB per book, in the database. No book is written, no audio copied.
+- An admin starts it in the book's gear ("Follow the voice…"), sees the progress, and can stop or remove it. A result that matches less than 80% of the sentences is shown as
+  doubtful and not used before the admin says so.
+- **First a trial** on public domain books (LibriVox, in English and Portuguese): exactness (at least 90% of the sentences within one second), time (an hour of audio in at most
+  10 minutes on four cores) and memory (at most 1.5 GB). If it fails these, the fallback is `@storyteller/align` in the same container. That brings Node and `@storyteller/ghost-story`, which
+  is GPL-3.0: moreader would then become GPL-3.0, which the owner allows, and its image several hundred MB larger.
 
 ### Places
 - The two formats keep a place each. Moving one never moves the other silently.
@@ -48,16 +53,14 @@ hand lets go of the voice until "Back to the voice". The player is the audiobook
 
 ## API (additions)
 - `GET /api/v1/works/{id}/in-step` -> `{level, ebook_item_id, audio_item_id, anchors: [[seconds, chapter, progression]], chapters: [href], made_at}`, `404 no_map`. `ETag`.
-- Admin: `POST`, `GET`, `DELETE /api/v1/works/{id}/alignment`.
-- Worker, with the token: `POST /api/v1/align/jobs/next`, `GET /api/v1/align/jobs/{id}/files/{file_id}`, `PUT /api/v1/align/jobs/{id}/progress`, `PUT /api/v1/align/jobs/{id}/result`. Nothing else is
-  open to it. Without the token in the environment these routes do not exist (404).
-- `info.features.in_step`, and for admins whether a worker was seen in the last minutes.
+- Admin: `POST`, `GET`, `DELETE /api/v1/works/{id}/alignment`; the voice models beside the dictionaries (`/api/v1/voice-models…`).
+- `info.features.in_step`.
 
 ## Order
-First level 1 in server, web and app. Then the worker and "Listen" in the reader, as a pull request of its own.
+First level 1 in server, web and app. At the same time the trial of the aligner. Then level 2 and "Listen" in the reader.
 
 ## Rejected
 - Whisper on the server or on the phone: slower and less exact than aligning a text that is known.
 - EPUBs with audio inside (media overlays) as a result: a second copy of the audio, and a file in the library.
-- The aligner inside moreader's image: gigabytes of memory, and its licence would become moreader's.
+- A second container for the aligner (the plan of 2027-01-01): the owner wants one.
 - Estimating over the whole book without chapters: an introduction or credits move everything by minutes.

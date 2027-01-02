@@ -396,6 +396,7 @@ pub(crate) async fn match_work(
         .match_work(id, true, unix_now())
         .await
         .map_err(matcher_error)?;
+    state.trigger_matching();
     let (result, message) = match outcome {
         MatchOutcome::Applied {
             provider,
@@ -635,6 +636,8 @@ pub(crate) async fn apply(
         .apply_for(id, &req.provider, &req.external_id, Some(by), unix_now())
         .await
         .map_err(matcher_error)?;
+    // Its ASIN may bring chapters (ADR 0039).
+    state.trigger_matching();
     // The new metadata may carry an age rating or nothing at all; what the user may see is
     // decided again here.
     Ok(Json(load_detail(&state.db, &user.access, id).await?))
