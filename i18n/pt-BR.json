@@ -487,7 +487,25 @@
 		"yearBestRated": "Mais bem avaliado",
 		"yearAuthor": "Autor mais lido",
 		"yearGenre": "Gênero mais lido",
-		"yearMonth": "Mês com mais livros"
+		"yearMonth": "Mês com mais livros",
+		"hidePage": "Ocultar esta página",
+		"hidePageN": "Ocultar a página {page}",
+		"showPageAgain": "Voltar a mostrar esta página",
+		"showPageAgainN": "Voltar a mostrar a página {page}",
+		"hidePageQuestion": "Ocultar esta página?",
+		"hidePageIn": "{count, plural, one {Está só neste quadrinho.} other {Está em # quadrinhos desta série.}}",
+		"hidePageMore": "Se a mesma imagem aparecer em outros pontos da série, ela também será ocultada.",
+		"hidePageOnly": "Só esta página deste arquivo será ocultada.",
+		"hideButton": "Ocultar",
+		"showButton": "Mostrar",
+		"pageHidden": "Página ocultada.",
+		"showHiddenPages": "Mostrar páginas ocultas",
+		"hiddenPage": "Página oculta",
+		"repeatedPagesMenu": "Páginas repetidas…",
+		"repeatedPages": "Páginas repetidas",
+		"repeatedPagesHelp": "Páginas iguais em vários quadrinhos da série. Uma página oculta é pulada para todos que leem; os arquivos não mudam.",
+		"repeatedNone": "Nenhuma página se repete nesta série.",
+		"repeatedIn": "{count, plural, one {Em # quadrinho} other {Em # quadrinhos}}"
 	},
 	"web": {
 		"language": {
@@ -2374,7 +2392,22 @@
 			"time_hours_minutes": "@common.durationHoursMinutes",
 			"time_left_chapter_book": "@common.timeLeftChapterBook",
 			"time_left_chapter": "@common.timeLeftChapter",
-			"time_left_book": "@common.timeLeftBook"
+			"time_left_book": "@common.timeLeftBook",
+			"hide_page_question": "@common.hidePageQuestion",
+			"hide_page_only": "@common.hidePageOnly",
+			"hide_page_more": "@common.hidePageMore",
+			"hide_page_confirm": "@common.hideButton",
+			"page_hidden": "@common.pageHidden",
+			"hide_page_undo": "@common.undo",
+			"repeated_pages_menu": "@common.repeatedPagesMenu",
+			"repeated_pages": "@common.repeatedPages",
+			"repeated_pages_help": "@common.repeatedPagesHelp",
+			"repeated_none": "@common.repeatedNone",
+			"repeated_hidden": "@common.hiddenPage",
+			"repeated_show": "@common.showButton",
+			"hide_page_ok": "@common.close",
+			"hide_page_in": "{count, plural, one {Está só neste quadrinho.} other {Está em # quadrinhos desta série.}}",
+			"repeated_in": "{count, plural, one {Em # quadrinho} other {Em # quadrinhos}}"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -2557,7 +2590,11 @@
 			"comic_grey": "@common.greyscale",
 			"comic_use_for_all": "@common.useForAllComics",
 			"comic_used_for_all": "@common.usedForAllComics",
-			"comic_show_time_left": "@common.showTimeLeft"
+			"comic_show_time_left": "@common.showTimeLeft",
+			"comic_hidden_page": "@common.hiddenPage",
+			"comic_show_hidden_pages": "@common.showHiddenPages",
+			"comic_hide_page": "@common.hidePage",
+			"comic_show_page_again": "@common.showPageAgain"
 		}
 	},
 	"genre": {

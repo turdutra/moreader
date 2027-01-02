@@ -69,6 +69,8 @@ class SyncRepository(
     private val lost: LostChanges? = null,
     /** Lets go of what this phone has under the ids after `known`; returns the items whose place and marks went along. */
     private val leaveItemsAfter: suspend (known: Long) -> Set<Long> = { emptySet() },
+    /** The server's revision of the hidden comic pages (ADR 0039 slice 13): downloads take their lists again. */
+    private val onHiddenPages: suspend (Long) -> Unit = {},
     /** Whether a book with an id after `known` is open: what is read there would be saved under it. */
     private val isOpenAfter: (known: Long) -> Boolean = { false },
 ) {
@@ -131,6 +133,7 @@ class SyncRepository(
                 if (!signedIn) return@withLock SignedOutMeanwhile
                 changes.settings?.let { server -> settingsBefore?.let { settings?.receive(server, it) } }
                 if (resynced) afterResync()
+                changes.hiddenPagesRevision?.let { onHiddenPages(it) }
                 lost?.deliver()
                 SyncResult.Done(rows, resynced, waiting)
             } catch (e: CancellationException) {

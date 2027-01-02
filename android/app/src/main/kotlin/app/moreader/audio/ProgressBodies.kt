@@ -42,11 +42,15 @@ object ProgressBodies {
         )
     }
 
-    /** Comic: `{type:"comic", page (1-based), pages}`, percent = page / pages. */
+    /**
+     * Comic: `{type:"comic", page (1-based), pages}`. [fraction] is how far that is among the pages that are not hidden
+     * (ADR 0039 slice 13); without it, page / pages.
+     */
     fun comic(
         page: Int,
         pages: Int,
         nowS: Long,
+        fraction: Double = if (pages > 0) page.toDouble() / pages else 0.0,
     ): PutProgressRequestDto {
         val locator =
             JsonObject(
@@ -56,6 +60,6 @@ object ProgressBodies {
                     "pages" to JsonPrimitive(pages),
                 ),
             )
-        return PutProgressRequestDto(locator, percentOf(if (pages > 0) page.toDouble() / pages else 0.0), nowS)
+        return PutProgressRequestDto(locator, percentOf(fraction), nowS)
     }
 }

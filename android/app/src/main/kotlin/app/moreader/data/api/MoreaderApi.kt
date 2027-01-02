@@ -328,6 +328,33 @@ class MoreaderApi(
 
     suspend fun pages(id: Long): PagesResponseDto = get(Endpoints.listItemPages, PagesResponseDto.serializer(), pathArgs = idArg(id))
 
+    /** Hides page [index] in every comic of the series with the same picture; [dryRun] only says how many. */
+    suspend fun hidePage(
+        itemId: Long,
+        index: Int,
+        dryRun: Boolean = false,
+    ): PageChangeDto =
+        send(
+            Endpoints.hideItemPage,
+            PageChangeDto.serializer(),
+            "{}",
+            pageArgs(itemId, index),
+            query = if (dryRun) mapOf("dry_run" to "true") else emptyMap(),
+        )
+
+    suspend fun showPage(
+        itemId: Long,
+        index: Int,
+    ): PageChangeDto = send(Endpoints.showItemPage, PageChangeDto.serializer(), "{}", pageArgs(itemId, index))
+
+    suspend fun repeatedPages(seriesId: Long): RepeatedPagesDto =
+        get(Endpoints.getRepeatedPages, RepeatedPagesDto.serializer(), pathArgs = idArg(seriesId), patient = true)
+
+    private fun pageArgs(
+        itemId: Long,
+        index: Int,
+    ) = mapOf("id" to itemId.toString(), "index" to index.toString())
+
     /** The saved position of an item, or null when there is none yet. */
     suspend fun progress(id: Long): ProgressInfoDto? =
         get(Endpoints.getProgress, ProgressInfoDto.serializer().nullable, pathArgs = idArg(id))
@@ -921,7 +948,9 @@ class MoreaderApi(
         body: String,
         pathArgs: Map<String, String> = emptyMap(),
         patient: Boolean = false,
-    ): T = execute(request(endpoint, pathArgs, body = body), if (patient) client.forTransfers() else client) { decode(it, serializer) }
+        query: Map<String, String> = emptyMap(),
+    ): T =
+        execute(request(endpoint, pathArgs, query, body), if (patient) client.forTransfers() else client) { decode(it, serializer) }
 
     private fun request(
         endpoint: Endpoint,

@@ -66,6 +66,7 @@ class ComicSettingsStore(
         val brightness: Int = 100,
         val warmth: Int = 0,
         val grey: Boolean = false,
+        val showHidden: Boolean = false,
     ) {
         fun toSettings() =
             ComicSettings(
@@ -81,6 +82,7 @@ class ComicSettingsStore(
                 brightness = brightness.coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX),
                 warmth = warmth.coerceIn(0, 100),
                 grey = grey,
+                showHidden = showHidden,
             )
 
         companion object {
@@ -98,6 +100,7 @@ class ComicSettingsStore(
                     s.brightness,
                     s.warmth,
                     s.grey,
+                    s.showHidden,
                 )
 
             private inline fun <reified E : Enum<E>> enumOr(

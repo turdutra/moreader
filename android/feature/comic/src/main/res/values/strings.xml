@@ -61,4 +61,8 @@
     <string name="comic_use_for_all">Use for all comics</string>
     <string name="comic_used_for_all">Now the default for comics</string>
     <string name="comic_show_time_left">Show time left</string>
+    <string name="comic_hidden_page">Hidden page</string>
+    <string name="comic_show_hidden_pages">Show hidden pages</string>
+    <string name="comic_hide_page">Hide this page</string>
+    <string name="comic_show_page_again">Show this page again</string>
 </resources>

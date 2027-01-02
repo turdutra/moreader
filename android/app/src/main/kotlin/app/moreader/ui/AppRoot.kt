@@ -262,6 +262,7 @@ import app.moreader.ui.player.PlayerScreen
 import app.moreader.ui.reader.ReaderLoad
 import app.moreader.ui.reader.ReaderScreen
 import app.moreader.ui.reader.ReaderViewModel
+import app.moreader.ui.series.RepeatedPagesDialog
 import app.moreader.ui.series.SeriesDetailScreen
 import app.moreader.ui.series.SeriesDetailViewModel
 import app.moreader.ui.series.SeriesListScreen
@@ -1192,6 +1193,10 @@ fun SignedInRoot(
                         }
                         val state by viewModel.state.collectAsStateWithLifecycle()
                         val prompt by viewModel.downloadPrompt.collectAsStateWithLifecycle()
+                        var repeatedPages by rememberSaveable(id) { mutableStateOf(false) }
+                        if (repeatedPages) {
+                            RepeatedPagesDialog(deps.api, id, deps.pageImageLoader, onDismiss = { repeatedPages = false })
+                        }
                         SeriesDetailScreen(
                             state = state,
                             onBack = { navController.back() },
@@ -1201,6 +1206,7 @@ fun SignedInRoot(
                             similar = rememberSimilar(deps.account, seriesId = id),
                             onOpenSimilar = ::openSimilar,
                             onIdentify = { navController.navigate("identify/$it") { launchSingleTop = true } },
+                            onRepeatedPages = { repeatedPages = true },
                             onDownloadAll =
                                 if (viewModel.canDownload) {
                                     { notificationPrompt.start(viewModel::downloadAll) }

@@ -170,7 +170,18 @@ impl ScanWorker {
                 Err(format!("the scan task failed: {e}"))
             }
         };
+        let scanned = outcome.is_ok();
         self.finish(library_id, outcome);
+        if scanned {
+            // The checksums of the comics' first and last pages (ADR 0039 slice 13), beside
+            // whatever is scanned next: only directories are read.
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                if let Err(e) = api::fill_page_marks(&db).await {
+                    tracing::warn!(error = %e, "cannot note the pages of the comics");
+                }
+            });
+        }
     }
 
     fn finish(&self, library_id: i64, outcome: Result<ScanCounts, String>) {

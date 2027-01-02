@@ -826,6 +826,27 @@ const PROBES: &[Probe] = &[
     ),
     direct(
         "POST",
+        "/api/v1/items/{id}/pages/{index}/hide",
+        "/api/v1/items/{comic_item}/pages/1/hide",
+        None,
+        &[200],
+    ),
+    direct(
+        "POST",
+        "/api/v1/items/{id}/pages/{index}/show",
+        "/api/v1/items/{comic_item}/pages/1/show",
+        None,
+        &[200],
+    ),
+    direct(
+        "GET",
+        "/api/v1/series/{id}/repeated-pages",
+        "/api/v1/series/{series}/repeated-pages",
+        None,
+        &[200],
+    ),
+    direct(
+        "POST",
         "/api/v1/files/{id}/send",
         "/api/v1/files/{file}/send",
         Some("{\"ereader_id\": {ereader}}"),

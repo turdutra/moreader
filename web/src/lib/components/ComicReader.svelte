@@ -20,7 +20,15 @@
 	// left-to-right or right-to-left, with fit, zoom, a page slider and thumbnails. Pages are
 	// images served one at a time by the server. The logic is in lib/reader/comic.ts (tested).
 	import { onMount, tick, untrack } from 'svelte';
-	import { getPages, pageUrl, type ComicPage, type ReadingDirection } from '../api/comics';
+	import {
+		getPages,
+		hidePage,
+		pageUrl,
+		showPage,
+		type ComicPage,
+		type PageChange,
+		type ReadingDirection
+	} from '../api/comics';
 	import {
 		createBookmark,
 		deleteBookmark,
@@ -45,11 +53,9 @@
 	import { saved, saveClipping } from '../journal/saved.svelte';
 	import {
 		aspectRatioOf,
-		buildSpreads,
 		clampZoom,
 		comicKeyAction,
 		comicLocator,
-		comicPercent,
 		BRIGHTNESS_MAX,
 		BRIGHTNESS_MIN,
 		comicStartIndex,
@@ -75,6 +81,15 @@
 		type ComicSettings
 	} from '../reader/comic';
 	import {
+		nextInOrder,
+		ordinal,
+		readingOrder,
+		spreadsOf,
+		storedPlace,
+		unhidden
+	} from '../reader/hiddenPages';
+	import { session } from '../session.svelte';
+	import {
 		END_PAGES,
 		WHOLE,
 		fitView,
@@ -96,6 +111,7 @@
 	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
 	import ComicThumbs from './ComicThumbs.svelte';
 	import ComicWebtoon from './ComicWebtoon.svelte';
+	import Modal from './Modal.svelte';
 	import CropDialog from './CropDialog.svelte';
 	import NoteDialog from './NoteDialog.svelte';
 	import Menu from './Menu.svelte';
@@ -157,6 +173,8 @@
 	let usedForAll = $state(false);
 	/** The page (0-based) the reader is at; in a spread, its first page. */
 	let pos = $state(0);
+	/** A hidden page that was asked for (a bookmark, a clipping) and is on screen all the same. */
+	let peek = $state<number | null>(null);
 	let zoom = $state(1);
 	let chrome = $state(true);
 	let panel = $state<'none' | 'pages' | 'settings' | 'bookmarks'>('none');
@@ -186,6 +204,9 @@
 
 	const bookmarksOn = $derived(organisationOn());
 	const count = $derived(pages.length);
+	/** The pages that are turned through (ADR 0039 slice 13): the hidden ones are left out. */
+	const order = $derived(readingOrder(pages, settings.showHidden, peek));
+	const anyHidden = $derived(pages.some((p) => p.hidden));
 	const mode = $derived(effectiveMode(settings.mode, workDirection, stageW, stageH));
 	const dir = $derived(effectiveDirection(settings.direction, workDirection));
 	const rtl = $derived(dir === 'rtl');
@@ -194,7 +215,7 @@
 	const splitting = $derived(settings.splitWide && mode === 'single');
 	const tone = $derived(toneFilter(settings.brightness, settings.warmth, settings.grey));
 	const spreads = $derived(
-		buildSpreads(count, {
+		spreadsOf(order, {
 			double: mode === 'double',
 			coverAlone: settings.coverAlone,
 			isWide: (i) => isLandscape(pages[i]),
@@ -209,6 +230,15 @@
 	const shownOrdered = $derived(screenOrder(shown, dir));
 	/** The page number (1-based) saved and shown: the last page on screen. */
 	const shownPage = $derived((shown[shown.length - 1] ?? pos) + 1);
+	/** What is saved for it: a page that is not hidden. */
+	const place = $derived(storedPlace(pages, shownPage - 1));
+	/** Pages still to come, hidden ones not among them. */
+	const pagesLeft = $derived.by(() => {
+		const kept = unhidden(pages);
+		return kept.length - ordinal(kept, shownPage - 1);
+	});
+	/** The number of the last page there is to turn to: what the place is counted up to. */
+	const lastNumber = $derived((order[order.length - 1] ?? 0) + 1);
 	const currentMark = $derived(bookmarkOnPage(bookmarks, shownPage));
 	const dpr = $derived(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
 	const imgWidth = $derived(
@@ -239,7 +269,7 @@
 	const left = $derived.by(() => {
 		void paces;
 		if (!withTimeLeft || phase !== 'ready') return null;
-		return timeLeft(pace(browserStorage(), 'comic'), null, count - shownPage);
+		return timeLeft(pace(browserStorage(), 'comic'), null, pagesLeft);
 	});
 	$effect(() => {
 		const id = shown.join('-');
@@ -313,7 +343,9 @@
 
 	function chooseSave(id: string) {
 		const [what, at] = id.split(':');
-		if (what === 'page') {
+		if (what === 'hide') void askToHide(Number(at));
+		else if (what === 'show') void setHidden(Number(at), false);
+		else if (what === 'page') {
 			cropError = null;
 			noting = { page: Number(at), id: clippingId() };
 		} else openCrop(Number(at));
@@ -347,7 +379,7 @@
 			startVisit(itemId, () => returnTo(from));
 		}
 		region = at.rect ? { page: at.page, rect: at.rect } : null;
-		goTo(at.page);
+		openPage(at.page);
 		half = halfFor(at.page, at.rect ?? undefined);
 	}
 
@@ -454,8 +486,7 @@
 	// Near the end the next volume is got ready, at most once.
 	$effect(() => {
 		const id = next?.itemId;
-		if (phase !== 'ready' || id === undefined || count === 0 || count - shownPage > END_PAGES)
-			return;
+		if (phase !== 'ready' || id === undefined || count === 0 || pagesLeft > END_PAGES) return;
 		untrack(() => void prepareNext(id));
 	});
 
@@ -463,7 +494,9 @@
 		const may = mayFetchAhead(typeof navigator === 'undefined' ? undefined : navigator);
 		const list = await nextVolume.prepare(id, may, () => getPages(id));
 		if (!list) return;
-		for (const page of list.slice(0, 2)) {
+		for (const page of unhidden(list)
+			.slice(0, 2)
+			.map((i) => list[i])) {
 			const aspect = pageAspect(page);
 			nextImages.add(
 				pageUrl(
@@ -486,13 +519,13 @@
 
 	// Save the position when it changes, once the reader has acted.
 	$effect(() => {
-		const page = shownPage;
+		const { page, percent } = place;
 		const total = count;
 		if (!tracking || phase !== 'ready' || total === 0) return;
 		untrack(() =>
 			saver?.save({
-				locator: comicLocator(page, total),
-				percent: comicPercent(page, total),
+				locator: comicLocator(page + 1, total),
+				percent,
 				updated_at: nowSeconds()
 			})
 		);
@@ -527,12 +560,72 @@
 		}
 	});
 
+	/** To page `index`, or the next one there is to read. */
 	function goTo(index: number) {
 		tracking = true;
 		ended = false;
 		half = 0;
-		pos = Math.min(Math.max(0, index), Math.max(0, count - 1));
-		if (mode === 'webtoon') webtoon?.scrollToPage(pos, true);
+		peek = null;
+		pos = nextInOrder(order, Math.min(Math.max(0, index), Math.max(0, count - 1)));
+		if (mode === 'webtoon') webtoon?.scrollToPage(order.indexOf(pos), true);
+	}
+
+	/** To a page that was asked for by name (a bookmark, a clipping): also when it is hidden. */
+	function openPage(index: number) {
+		goTo(index);
+		if (!pages[index]?.hidden || settings.showHidden) return;
+		peek = index;
+		pos = index;
+		if (mode === 'webtoon')
+			void tick().then(() => webtoon?.scrollToPage(order.indexOf(index), false));
+	}
+
+	// The page it is at went away (hidden just now, or no longer shown): the next one.
+	$effect(() => {
+		if (phase !== 'ready' || order.includes(pos)) return;
+		untrack(() => {
+			half = 0;
+			pos = nextInOrder(order, pos);
+		});
+	});
+
+	// --- hiding pages (ADR 0039 slice 13) ---
+	const mayHide = $derived(session.user?.can_identify === true);
+	/** The page asked about, and what hiding it concerns. */
+	let asking = $state.raw<{ index: number; change: PageChange } | null>(null);
+	/** The page that was just hidden, to take it back. */
+	let undo = $state<number | null>(null);
+	let hideBusy = $state(false);
+	let hideError = $state<string | null>(null);
+
+	async function askToHide(index: number) {
+		hideError = null;
+		undo = null;
+		try {
+			asking = { index, change: await hidePage(itemId, index, true) };
+		} catch (e) {
+			hideError = errorMessage(e);
+		}
+	}
+
+	/** Hide or show page `index`, and read the list again. */
+	async function setHidden(index: number, hidden: boolean) {
+		if (hideBusy) return;
+		hideBusy = true;
+		hideError = null;
+		try {
+			await (hidden ? hidePage(itemId, index) : showPage(itemId, index));
+			const list = await getPages(itemId);
+			if (peek === index) peek = null;
+			pages = list;
+			asking = null;
+			undo = hidden ? index : null;
+		} catch (e) {
+			asking = null;
+			hideError = errorMessage(e);
+		} finally {
+			hideBusy = false;
+		}
 	}
 
 	function act(action: ComicAction) {
@@ -564,6 +657,8 @@
 			endVisit(itemId);
 			pos = spreads[step.index][0];
 			half = halfOf(spreads, step.index) === 1 ? 1 : 0;
+			// Turned away from the hidden page that was asked for: it is skipped again.
+			if (peek !== null && !spreads[step.index].includes(peek)) peek = null;
 		}
 	}
 
@@ -746,7 +841,7 @@
 	}
 
 	function jumpToBookmark(mark: Bookmark) {
-		if (typeof mark.page === 'number') goTo(mark.page - 1);
+		if (typeof mark.page === 'number') openPage(mark.page - 1);
 		closePanel();
 	}
 
@@ -778,7 +873,9 @@
 				const linked =
 					spot?.page != null ? Math.min(Math.max(0, spot.page), list.length - 1) : null;
 				const resume = comicStartIndex(initial?.locator, list.length) ?? 0;
-				const start = linked ?? resume;
+				// A saved place that is hidden now: the next page that is not.
+				const start = linked ?? nextInOrder(readingOrder(list, settings.showHidden), resume);
+				if (linked !== null && list[linked].hidden) peek = linked;
 				// Looking at a clipping does not move the saved position.
 				if (linked !== null) startVisit(itemId, () => returnTo(resume));
 				pos = start;
@@ -804,8 +901,8 @@
 	});
 
 	/** In a webtoon, `pos` follows the scroll; the first report after opening is not a read. */
-	function onWebtoonPage(index: number) {
-		pos = index;
+	function onWebtoonPage(at: number) {
+		pos = order[at] ?? pos;
 	}
 
 	function onImage(i: number, event: Event) {
@@ -820,8 +917,27 @@
 		return w ? `${Math.round(w * zoom)}px` : null;
 	}
 
-	const where = $derived(count > 0 ? t('common.pageOf', { page: shownPage, total: count }) : '');
-	const percentText = $derived(count > 0 ? `${shownPage} / ${count}` : '');
+	const where = $derived(
+		count > 0 ? t('common.pageOf', { page: shownPage, total: lastNumber }) : ''
+	);
+	const percentText = $derived(count > 0 ? `${shownPage} / ${lastNumber}` : '');
+	/** One entry per page on screen, but the cover. */
+	const hideItems = $derived(
+		(mayHide ? shown : [])
+			.filter((i) => i > 0)
+			.map((i) => {
+				const one = shown.length === 1;
+				if (pages[i]?.hidden)
+					return {
+						id: `show:${i}`,
+						label: one ? t('common.showPageAgain') : t('common.showPageAgainN', { page: i + 1 })
+					};
+				return {
+					id: `hide:${i}`,
+					label: one ? t('common.hidePage') : t('common.hidePageN', { page: i + 1 })
+				};
+			})
+	);
 	/** Pages on screen now (0-based), for the thumbnail strip. */
 	const onScreen = $derived(shown);
 	const workDirectionText = $derived(
@@ -870,7 +986,10 @@
 		{/if}
 		<Menu
 			label={t('web.clippings.saveMenu')}
-			sections={[{ id: 'save', items: saveItems }]}
+			sections={[
+				{ id: 'save', items: saveItems },
+				{ id: 'page', items: hideItems }
+			]}
 			onselect={chooseSave}
 			disabled={phase !== 'ready' || saving}
 			buttonClass="btn"
@@ -905,26 +1024,28 @@
 		bind:clientHeight={stageH}
 	>
 		{#if phase === 'ready' && mode === 'webtoon'}
-			<ComicWebtoon
-				bind:this={webtoon}
-				{itemId}
-				{pages}
-				startIndex={pos}
-				onpage={onWebtoonPage}
-				onturn={() => {
-					turning = true;
-					endVisit(itemId);
-				}}
-				onhold={hold}
-				{region}
-				onuser={() => (tracking = true)}
-				ontoggle={() => act('toggle-chrome')}
-				{reducedMotion}
-			>
-				{#snippet end()}
-					{@render endCard()}
-				{/snippet}
-			</ComicWebtoon>
+			{#key order.join()}
+				<ComicWebtoon
+					bind:this={webtoon}
+					{itemId}
+					pages={order.map((i) => pages[i])}
+					startIndex={order.indexOf(nextInOrder(order, pos))}
+					onpage={onWebtoonPage}
+					onturn={() => {
+						turning = true;
+						endVisit(itemId);
+					}}
+					onhold={(at) => hold(order[at])}
+					region={region && { page: order.indexOf(region.page), rect: region.rect }}
+					onuser={() => (tracking = true)}
+					ontoggle={() => act('toggle-chrome')}
+					{reducedMotion}
+				>
+					{#snippet end()}
+						{@render endCard()}
+					{/snippet}
+				</ComicWebtoon>
+			{/key}
 		{:else if phase === 'ready'}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 			<div
@@ -1045,6 +1166,33 @@
 		{/if}
 
 		<div class="visit-slot"><VisitBanner {itemId} /></div>
+
+		{#if mode !== 'webtoon' && shown.some((i) => pages[i]?.hidden)}
+			<span class="hidden-mark" data-testid="hidden-page">{t('common.hiddenPage')}</span>
+		{/if}
+
+		{#if hideError}
+			<div class="banner" role="alert">
+				{hideError}
+				<button class="btn small secondary" onclick={() => (hideError = null)}>
+					{t('common.close')}
+				</button>
+			</div>
+		{:else if undo !== null}
+			<div class="banner" role="status">
+				{t('common.pageHidden')}
+				<button
+					class="btn small"
+					disabled={hideBusy}
+					onclick={() => undo !== null && void setHidden(undo, false)}
+				>
+					{t('common.undo')}
+				</button>
+				<button class="btn small secondary" onclick={() => (undo = null)}>
+					{t('common.close')}
+				</button>
+			</div>
+		{/if}
 
 		{#if conflict}
 			<div class="banner" role="status">
@@ -1250,6 +1398,16 @@
 						</div>
 					</div>
 				{/if}
+				{#if anyHidden}
+					<label class="check">
+						<input
+							type="checkbox"
+							checked={settings.showHidden}
+							onchange={(e) => update({ showHidden: e.currentTarget.checked })}
+						/>
+						{t('common.showHiddenPages')}
+					</label>
+				{/if}
 				<button class="btn small secondary" disabled={usedForAll} onclick={useForAll}>
 					{usedForAll ? t('common.usedForAllComics') : t('common.useForAllComics')}
 				</button>
@@ -1262,11 +1420,11 @@
 		<div id="comic-panel" bind:this={panelEl}>
 			<ComicThumbs
 				{itemId}
-				{pages}
+				pages={order.map((i) => pages[i])}
 				current={onScreen}
 				{rtl}
 				{reducedMotion}
-				onselect={(i) => goTo(i)}
+				onselect={(i) => openPage(i)}
 			/>
 		</div>
 	{/if}
@@ -1288,12 +1446,12 @@
 			aria-label={t('common.page1')}
 			aria-valuetext={where}
 			min="1"
-			max={Math.max(1, count)}
+			max={Math.max(1, order.length)}
 			step="1"
-			value={shownPage}
+			value={ordinal(order, shownPage - 1)}
 			disabled={phase !== 'ready'}
 			dir={rtl ? 'rtl' : 'ltr'}
-			onchange={(e) => goTo(Number(e.currentTarget.value) - 1)}
+			onchange={(e) => openPage(order[Number(e.currentTarget.value) - 1] ?? 0)}
 		/>
 		{@render stepButton(rtl ? 'prev' : 'next')}
 		<span class="pct" aria-hidden="true">{percentText}</span>
@@ -1302,6 +1460,28 @@
 
 	<span class="visually-hidden" role="status" aria-live="polite">{where}</span>
 </div>
+
+{#if asking}
+	<Modal title={t('common.hidePageQuestion')} onclose={() => (asking = null)} ownKeys>
+		<p>{t('common.hidePageIn', { count: asking.change.comics })}</p>
+		{#if asking.change.page_only}
+			<p class="muted">{t('common.hidePageOnly')}</p>
+		{:else if !asking.change.exact}
+			<p class="muted">{t('common.hidePageMore')}</p>
+		{/if}
+		<div class="actions">
+			<button
+				class="btn"
+				data-autofocus
+				disabled={hideBusy}
+				onclick={() => asking && void setHidden(asking.index, true)}
+			>
+				{t('common.hideButton')}
+			</button>
+			<button class="btn secondary" onclick={() => (asking = null)}>{t('common.cancel')}</button>
+		</div>
+	</Modal>
+{/if}
 
 {#if noting !== null}
 	<NoteDialog
@@ -1463,6 +1643,19 @@
 		right: 0;
 		z-index: 3;
 		pointer-events: none;
+	}
+
+	.hidden-mark {
+		position: absolute;
+		bottom: 0.5rem;
+		left: 0.5rem;
+		z-index: 3;
+		pointer-events: none;
+		padding: 0.15rem 0.5rem;
+		border-radius: 4px;
+		background: var(--reader-bg);
+		border: 1px solid var(--reader-link);
+		font-size: 0.8rem;
 	}
 
 	.outline {

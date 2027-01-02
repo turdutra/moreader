@@ -13,6 +13,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -216,17 +219,30 @@ private fun ReaderScaffold(
     onUseForAll: ((ComicSettings) -> Unit)?,
 ) {
     val count = pages.size
-    // The page the reader is on (0-based). Survives rotation and a change of mode.
+    val hidden = remember(pages) { pages.map { it.hidden } }
+    val hiding by rememberUpdatedState(LocalComicHiding.current)
+    LaunchedEffect(hidden) { hiding.onPages(hidden) }
+    // A hidden page that was asked for (a clipping, a bookmark) and is on screen all the same; -1: none.
+    var peek by rememberSaveable {
+        val at = (startPage - 1).coerceIn(0, count - 1)
+        mutableIntStateOf(if (hidden[at] && (hiding.asked == at + 1 || clips?.outline?.page == at)) at else -1)
+    }
+    // The pages that are turned through: the readers below know no others, and count positions in this list.
+    val turned = remember(pages, settings.showHidden, peek) { readingOrder(hidden, settings.showHidden, peek) }
+    val visible = remember(pages, turned) { turned.map { pages[it] } }
+    // The page the reader is on (0-based). Survives rotation and a change of mode. A place that is hidden now is the
+    // next page that is not.
     var kept by rememberSaveable { mutableIntStateOf((startPage - 1).coerceIn(0, count - 1)) }
     // What was kept can be of a longer file: the comic may have been replaced since the app was closed.
-    val current = kept.coerceIn(0, count - 1)
+    val current = ordinalIn(turned, kept.coerceIn(0, count - 1)) - 1
     var chrome by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
     val latestPageChanged by rememberUpdatedState(onPageChanged)
-    val natural = remember(source) { mutableStateMapOf<Int, IntSize>() }
-    val order = remember(source) { LoadOrder() }
-    val looks = remember(source) { mutableStateMapOf<Int, PageLook>() }
+    // By position, so anew when the positions mean other pages.
+    val natural = remember(source, turned) { mutableStateMapOf<Int, IntSize>() }
+    val order = remember(source, turned) { LoadOrder() }
+    val looks = remember(source, turned) { mutableStateMapOf<Int, PageLook>() }
     val context = LocalContext.current
     val tallLimit =
         remember {
@@ -239,13 +255,25 @@ private fun ReaderScaffold(
     val latestShown by rememberUpdatedState(onPageShown)
     val density = LocalDensity.current.density
 
-    val moved: (Int) -> Unit = { page ->
-        val p = page.coerceIn(0, count - 1)
+    val moved: (Int) -> Unit = { position ->
+        val p = turned[position.coerceIn(0, turned.lastIndex)]
         if (p != kept.coerceIn(0, count - 1)) {
             mark { "comic.at page=${p + 1}" }
             kept = p
-            latestPageChanged(p + 1, count)
+            latestPageChanged(storedPage(hidden, p).page + 1, count)
+            // Turned away from the hidden page that was asked for: it is skipped again.
+            if (p != peek) peek = -1
         }
+    }
+    // To a page by name, also when it is hidden. True when the pages have to change for it.
+    val open: (Int) -> Boolean = { page ->
+        val p = page.coerceIn(0, count - 1)
+        val rebuild = hidden[p] && p !in turned
+        if (rebuild) {
+            peek = p
+            kept = p
+        }
+        rebuild
     }
 
     SystemBarsEffect(hidden = !chrome, keepScreenOn = settings.keepScreenOn)
@@ -265,11 +293,11 @@ private fun ReaderScaffold(
                 val cut = settings.cutMargins && mode != ReaderMode.WEBTOON
                 val split = settings.splitWide && mode == ReaderMode.SINGLE
                 remember(
-                    listOf(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp),
+                    listOf(visible, source, imageLoader, palette, settings.fit, density, widthDp, heightDp),
                     listOf(clips?.outline, cut, split, rtl, tone),
                 ) {
                     ReaderEnv(
-                        pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline,
+                        visible, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline,
                         order,
                         onPageShown = { latestShown() },
                         cut = cut,
@@ -282,7 +310,7 @@ private fun ReaderScaffold(
                 }
             }
         // A new pager (or list) per mode, direction, pairing and number of pages, opened on the page the reader is on.
-        key(mode, rtl, settings.coverAlone, settings.splitWide, count) {
+        key(mode, rtl, settings.coverAlone, settings.splitWide, turned) {
             ReaderBody(
                 env = env,
                 mode = mode,
@@ -290,6 +318,9 @@ private fun ReaderScaffold(
                 settings = settings,
                 current = current,
                 onMoved = moved,
+                count = count,
+                anyHidden = hidden.any { it },
+                onOpen = open,
                 end = end,
                 title = title,
                 chrome = chrome,
@@ -328,6 +359,11 @@ private fun ReaderBody(
     settings: ComicSettings,
     current: Int,
     onMoved: (Int) -> Unit,
+    /** How many pages the comic has, hidden ones too. */
+    count: Int,
+    anyHidden: Boolean,
+    /** A page by its number; true when it was hidden and the reader is rebuilt for it. */
+    onOpen: (Int) -> Boolean,
     end: EndCardData?,
     title: String,
     chrome: Boolean,
@@ -342,16 +378,19 @@ private fun ReaderBody(
     onShowBookmarks: (Boolean) -> Unit,
     onUseForAll: ((ComicSettings) -> Unit)?,
 ) {
-    val count = env.pages.size
+    // Positions in the pages that are turned through; a page's number is its `index`.
+    val shownCount = env.pages.size
+    val numbers = env.pages.map { it.index }
+    fun positionOf(page: Int): Int = ordinalIn(numbers, page) - 1
     val nav = remember { PageNav() }
     val reducedMotion = rememberReducedMotion()
     val palette = env.palette
     val webtoon = mode == ReaderMode.WEBTOON
     val spreads by
-        remember(count, mode, settings.coverAlone, env) {
+        remember(mode, settings.coverAlone, env) {
             derivedStateOf {
                 buildSpreads(
-                    count,
+                    shownCount,
                     mode == ReaderMode.DOUBLE,
                     settings.coverAlone,
                     isWide = { env.pages[it].isLandscape },
@@ -372,7 +411,7 @@ private fun ReaderBody(
     val reading by rememberUpdatedState(LocalComicReading.current)
     LaunchedEffect(current, spreads, webtoon) {
         val onScreen = if (webtoon) null else spreads.getOrNull(spreadIndexOf(spreads, current))
-        reading.onScreen((onScreen?.first() ?: current) + 1, (onScreen?.last() ?: current) + 1, count)
+        reading.onScreen(numbers[onScreen?.first() ?: current] + 1, numbers[onScreen?.last() ?: current] + 1, count)
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -386,7 +425,7 @@ private fun ReaderBody(
         var next: Job? = null
         val plan =
             if (webtoon) {
-                preloadPages(buildSpreads(count, double = false), current)
+                preloadPages(buildSpreads(shownCount, double = false), current)
             } else {
                 preloadPages(spreads, spreadIndexOf(spreads, current))
             }
@@ -412,7 +451,7 @@ private fun ReaderBody(
         env.order.settled = true
     }
 
-    val shownDescription = shownDescription(spreads, current, count, webtoon)
+    val shownDescription = shownDescription(spreads, current, numbers, webtoon)
     val previousLabel = stringResource(R.string.comic_previous_page)
     val nextLabel = stringResource(R.string.comic_next_page)
 
@@ -440,7 +479,7 @@ private fun ReaderBody(
                     ReaderCommand.NEXT -> nav.next()
                     ReaderCommand.PREVIOUS -> nav.previous()
                     ReaderCommand.FIRST -> nav.goTo(0)
-                    ReaderCommand.LAST -> nav.goTo(count - 1)
+                    ReaderCommand.LAST -> nav.goTo(shownCount - 1)
                 }
                 true
             },
@@ -483,13 +522,16 @@ private fun ReaderBody(
             }
         }
 
+        val onScreen = if (webtoon) listOf(current) else spreads.getOrNull(spreadIndexOf(spreads, current)).orEmpty()
+        if (onScreen.any { env.pages.getOrNull(it)?.hidden == true }) HiddenMark(palette)
+
         val returnPage = clips?.returnPage
         if (returnPage != null) {
             OutlinedButton(
                 onClick = {
                     // The visit ends first, so that the move back is saved like any other.
                     clips.onReturn()
-                    nav.goTo(returnPage - 1)
+                    nav.goTo(positionOf(returnPage - 1))
                 },
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = palette.chrome),
                 modifier =
@@ -509,12 +551,12 @@ private fun ReaderBody(
                 palette,
                 onBack = onExit,
                 onSettings = { onShowSettings(!showSettings) },
-                actions = { clips?.let { ClipButton(it, env.pages[current].index) } },
+                actions = { ClipButton(clips, env.pages[current], LocalComicHiding.current) },
                 bookmark =
                     bookmarks?.let {
                         BookmarkButton(
-                            marked = (current + 1) in it.pages,
-                            onToggle = { it.onToggle(current + 1, count) },
+                            marked = (numbers[current] + 1) in it.pages,
+                            onToggle = { it.onToggle(numbers[current] + 1, count) },
                             onList = { onShowBookmarks(!showBookmarks) },
                         )
                     },
@@ -529,6 +571,7 @@ private fun ReaderBody(
                         onChange = onSettingsChanged,
                         onClose = { onShowSettings(false) },
                         onUseForAll = onUseForAll?.let { use -> { use(settings) } },
+                        anyHidden = anyHidden,
                     )
                 }
                 if (showBookmarks && bookmarks != null) {
@@ -536,7 +579,7 @@ private fun ReaderBody(
                         pages = bookmarks.pages,
                         palette = palette,
                         onGo = {
-                            nav.goTo(it - 1)
+                            if (!onOpen(it - 1)) nav.goTo(positionOf(it - 1))
                             onShowBookmarks(false)
                         },
                         onRemove = { bookmarks.onToggle(it, count) },
@@ -549,14 +592,33 @@ private fun ReaderBody(
     }
 }
 
+/** "Hidden page", on the screen when one is shown. */
+@Composable
+private fun BoxScope.HiddenMark(palette: ComicPalette) {
+    Text(
+        stringResource(R.string.comic_hidden_page),
+        Modifier
+            .align(Alignment.TopStart)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 8.dp, top = 72.dp)
+            .background(palette.chrome, RoundedCornerShape(4.dp))
+            .border(1.dp, palette.accent, RoundedCornerShape(4.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        color = palette.onBackground,
+        style = MaterialTheme.typography.labelMedium,
+    )
+}
+
 /** What is on screen, for TalkBack: "Page 12 of 180", or "Pages 12 and 13 of 180" in a spread. */
 @Composable
-private fun shownDescription(spreads: List<List<Int>>, current: Int, count: Int, webtoon: Boolean): String {
+private fun shownDescription(spreads: List<List<Int>>, current: Int, numbers: List<Int>, webtoon: Boolean): String {
+    // The numbers are those of the pages; the last one there is to turn to stands for the count.
+    val count = numbers.lastOrNull()?.plus(1) ?: 0
     val spread = if (webtoon) listOf(current) else spreads.getOrNull(spreadIndexOf(spreads, current)) ?: listOf(current)
     return if (spread.size > 1) {
-        stringResource(R.string.comic_pages_of, spread.first() + 1, spread.last() + 1, count)
+        stringResource(R.string.comic_pages_of, numbers[spread.first()] + 1, numbers[spread.last()] + 1, count)
     } else {
-        stringResource(R.string.comic_page_of, spread.first() + 1, count)
+        stringResource(R.string.comic_page_of, numbers[spread.first()] + 1, count)
     }
 }
 

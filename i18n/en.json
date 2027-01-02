@@ -487,7 +487,25 @@
 		"yearBestRated": "Best rated",
 		"yearAuthor": "Most read author",
 		"yearGenre": "Most read genre",
-		"yearMonth": "Month with most books"
+		"yearMonth": "Month with most books",
+		"hidePage": "Hide this page",
+		"hidePageN": "Hide page {page}",
+		"showPageAgain": "Show this page again",
+		"showPageAgainN": "Show page {page} again",
+		"hidePageQuestion": "Hide this page?",
+		"hidePageIn": "{count, plural, one {It is only in this comic.} other {It is in # comics of this series.}}",
+		"hidePageMore": "If the same picture is in other places of the series, it is hidden there too.",
+		"hidePageOnly": "Only this page of this file is hidden.",
+		"hideButton": "Hide",
+		"showButton": "Show",
+		"pageHidden": "Page hidden.",
+		"showHiddenPages": "Show hidden pages",
+		"hiddenPage": "Hidden page",
+		"repeatedPagesMenu": "Repeated pages…",
+		"repeatedPages": "Repeated pages",
+		"repeatedPagesHelp": "Pages that are the same in several comics of the series. A hidden one is skipped by everyone who reads it; the files do not change.",
+		"repeatedNone": "No page repeats in this series.",
+		"repeatedIn": "{count, plural, one {In # comic} other {In # comics}}"
 	},
 	"web": {
 		"language": {
@@ -2374,7 +2392,22 @@
 			"time_hours_minutes": "@common.durationHoursMinutes",
 			"time_left_chapter_book": "@common.timeLeftChapterBook",
 			"time_left_chapter": "@common.timeLeftChapter",
-			"time_left_book": "@common.timeLeftBook"
+			"time_left_book": "@common.timeLeftBook",
+			"hide_page_question": "@common.hidePageQuestion",
+			"hide_page_only": "@common.hidePageOnly",
+			"hide_page_more": "@common.hidePageMore",
+			"hide_page_confirm": "@common.hideButton",
+			"page_hidden": "@common.pageHidden",
+			"hide_page_undo": "@common.undo",
+			"repeated_pages_menu": "@common.repeatedPagesMenu",
+			"repeated_pages": "@common.repeatedPages",
+			"repeated_pages_help": "@common.repeatedPagesHelp",
+			"repeated_none": "@common.repeatedNone",
+			"repeated_hidden": "@common.hiddenPage",
+			"repeated_show": "@common.showButton",
+			"hide_page_ok": "@common.close",
+			"hide_page_in": "{count, plural, one {It is only in this comic.} other {It is in # comics of this series.}}",
+			"repeated_in": "{count, plural, one {In # comic} other {In # comics}}"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -2557,7 +2590,11 @@
 			"comic_grey": "@common.greyscale",
 			"comic_use_for_all": "@common.useForAllComics",
 			"comic_used_for_all": "@common.usedForAllComics",
-			"comic_show_time_left": "@common.showTimeLeft"
+			"comic_show_time_left": "@common.showTimeLeft",
+			"comic_hidden_page": "@common.hiddenPage",
+			"comic_show_hidden_pages": "@common.showHiddenPages",
+			"comic_hide_page": "@common.hidePage",
+			"comic_show_page_again": "@common.showPageAgain"
 		}
 	},
 	"genre": {

@@ -841,6 +841,40 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/{id}/pages/{index}/hide': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Hide a page, in every comic of the series that has the same picture. */
+		post: operations['hide_item_page'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/pages/{index}/show': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Show a hidden page again, in every comic of the series that has the same picture. */
+		post: operations['show_item_page'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}/progress': {
 		parameters: {
 			query?: never;
@@ -1544,6 +1578,23 @@ export interface paths {
 		 *     order of the book.
 		 */
 		get: operations['list_series_clippings'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/series/{id}/repeated-pages': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The suggestions and decisions of a series. */
+		get: operations['get_repeated_pages'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -2389,6 +2440,13 @@ export interface components {
 			 *     every time, not only changes. Books only in these are left out of lists.
 			 */
 			hidden_libraries: number[];
+			/**
+			 * Format: int64
+			 * @description Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps
+			 *     page lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them
+			 *     again when this is another number. Absent from older servers.
+			 */
+			hidden_pages_revision?: number;
 			hidden_works: components['schemas']['HiddenChange'][];
 			reads: components['schemas']['ReadChange'][];
 			restored?: components['schemas']['RestoredInfo'] | null;
@@ -3827,10 +3885,30 @@ export interface components {
 		MyLibraries: {
 			hidden_library_ids: number[];
 		};
+		/** @description What hiding or showing a page concerns. */
+		PageChange: {
+			/**
+			 * Format: int32
+			 * @description How many comics of the series (or of the book, without one) have the picture.
+			 */
+			comics: number;
+			/**
+			 * @description False: the page is not among the first or last five, where pictures are counted, so there
+			 *     may be more.
+			 */
+			exact: boolean;
+			/** @description The archive has no checksum for the page: only this page of this file is meant. */
+			page_only: boolean;
+		};
 		/** @description One page of a comic. */
 		PageInfo: {
 			/** Format: int32 */
 			height?: number | null;
+			/**
+			 * @description The readers skip this page: a person hid it (ADR 0039 slice 13). It keeps its number and
+			 *     can still be fetched. Absent (also from older servers): false.
+			 */
+			hidden?: boolean;
 			/**
 			 * Format: int32
 			 * @description The number to put in the page URL (0 is the first page).
@@ -3844,10 +3922,24 @@ export interface components {
 			 */
 			width?: number | null;
 		};
+		/** @description A page to show for a group, and what `.../hide` and `.../show` take. */
+		PageRef: {
+			/** Format: int32 */
+			index: number;
+			/** Format: int64 */
+			item_id: number;
+		};
 		/** @description The pages of a comic in reading order. */
 		PagesResponse: {
 			/** Format: int32 */
 			count: number;
+			/**
+			 * Format: int64
+			 * @description `hidden_pages_revision` of `GET /api/v1/me/changes` when this list was made: a client that
+			 *     keeps the list asks again when that number is another. Absent from older servers, which
+			 *     cannot hide pages.
+			 */
+			hidden_revision?: number;
 			pages: components['schemas']['PageInfo'][];
 		};
 		/** @description A review of a book read before the Journal, with when it was read. */
@@ -4147,6 +4239,43 @@ export interface components {
 			password: string;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case. */
 			username: string;
+		};
+		/** @description A picture that is in several comics of a series, or that was hidden in it. */
+		RepeatedGroup: {
+			/**
+			 * Format: int32
+			 * @description How many comics have it among their first or last five pages (a hidden one: at least 1).
+			 */
+			count: number;
+			/**
+			 * Format: int32
+			 * @description CRC-32 and size of the picture; null for a single page without a checksum.
+			 */
+			crc?: number | null;
+			hidden: boolean;
+			/** @description Those comics, one page each, in reading order. */
+			pages: components['schemas']['RepeatedPage'][];
+			sample: components['schemas']['PageRef'];
+			/** Format: int64 */
+			size?: number | null;
+		};
+		/** @description One page of a group. */
+		RepeatedPage: {
+			/**
+			 * Format: int32
+			 * @description As in `GET /api/v1/items/{id}/pages`.
+			 */
+			index: number;
+			/** Format: int64 */
+			item_id: number;
+			/** @description The title of the book. */
+			label: string;
+			/** Format: int64 */
+			work_id: number;
+		};
+		RepeatedPages: {
+			/** @description Hidden ones first, then by `count`. */
+			groups: components['schemas']['RepeatedGroup'][];
 		};
 		/** @description What `POST /api/v1/users/{id}/password` takes. */
 		ResetPasswordRequest: {
@@ -8457,6 +8586,120 @@ export interface operations {
 			};
 		};
 	};
+	hide_item_page: {
+		parameters: {
+			query?: {
+				/** @description Only say what it would concern. Default false. */
+				dry_run?: boolean;
+			};
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+				/** @description Page number, 0 is the first */
+				index: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PageChange'];
+				};
+			};
+			/** @description The first page is the cover and is never hidden (`cover_page`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item or page, not a comic, or you may not identify books */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	show_item_page: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+				/** @description Page number, 0 is the first */
+				index: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PageChange'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item or page, not a comic, or you may not identify books */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_progress: {
 		parameters: {
 			query?: never;
@@ -10754,6 +10997,46 @@ export interface operations {
 				};
 			};
 			/** @description No such series */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_repeated_pages: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Series id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['RepeatedPages'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such series, or you may not identify books */
 			404: {
 				headers: {
 					[name: string]: unknown;

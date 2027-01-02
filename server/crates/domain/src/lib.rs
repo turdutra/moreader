@@ -6,6 +6,7 @@ pub mod completeness;
 pub mod genre;
 pub mod link;
 pub mod manga;
+pub mod repeated;
 pub mod similar;
 pub mod xpointer;
 

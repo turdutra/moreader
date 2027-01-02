@@ -519,6 +519,11 @@ pub struct ChangesInfo {
     /// The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list
     /// every time, not only changes. Books only in these are left out of lists.
     pub hidden_libraries: Vec<i64>,
+    /// Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps
+    /// page lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them
+    /// again when this is another number. Absent from older servers.
+    #[schema(required = false)]
+    pub hidden_pages_revision: i64,
     /// Your account's settings (`GET /api/v1/me/settings`): the current ones every time.
     pub settings: AccountSettings,
 }
@@ -624,6 +629,7 @@ pub(crate) async fn changes(
         resync,
         restored,
         hidden_libraries,
+        hidden_pages_revision: db::repeated::revision(&state.db).await?,
         settings,
         collections: collection_rows
             .into_iter()
