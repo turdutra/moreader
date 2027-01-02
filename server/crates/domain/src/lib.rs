@@ -4,6 +4,7 @@ pub mod age;
 pub mod author;
 pub mod completeness;
 pub mod genre;
+pub mod in_step;
 pub mod link;
 pub mod manga;
 pub mod similar;
