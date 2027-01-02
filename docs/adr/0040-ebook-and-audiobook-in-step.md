@@ -210,6 +210,8 @@ libgcc, as before. Symphonia is **MPL-2.0** (copyleft per file; moreader stays M
 
 - **Listen** sits in the reader's bar beside "Read aloud" (EPUB, level 2 map). It plays from the first sentence on the page with the
   audiobook's own player. The sentence is marked and the page turned as read aloud does both (Readium's decorations and `go`).
+- The page moves only when the spoken words are not on it. A sentence across a break turns when the voice, going evenly
+  through it, passes the share of its characters that is on screen (a script over the page's words; the turn is Readium's `go`).
 - **A tap on a sentence does not seek**: every tap already turns a page or opens the bar. A long press selects words, and the panel
   has **Listen from here**.
 - A turn or jump by hand lets go; **Back to the voice** returns. Stopping pauses the audiobook; leaving the reader leaves it playing.
