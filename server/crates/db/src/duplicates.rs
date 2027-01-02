@@ -440,3 +440,34 @@ pub async fn set_items_apart(db: &Db, items: &[i64]) -> Result<()> {
     tx.commit().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Of a library of 20,000 books this is a handful of rows and not all its files.
+    #[tokio::test]
+    async fn only_the_files_of_items_with_a_file_in_common_are_loaded() {
+        let db = Db::open_in_memory().await.unwrap();
+        for sql in [
+            "INSERT INTO libraries (id, name, root) VALUES (1, 'a', '/a')",
+            "INSERT INTO works (id, title, title_key, sort_title) VALUES (1, 'a', 'a', 'a')",
+            "INSERT INTO items (id, library_id, work_id, kind, root_path)
+             VALUES (1, 1, 1, 'audio', 'a'), (2, 1, 1, 'audio', 'b'), (3, 1, 1, 'epub', 'c'),
+                    (4, 1, 1, 'epub', 'd')",
+            // 1 and 2 share a track; the copy of 3 is gone from the disk.
+            "INSERT INTO item_files (item_id, library_id, path, fingerprint, size, missing_since)
+             VALUES (1, 1, 'a/1', 'one', 1, NULL), (1, 1, 'a/2', 'two', 1, NULL),
+                    (2, 1, 'b/1', 'one', 1, NULL), (3, 1, 'c', 'three', 1, NULL),
+                    (4, 1, 'd', 'three', 1, 5)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let rows: Vec<(i64, String)> = sqlx::query_as(FILES_IN_COMMON)
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        let rows: Vec<(i64, &str)> = rows.iter().map(|(id, f)| (*id, f.as_str())).collect();
+        assert_eq!(rows, [(1, "one"), (1, "two"), (2, "one")]);
+    }
+}
