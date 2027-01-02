@@ -141,7 +141,7 @@ Both are NeMo QuartzNet 15x5, character CTC, exported to ONNX by OpenVoiceOS; no
 | Licence (model card) | CC-BY-4.0 (weights: NVIDIA) | CC-BY-4.0 (weights: dominguesm, 26 h of Common Voice) |
 | `model.onnx` | 75,611,329 bytes | 75,607,229 bytes |
 | SHA-256 | `a8e0a53087cb5deacc90653f186e774906bdee7c54d58f6e0656816f3e571d12` | `fdfa875c79770d7b552cb60a30942848f6ffbcef6ea4586cf9c49ab160e68639` |
-| `vocab.txt` SHA-256 | `f84c21f3272894d3e3456bb94e4c55e54a40731e2a89076849907722ae59b60d` | `a55c19c9e97d6ed50cc01e69997fb65d8fea3e7efb3f92673d8f7b4131d08846` |
+| `vocab.txt` SHA-256 (141 and 136 bytes) | `030853bf8c7ccc1e0673cd8359ccc7c91ea507d2adab6be7c7789e24013a86aa` | `8c5904087fc3543269405843f0c7a16084b7e1148f177f0374e14a4bd08f631d` |
 | Letters | space, a to z, `'`, blank (29) | space, a to z without accents, blank (28) |
 
 Input: **mel features**, not samples: 16 kHz, pre-emphasis 0.97, 20 ms Hann window every 10 ms, 512 point FFT, 64 Slaney mel bands, natural log
@@ -205,3 +205,37 @@ libgcc, as before. Symphonia is **MPL-2.0** (copyleft per file; moreader stays M
   by checking the process between windows, not by the system.
 - A changed `tract` or model must be measured again: the trial's workflow and scripts are in commit `8f37aa81` (removed after).
 - The tests of the crate use a made-up model and download nothing.
+
+## Level 2 as built (2027-01-02)
+
+**Models.** The catalogue is `api::voice_catalogue` (addresses at the full commits, sizes, SHA-256; the
+`vocab.txt` sums above were corrected then). Installed as dictionaries are, into `<config>/voice-models/<language>/`;
+a download follows redirects only to Hugging Face's own hosts, and a restart deletes a half one (no resume:
+76 MB).
+
+**The job.** One at a time, in the table `alignments` (migration 0034), not in `in_step_maps`: a change of the
+audiobook's chapter list remakes level 1 and must not drop level 2, which depends on the files alone. The
+server runs its own binary, `moreader align --progress`, with `nice 10` (the disk priority follows it) and the
+highest `oom_score_adj`, half the cores but at most 4 threads, and `--memory-mb 600`, which leaves the server
+about 400 MB of the container's gigabyte. The environment is not passed on. It gets as long as the audiobook
+plays (at least 30 minutes, at most 12 hours). **After a restart it starts from the beginning** (the aligner
+works on the whole book at once, and an hour takes about a minute); a job that was started three times without
+ending is given up.
+
+**Its answer** is read with bounds and not trusted. A recording whose decoded length is more than 5 % (and a
+minute) off the library's is refused, so that no codec gives wrong times in silence. Times are moved from the
+decoded files to the library's length of each, since padding would add up over many files. Every sentence is
+found again in the EPUB as `domain::xpointer::Chapter` counts; one that is not found counts as not matched.
+Sentences whose times go backwards are left out (the longest rising run is kept).
+
+**Kept:** chapter, start, end, offset and length of each matched sentence, and the titles of the places. The
+text is read from the EPUB when it is asked for. The anchors of `in-step` are made from these: each
+sentence's start, and its end where the next one does not follow (another file, a sentence not matched, a
+pause of over 5 s). Level 2 does not use level 1's anchors.
+
+**HE-AAC.** With SBR announced in the file (object type 5 or 29) symphonia refuses it, and the job says that
+the recording cannot be read. With SBR not announced, its AAC-LC core is decoded at the core's own rate, so
+the times are right (`align`, test `he_aac_is_refused_or_read_at_the_rate_of_its_core`). Opus and Ogg are
+not enabled and are said to be unreadable too.
+
+**Not tried:** a real job on the NAS, under the container's limit.
