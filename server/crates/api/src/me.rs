@@ -416,6 +416,12 @@ pub struct ChangesInfo {
     /// longer fetch) and take this answer instead: it is complete, as if `since` were 0. Then keep
     /// `server_time` as usual. Always false for `since=0`.
     pub resync: bool,
+    /// Set when the server's database was restored from an older copy (ADR 0038) and the `since` you
+    /// sent is from the time that was lost. The answer is complete, as if `since` were 0, but what
+    /// you hold may be the only copy of what was written after `known_until`: look for that before
+    /// you replace it, and send it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored: Option<RestoredInfo>,
     pub reviews: Vec<ReviewChange>,
     pub reads: Vec<ReadChange>,
     pub collections: Vec<CollectionChange>,
@@ -431,6 +437,31 @@ pub struct ChangesInfo {
     pub hidden_libraries: Vec<i64>,
     /// Your account's settings (`GET /api/v1/me/settings`): the current ones every time.
     pub settings: AccountSettings,
+}
+
+/// What the server still knows for sure after its database was restored from an older copy.
+///
+/// Until the client has taken over an answer with this, its writes may name books by ids that are
+/// others' now. A client that sends the `server_time` it synced from last as the header
+/// `moreader-synced` with every write is refused then: `412`, `restored`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RestoredInfo {
+    /// Everything stored up to this time is there (unix seconds). What changed later may be lost.
+    pub known_until: i64,
+    /// Items up to this id are the same books as before. A higher id you hold may be another book's now.
+    pub known_item: i64,
+    /// The same for works.
+    pub known_work: i64,
+}
+
+impl From<db::history::Restored> for RestoredInfo {
+    fn from(r: db::history::Restored) -> Self {
+        Self {
+            known_until: r.known_until,
+            known_item: r.known_item,
+            known_work: r.known_work,
+        }
+    }
 }
 
 /// A clipping in the changes feed.
@@ -461,6 +492,9 @@ pub struct ChangesQuery {
 /// access (libraries, age limit, role), what became forbidden cannot be told as a deletion, so the
 /// answer has `resync: true` and is complete (as for `since=0`): drop what you hold from this feed
 /// and replace it. See `resync`.
+///
+/// **A restored database** (ADR 0038): when `since` is from a time that this database does not know,
+/// the answer has `restored` and is complete too. See there.
 #[utoipa::path(
     get, path = "/api/v1/me/changes", operation_id = "get_my_changes", tag = "reviews",
     security(("bearer" = []), ("cookie" = [])),
@@ -483,11 +517,14 @@ pub(crate) async fn changes(
             "since must be 0 or more.",
         ));
     }
-    let server_time = sync_time();
+    // Asked before the new time is given out: that can take a time back from a gap.
+    let restored = state.db.history().lost(since).map(RestoredInfo::from);
+    let server_time = sync_time(&state.db).await;
     let access = &user.access;
-    // A change of access since the client's last read: answer as for `since=0` and say so.
+    // A change of access since the client's last read, or a database that is not the one it was read
+    // from: answer as for `since=0` and say so.
     let resync = access.resync_needed(since);
-    let since = sync_since(since, resync);
+    let since = sync_since(since, resync || restored.is_some());
     let review_rows = reviews::changed_since(&state.db, access, since).await?;
     let read_rows = reads::changed_since(&state.db, access, since).await?;
     let collection_rows = collections::changed_since(&state.db, user.id, since).await?;
@@ -501,6 +538,7 @@ pub(crate) async fn changes(
     Ok(Json(ChangesInfo {
         server_time,
         resync,
+        restored,
         hidden_libraries,
         settings,
         collections: collection_rows

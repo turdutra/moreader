@@ -79,9 +79,11 @@ The defaults assume a home NAS that you and your family reach over Tailscale
 **Update:** read what changed, snapshot the config dataset, raise the version in compose.yaml and
 redeploy. **Roll back:** put the old version back; if the newer one migrated the database, restore the
 snapshot too (an older server does not open a newer database). A restored database knows nothing of what came
-after the snapshot: reviews, highlights and places made since are gone from the server, and the Android app goes on
-showing its copies without sending them again (`docs/adr/0038-a-restored-database.md` proposes a way). Sign-ins
-revoked since the snapshot work again: use "Sign out everywhere".
+after the snapshot. The server notices when the Android app syncs, and the app asks once whether to send back
+the reviews, reads, highlights, shelves and places that it still has
+([ADR 0038](docs/adr/0038-a-restored-database.md)). What was written in the browser since the snapshot and never reached
+a phone is gone, and so is what is on a phone that signed in after it: that one is signed out. Sign-ins revoked since
+the snapshot work again: use "Sign out everywhere".
 
 **What the container may do:** run as an unprivileged user with no capabilities and no way to gain
 privileges, write to `/config` and a small in-memory `/tmp` and nowhere else, use at most 1 GiB of
@@ -459,6 +461,9 @@ An admin can limit each user (`PATCH /api/v1/users/{id}`, the *Users* screen):
   mapped; see `server/crates/domain/src/age.rs`); an EPUB with no rating counts as unrated. A rating
   text that cannot be mapped (`Spicy`) is **never** shown to a user with a limit, whatever
   `allow_unrated` says, and the server logs it (`unknown age rating`) so you can see the spelling.
+- A database restored from an older copy sets `restored` in `/me/changes` for a device that synced in the time that was
+  lost, and such a device's writes are refused (`412 restored`, by its header `moreader-synced`) until it has taken that
+  over (ADR 0038).
 - A change of someone's access sets `resync: true` in their sync feeds (`/me/changes`, `/progress`)
   so that their apps drop what they hold and fetch it again.
 - Admins always see everything. The change applies from the user's next request.

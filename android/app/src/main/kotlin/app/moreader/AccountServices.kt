@@ -24,6 +24,7 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.data.sync.LostChanges
 import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
@@ -72,6 +73,8 @@ class AccountServices(
     val recentFiles: RecentFiles = RecentFiles(),
     /** Makes the books that are read at the moment ready (ADR 0035); null in tests that need none. */
     val ahead: ContinueAhead? = null,
+    /** What a server restored from an older copy does not have (ADR 0038); null in tests that need none. */
+    val lost: LostChanges? = null,
 ) {
     /**
      * The rows of suggestions already shown (ADR 0027), by book (0: "For you") or series: a page that is opened again with Back

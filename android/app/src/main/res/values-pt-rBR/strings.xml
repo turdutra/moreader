@@ -746,6 +746,17 @@
     <string name="given_up_listening">Tempo de escuta</string>
     <string name="given_up_marks">Destaques e marcadores</string>
     <string name="given_up_settings">Configurações</string>
+    <string name="given_up_positions">Posições de leitura</string>
+    <string name="restored_title">O servidor foi restaurado de uma cópia mais antiga</string>
+    <string name="restored_body">Ele tem tudo até %1$s. Este aparelho ainda tem alterações mais recentes:</string>
+    <plurals name="restored_waiting">
+        <item quantity="one">%1$d delas é de um livro que o servidor ainda não encontrou de novo. Ela é enviada quando o servidor tiver o livro.</item>
+        <item quantity="many">%1$d delas são de livros que o servidor ainda não encontrou de novo. Elas são enviadas quando o servidor tiver os livros.</item>
+        <item quantity="other">%1$d delas são de livros que o servidor ainda não encontrou de novo. Elas são enviadas quando o servidor tiver os livros.</item>
+    </plurals>
+    <string name="restored_question">Enviar essas alterações ao servidor? Se não, elas são removidas deste aparelho.</string>
+    <string name="restored_send">Enviar</string>
+    <string name="restored_leave">Não enviar</string>
     <string name="update_title">Atualizações</string>
     <string name="update_checking">Procurando atualizações…</string>
     <string name="update_up_to_date">Você já tem a versão mais recente.</string>
@@ -991,6 +1002,7 @@
     <string name="trash_unsupported">Seu servidor é antigo demais para a lixeira. Atualize-o para usá-la.</string>
     <string name="server_error_delete_not_allowed">Não é permitido excluir livros nesta biblioteca.</string>
     <string name="server_error_library_not_writable">O servidor não pode gravar na pasta da biblioteca. Monte-a sem “somente leitura” e dê permissão de gravação ao usuário do servidor.</string>
+    <string name="server_error_restored">O servidor foi restaurado de uma cópia mais antiga. Este aparelho precisa sincronizar antes.</string>
     <string name="server_error_library_unavailable">A pasta da biblioteca não existe ou está vazia. Ela está montada?</string>
     <string name="server_error_unsafe_path">O caminho deste arquivo passa por um link ou sai da pasta da biblioteca, então ele não foi alterado.</string>
     <string name="server_error_file_changed">Um arquivo mudou desde a última varredura. Faça uma varredura da biblioteca e tente de novo.</string>

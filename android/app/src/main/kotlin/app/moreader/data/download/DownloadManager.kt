@@ -1152,6 +1152,25 @@ class DownloadManager(
         }
     }
 
+    /**
+     * The server was restored from an older copy and may have given the ids after [known] to other books (ADR 0038): no
+     * download or copy keeps one. A complete download becomes a book of the phone, as after a deletion, and is linked again
+     * when the server finds its file; the others go. Returns the items whose position and marks the phone's books have now.
+     * Not while one of them is open.
+     */
+    suspend fun leaveItemsAfter(known: Long): Set<Long> {
+        val rows = dao.all(serverId, userId).filter { it.itemId > known }
+        for (row in rows) {
+            takeDeleted(row.itemId)
+            // No room to keep it: the server's file can be downloaded again, under its id.
+            if (dao.get(serverId, userId, row.itemId) != null) removeLocal(row.itemId)
+        }
+        val copies = withContext(Dispatchers.IO) { copiesDir?.let(BookCache::items).orEmpty() }
+        for (id in copies.filter { it > known }) dropCopy(id)
+        // All of them, not those of this run: one that was cut short is run again.
+        return deletedCopies?.keptItems().orEmpty().filterTo(HashSet()) { it > known }
+    }
+
     private suspend fun takeDeleted(itemId: Long) {
         val row = dao.get(serverId, userId, itemId) ?: return
         // Removal asked for by the user stands, and an unfinished download is no book yet.

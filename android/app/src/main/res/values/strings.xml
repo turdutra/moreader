@@ -727,6 +727,16 @@
     <string name="given_up_listening">Listening time</string>
     <string name="given_up_marks">Highlights and bookmarks</string>
     <string name="given_up_settings">Settings</string>
+    <string name="given_up_positions">Reading positions</string>
+    <string name="restored_title">The server was restored from an older copy</string>
+    <string name="restored_body">It has everything up to %1$s. This phone still has later changes:</string>
+    <plurals name="restored_waiting">
+        <item quantity="one">%1$d of them is about a book the server has not found again yet. It is sent when the server has the book.</item>
+        <item quantity="other">%1$d of them are about books the server has not found again yet. They are sent when the server has the books.</item>
+    </plurals>
+    <string name="restored_question">Send them to the server? If not, they are removed from this phone.</string>
+    <string name="restored_send">Send them</string>
+    <string name="restored_leave">Leave them out</string>
     <string name="update_title">Updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">You have the newest version.</string>
@@ -965,6 +975,7 @@
     <string name="trash_unsupported">Your server is too old for the trash. Update it to use it.</string>
     <string name="server_error_delete_not_allowed">Deleting books is not allowed in this library.</string>
     <string name="server_error_library_not_writable">The server may not write to the library folder. Mount it without “read-only” and give the server\'s user write permission.</string>
+    <string name="server_error_restored">The server was restored from an older copy. This phone has to sync first.</string>
     <string name="server_error_library_unavailable">The library folder is not there or empty. Is it mounted?</string>
     <string name="server_error_unsafe_path">The path of this file leads through a link or out of the library folder, so it was left alone.</string>
     <string name="server_error_file_changed">A file has changed since the last scan. Scan the library and try again.</string>

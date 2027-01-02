@@ -1,11 +1,13 @@
 # Progress
 
 ## Done
+- 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
+  times it gave to the devices that sync (migration 0025) and tells one that comes with another; the app asks once and sends back
+  what only it has. The API has one more optional field and one more refusal (`412 restored`). Not tried: a phone, a real ZFS rollback.
 - 2026-12-31: notes, a way back and KOReader, on `feature/reader-notes-and-return` (ideas from Sanguine; ADR 0010, 0011 and 0013
   amended). Footnotes were hidden in the web reader and could not be read: they open in place, web and app. A jump in a book keeps the
   way back, also after turning pages (not for comics and audio). KOReader no longer moves a place backwards over another device's.
-  ADR 0038 (a restored database) is a proposal with two questions for Arthur. No migration, no change of the API. Not tried: a phone,
-  a real KOReader, real books with notes.
+  No migration, no change of the API. PR #78, CI green. Not tried: a phone, a real KOReader, real books with notes.
 - 2026-12-30: v0.4.1 prepared: no row under the Library's search field (Filter in it, Sort and the count on a line above the books;
   ADR 0036, the owner's choice), app and web. No database change. Not tried on a phone.
 - 2026-12-30: v0.4.0 released from f1dc28e (PR #75; image, signed APKs, notes).

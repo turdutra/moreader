@@ -355,7 +355,7 @@ pub(crate) fn not_noted(error: &db::Error) {
     let now = unix_now();
     if (now - SAID.load(Ordering::Relaxed)).abs() >= 60 {
         SAID.store(now, Ordering::Relaxed);
-        tracing::warn!(%error, "cannot note when a session or app password was last used");
+        tracing::warn!(%error, "cannot note when a session or app password was last used, or a device synced");
     }
 }
 
@@ -366,30 +366,24 @@ pub(crate) fn unix_now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// How far behind the clock the `server_time` of a sync answer is, in seconds.
-///
-/// A write takes its `changed_at` from the clock *before* it may wait for SQLite's write lock
-/// (up to the 5 s busy timeout), so it can commit after a sync answered with a `server_time`
-/// that is already later than its `changed_at`; a device that then syncs from that `server_time`
-/// would never see the row. Answering with `now - SYNC_MARGIN_SECS` makes sure every write that
-/// is still waiting, or has just committed, has `changed_at >= server_time`. Clients that sync
-/// from it get some rows twice, which is harmless (they merge by `updated_at`).
-pub const SYNC_MARGIN_SECS: i64 = 5;
-
-/// The `since` of a sync, or 0 (everything) when a part cannot be told from it: after a change of
-/// access (`resync`), and when it is more than an hour in the future. The latter comes from an
-/// answer given while the server's clock was ahead; what changed since it was put right would never
-/// reach the client.
-pub(crate) fn sync_since(since: i64, resync: bool) -> i64 {
-    if resync || since > unix_now() + 3600 {
+/// The `since` of a sync, or 0 (everything) when a part cannot be told from it: `complete` (after a
+/// change of access, or a restore of the database), and when it is more than an hour in the future. The
+/// latter comes from an answer given while the server's clock was ahead; what changed since it was put
+/// right would never reach the client.
+pub(crate) fn sync_since(since: i64, complete: bool) -> i64 {
+    if complete || since > unix_now() + 3600 {
         0
     } else {
         since
     }
 }
 
-/// The `server_time` to hand out in a sync answer: [`SYNC_MARGIN_SECS`] behind the clock, never
-/// below 0.
-pub(crate) fn sync_time() -> i64 {
-    (unix_now() - SYNC_MARGIN_SECS).max(0)
+/// The `server_time` to hand out in a sync answer: [`db::SYNC_MARGIN_SECS`] behind the clock, never
+/// below 0. The database notes it first ([`db::history`]).
+pub(crate) async fn sync_time(db: &Db) -> i64 {
+    let time = db::sync_time();
+    if let Err(e) = db::history::give_out(db, time).await {
+        not_noted(&e);
+    }
+    time
 }

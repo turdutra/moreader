@@ -125,6 +125,17 @@ data class AnnotationChangeDto(
 )
 
 /**
+ * What a server restored from an older copy still has for sure (ADR 0038): all that was stored up to [knownUntil] (unix
+ * seconds). Items and works up to [knownItem] and [knownWork] are the books they were; a higher id may be another's now.
+ */
+@Serializable
+data class RestoredInfoDto(
+    @SerialName("known_until") val knownUntil: Long,
+    @SerialName("known_item") val knownItem: Long,
+    @SerialName("known_work") val knownWork: Long,
+)
+
+/**
  * `GET /me/changes`. [resync] is true when an admin changed what this user may see since the cursor the client
  * sent: the client drops what it cached from the server and fetches everything again (ADR 0015). A server that
  * does not send the field means false.
@@ -141,6 +152,8 @@ data class ChangesInfoDto(
     /** Absent from a server older than the Journal. */
     val clippings: List<ClippingChangeDto> = emptyList(),
     val resync: Boolean = false,
+    /** Set when the server was restored from an older copy since the cursor (ADR 0038); the answer is then complete. */
+    val restored: RestoredInfoDto? = null,
     /** The libraries the user unticked, the whole list every time; null from a server that does not send it. */
     @SerialName("hidden_libraries") val hiddenLibraries: List<Long>? = null,
     /** The account's settings (ADR 0025), the current ones every time; null from a server that does not send them. */

@@ -308,9 +308,10 @@ pub(crate) async fn list(
             "since must be unix seconds (0 or more).",
         ));
     }
-    let server_time = sync_time();
+    let server_time = sync_time(&state.db).await;
     let resync = user.access.resync_needed(since);
-    let since = sync_since(since, resync);
+    let restored = state.db.history().lost(since).is_some();
+    let since = sync_since(since, resync || restored);
     let rows = progress::changed_since(&state.db, &user.access, since).await?;
     Ok(Json(ProgressSync {
         server_time,

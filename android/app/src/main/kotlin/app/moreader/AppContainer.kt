@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.withTransaction
 import app.moreader.ahead.AheadConditions
@@ -88,6 +89,7 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.data.sync.LostChanges
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.PositionRule
@@ -143,6 +145,7 @@ import okio.Path.Companion.toOkioPath
 import java.io.IOException
 
 private const val PAGE_CACHE_BYTES = 256L * 1024 * 1024
+private const val RESTORE_PAUSE_MS = 60_000L
 
 /** Hand-wired dependencies of the app (no DI framework: there are few of them). */
 class AppContainer(
@@ -296,7 +299,10 @@ class AppContainer(
             unauthorizedHandler(session),
             onLibrariesSent = { libraries.onSent() },
             onHiddenSent = hidden::onSent,
-            onFolderCreated = folders::onCreated,
+            onFolderCreated = { temporary, real ->
+                folders.onCreated(temporary, real)
+                lost?.onFolderCreated(temporary, real)
+            },
             journal = db.journal(),
             onProgressSent = progress::onSent,
             transaction = ::inTransaction,
@@ -371,7 +377,14 @@ class AppContainer(
     }
 
     private fun buildAccount(session: ActiveSession): AccountServices {
-        val api = MoreaderApi(session.baseUrl, httpClient, reachability = reachability)
+        val api =
+            MoreaderApi(
+                session.baseUrl,
+                httpClient,
+                reachability = reachability,
+                synced = { database.personal().syncState(session.serverId, session.user.id)?.changesSince ?: 0 },
+                onRestored = ::syncAfterRestore,
+            )
         val writer =
             SyncWriter(outbox, session.serverId, session.user.id, kickIn = { outboxRunner.kickIn(it) }, transaction = ::inTransaction) {
                 outboxRunner.kick()
@@ -415,6 +428,7 @@ class AppContainer(
             )
         val filters =
             AccountLibraryFilters(settings, api, database, session.serverId, libraries, admin = session.user.role == Role.Admin)
+        val lost = LostChanges(api, database, writer, givenUp)
         val sync =
             SyncRepository(
                 api = api,
@@ -433,6 +447,13 @@ class AppContainer(
                 onUnauthorized = onUnauthorized,
                 settings = settings,
                 current = { sessions.isCurrent(session.generation) },
+                lost = lost,
+                leaveItemsAfter = { known ->
+                    // The covers and pages are kept by addresses with ids in them.
+                    withContext(Dispatchers.IO) { clearPictures { quietly(it) } }
+                    downloads.leaveItemsAfter(known)
+                },
+                isOpenAfter = { known -> openBooks.open.value.any { it > known } },
             )
         val phoneLinker =
             PhoneLinker(
@@ -472,6 +493,7 @@ class AppContainer(
             downloads = downloads,
             finished = finished,
             sync = sync,
+            lost = lost,
             mappers = mappers,
             annotations = AnnotationRepository(database.personal(), writer),
             exporter =
@@ -567,6 +589,20 @@ class AppContainer(
     )
 
     private val syncs = SyncRuns(appScope, round = ::syncRound)
+
+    @Volatile
+    private var restoreHeardAt = 0L
+
+    /**
+     * The server refused a write because it was restored from an older copy (ADR 0038): the sync deals with it. Once a
+     * minute at most, for one that cannot go through now sends the waiting changes again and is refused again.
+     */
+    private fun syncAfterRestore() {
+        val now = SystemClock.elapsedRealtime()
+        if (restoreHeardAt != 0L && now - restoreHeardAt < RESTORE_PAUSE_MS) return
+        restoreHeardAt = now
+        appScope.launch { syncSoon() }
+    }
 
     /** Pulls the server's changes now (sign-in, app start, pull to refresh, a book that opens). */
     suspend fun syncNow(): SyncResult? = syncs.now()
@@ -860,6 +896,17 @@ class AppContainer(
         )
     }
 
+    /** The covers, pages and clipping pictures, in memory and on the disk; [each] runs a step that may fail. */
+    private suspend fun clearPictures(each: suspend (step: suspend () -> Unit) -> Unit) {
+        val loader = SingletonImageLoader.get(context)
+        loader.memoryCache?.clear()
+        pictureCache.clear()
+        pageImageLoader.memoryCache?.clear()
+        each { loader.diskCache?.clear() }
+        each { pageImageLoader.diskCache?.clear() }
+        each { preparedPages.clear() }
+    }
+
     /**
      * Everything of the account that lives outside Room, removed when a session ends (sign-out, revoked token):
      * the cover and comic page caches (memory and disk), every downloaded book (`cacheDir/books`, of every server:
@@ -881,15 +928,9 @@ class AppContainer(
                     problems += e
                 }
             }
-            val loader = SingletonImageLoader.get(context)
-            loader.memoryCache?.clear()
-            pictureCache.clear()
             // What is still fetched ahead would come after the clear.
             clear { synchronized(accountLock) { cachedAccount }?.ahead?.close() }
-            pageImageLoader.memoryCache?.clear()
-            clear { loader.diskCache?.clear() }
-            clear { pageImageLoader.diskCache?.clear() }
-            clear { preparedPages.clear() }
+            clearPictures { clear(it) }
             clear { BookCache.clear(context.cacheDir) }
             // Downloads belong to the account: every one of every server and user goes (the files and their jobs).
             clear { downloadScheduler.cancelAll() }

@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 @Entity(tableName = "servers", indices = [Index(value = ["url"], unique = true)])
 data class ServerEntity(
@@ -179,6 +180,7 @@ data class OutboxEntity(
 // (last write wins), and a deletion that has not reached the server yet is not undone by an older server row.
 
 /** Where the user is in one item: the Readium locator for books, `{type:comic,page,pages}`, `{position_s,...}` for audio. */
+@Serializable
 @Entity(tableName = "progress", primaryKeys = ["serverId", "itemId"])
 data class ProgressEntity(
     val serverId: Long,
@@ -193,6 +195,7 @@ data class ProgressEntity(
     val deviceId: Long?,
 )
 
+@Serializable
 @Entity(tableName = "reads", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])
 data class ReadEntity(
     val serverId: Long,
@@ -211,6 +214,7 @@ data class ReadEntity(
 )
 
 /** The signed-in user's own review of a work (rating and text). */
+@Serializable
 @Entity(tableName = "reviews", primaryKeys = ["serverId", "workId"])
 data class ReviewEntity(
     val serverId: Long,
@@ -224,6 +228,7 @@ data class ReviewEntity(
 )
 
 /** A folder of the user (ADR 0014): a tree, optionally a reading list or a smart folder. */
+@Serializable
 @Entity(tableName = "collections", primaryKeys = ["serverId", "id"])
 data class CollectionEntity(
     val serverId: Long,
@@ -245,6 +250,7 @@ data class CollectionEntity(
     val deleted: Boolean,
 )
 
+@Serializable
 @Entity(tableName = "collection_works", primaryKeys = ["serverId", "collectionId", "workId"], indices = [Index("serverId", "workId")])
 data class CollectionWorkEntity(
     val serverId: Long,
@@ -256,6 +262,7 @@ data class CollectionWorkEntity(
     val deleted: Boolean,
 )
 
+@Serializable
 @Entity(tableName = "hidden_works", primaryKeys = ["serverId", "workId"])
 data class HiddenWorkEntity(
     val serverId: Long,
@@ -266,6 +273,7 @@ data class HiddenWorkEntity(
 )
 
 /** A highlight or bookmark (comic page, place in an ebook, time of an audiobook). The id is a UUID chosen by the client. */
+@Serializable
 @Entity(tableName = "annotations", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "itemId")])
 data class AnnotationEntity(
     val serverId: Long,
@@ -352,6 +360,7 @@ data class LibraryEntity(
 // ---- Database version 10: the Journal and clippings (ADR 0023). ----
 
 /** A quote, region, page or audiobook moment the user kept. The id is a UUID chosen by whoever made it. */
+@Serializable
 @Entity(tableName = "clippings", primaryKeys = ["serverId", "id"], indices = [Index("serverId", "workId")])
 data class ClippingEntity(
     val serverId: Long,

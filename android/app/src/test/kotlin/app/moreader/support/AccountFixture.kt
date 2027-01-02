@@ -42,6 +42,7 @@ import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.FolderRepository
 import app.moreader.data.sync.HiddenRepository
 import app.moreader.data.sync.LibraryVisibilityRepository
+import app.moreader.data.sync.LostChanges
 import app.moreader.data.sync.OutboxHandlers
 import app.moreader.data.sync.PositionRule
 import app.moreader.data.sync.ProgressStore
@@ -141,11 +142,13 @@ class AccountFixture(
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val db: MoreaderDatabase = MoreaderDatabase.inMemory(context)
+    var restoresHeard = 0
     val http = TestHttp(listOf(fake.baseUrl), timeouts, reachability).also {
         it.auth.credentials =
             AuthState.Credentials(fake.baseUrl, "tok-123")
     }
-    val api: MoreaderApi = http.api(fake.baseUrl)
+    val api: MoreaderApi =
+        http.api(fake.baseUrl, synced = { db.personal().syncState(serverId, userId)?.changesSince ?: 0 }) { restoresHeard++ }
     var now = 1_000_000L
     var seconds = 1_800_000_000L
     var unauthorized = 0
@@ -190,6 +193,7 @@ class AccountFixture(
         JournalRepository(db, serverId, api, mappers, writer, File(filesDir, "cache"), flush = { drain() }, clock = { now })
     val clippings = ClippingRepository(db, writer, userId, api, { seconds }, newId = { "clip-${++ids}" })
 
+    val lost = LostChanges(api, db, writer, clock = { now })
     val sync =
         SyncRepository(
             api,
@@ -203,6 +207,9 @@ class AccountFixture(
             afterResync = { afterResync++ },
             onUnauthorized = { unauthorized++ },
             clock = { now },
+            lost = lost,
+            leaveItemsAfter = downloads::leaveItemsAfter,
+            isOpenAfter = { known -> openBooks.open.value.any { it > known } },
         )
 
     fun handlers(): Map<String, OutboxHandler> =
@@ -216,7 +223,10 @@ class AccountFixture(
             { unauthorized++ },
             { seconds },
             onLibrariesSent = libraries::onSent,
-            onFolderCreated = folders::onCreated,
+            onFolderCreated = { temporary, real ->
+                folders.onCreated(temporary, real)
+                lost.onFolderCreated(temporary, real)
+            },
             journal = db.journal(),
             transaction = { block -> db.withTransaction { block() } },
         ).all()
@@ -274,6 +284,7 @@ fun AccountFixture.services(
             downloads = downloads,
             finished = finished,
             sync = sync,
+            lost = lost,
             mappers = mappers,
             annotations = annotations,
             exporter = AnnotationExporter(api, context.cacheDir) { drain() },

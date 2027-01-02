@@ -120,8 +120,8 @@ pub use matching::{
 };
 pub use me::{
     AnnotationChange, ChangesInfo, ClippingChange, CollectionChange, CollectionWorkChange,
-    HiddenChange, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, ReviewChange, ScopeInfo,
-    StatsInfo, TopAuthor, YearCount,
+    HiddenChange, MonthCount, ReadChange, ReadEntry, ReadPage, ReadWork, RestoredInfo,
+    ReviewChange, ScopeInfo, StatsInfo, TopAuthor, YearCount,
 };
 pub use pages::{DEFAULT_CACHE_BYTES, PageInfo, PagesResponse};
 pub use progress::{

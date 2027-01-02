@@ -17,6 +17,7 @@
 //! sync relies on); plain `created_at` columns default to `unixepoch()` in SQL.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::SqlitePool;
@@ -39,6 +40,7 @@ pub mod filter;
 pub mod genres;
 pub mod hidden;
 pub mod hidden_libraries;
+pub mod history;
 pub mod invites;
 pub mod items;
 pub mod journal;
@@ -198,6 +200,24 @@ const WAL_PAGES: u32 = 4000;
 /// the two threads wait for each other again and again over a long answer (a sync, a selection).
 const ROW_BUFFER: usize = 1000;
 
+/// How far behind the clock the `server_time` of a sync answer is, in seconds.
+///
+/// A write takes its `changed_at` from the clock *before* it may wait for SQLite's write lock
+/// (up to the 5 s busy timeout), so it can commit after a sync answered with a `server_time`
+/// that is already later than its `changed_at`; a device that then syncs from that `server_time`
+/// would never see the row. Answering with `now - SYNC_MARGIN_SECS` makes sure every write that
+/// is still waiting, or has just committed, has `changed_at >= server_time`. Clients that sync
+/// from it get some rows twice, which is harmless (they merge by `updated_at`).
+pub const SYNC_MARGIN_SECS: i64 = 5;
+
+/// The time to give out in a sync answer now: [`SYNC_MARGIN_SECS`] behind the clock, never below 0.
+pub fn sync_time() -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    (now - SYNC_MARGIN_SECS).max(0)
+}
+
 /// Make the database file, if there is none, with mode 0600.
 fn create_private(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -216,6 +236,7 @@ fn create_private(path: &Path) -> std::io::Result<()> {
 #[derive(Debug, Clone)]
 pub struct Db {
     pool: SqlitePool,
+    history: Arc<history::History>,
 }
 
 impl Db {
@@ -277,7 +298,10 @@ impl Db {
 
     async fn migrated(pool: SqlitePool) -> Result<Self> {
         MIGRATOR.run(&pool).await?;
-        let db = Self { pool: pool.clone() };
+        let db = Self {
+            history: Arc::new(history::History::begin(&pool, sync_time()).await?),
+            pool: pool.clone(),
+        };
         genres::convert_pending(&db).await?;
         authors::fill_sort_names(&db).await?;
         genres::recompute_if_rules_changed(&db).await?;
@@ -320,7 +344,7 @@ impl Db {
         )
         .await?;
         backfill_age_ratings(&pool).await?;
-        Ok(Self { pool })
+        Ok(db)
     }
 
     /// Wait until everything committed so far is on the disk. A commit does not wait for that
@@ -341,6 +365,11 @@ impl Db {
         }
         tracing::warn!("the database is in use: cannot make sure that it is all on the disk");
         Ok(())
+    }
+
+    /// Which times this database gave to the devices that sync (ADR 0038).
+    pub fn history(&self) -> &history::History {
+        &self.history
     }
 
     /// The underlying pool, for queries that do not have a repository function yet.
