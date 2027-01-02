@@ -1,31 +1,43 @@
-//! To 16 kHz mono, piece by piece: a windowed sinc read from a table.
-
-use std::collections::VecDeque;
+//! To 16 kHz mono, piece by piece: a windowed sinc, worked out once for each place an output
+//! sample can have between two input samples.
 
 /// What the speech models hear.
 pub const RATE: u32 = 16_000;
 
 /// Zero crossings of the sinc on each side.
 const ZEROS: f64 = 16.0;
-/// Table entries per zero crossing.
-const STEPS: usize = 512;
+/// Most places between two input samples that have weights of their own. The rates audiobooks have
+/// need at most 640 (11,025 Hz); for others the nearest place below is taken.
+const MAX_PHASES: u64 = 1024;
+/// So many products are added side by side: the compiler makes vector instructions of them.
+const LANES: usize = 8;
 
 /// Resamples one stream of mono samples to [`RATE`].
 pub struct Resampler {
-    /// Input samples per output sample.
-    step: f64,
+    from: u64,
     /// Input samples on each side of an output sample.
     half: usize,
-    /// `sinc(x) * window(x)` for x from 0 to [`ZEROS`].
-    table: Vec<f32>,
-    /// Input still needed; `buffer[0]` is input sample `start`.
-    buffer: VecDeque<f32>,
+    phases: u64,
+    /// For each phase, `taps` weights.
+    weights: Vec<f32>,
+    /// `2 * half`, rounded up to whole [`LANES`].
+    taps: usize,
+    /// Input still needed; `buffer[0]` is input sample `start`. Before the first and after the last
+    /// sample it is silent.
+    buffer: Vec<f32>,
     start: i64,
+    /// Input samples taken so far.
+    taken: u64,
     /// The next output sample.
     next: u64,
-    /// Below 1 when downsampling, so that nothing folds back.
-    cutoff: f64,
-    same: bool,
+}
+
+fn greatest_common_divisor(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a
+    } else {
+        greatest_common_divisor(b, a % b)
+    }
 }
 
 impl Resampler {
@@ -34,80 +46,97 @@ impl Resampler {
         if !(4_000..=384_000).contains(&from) {
             return None;
         }
-        let step = f64::from(from) / f64::from(RATE);
+        let (from, to) = (u64::from(from), u64::from(RATE));
+        let step = from as f64 / to as f64;
+        // Below 1 when downsampling, so that nothing folds back.
         let cutoff = (1.0 / step).min(1.0) * 0.95;
         let half = (ZEROS / cutoff).ceil() as usize;
-        let table = (0..=(ZEROS as usize) * STEPS)
-            .map(|i| {
-                let x = i as f64 / STEPS as f64;
-                let sinc = if x == 0.0 {
-                    1.0
-                } else {
-                    (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
-                };
-                let w = 0.5 + 0.5 * (std::f64::consts::PI * x / ZEROS).cos();
-                (sinc * w) as f32
-            })
-            .collect();
+        let taps = (2 * half).next_multiple_of(LANES);
+        let phases = (to / greatest_common_divisor(from, to)).min(MAX_PHASES);
+        let weight = |distance: f64| {
+            let x = distance.abs() * cutoff;
+            if x >= ZEROS {
+                return 0.0;
+            }
+            let angle = std::f64::consts::PI * x;
+            let sinc = if x == 0.0 { 1.0 } else { angle.sin() / angle };
+            (sinc * (0.5 + 0.5 * (angle / ZEROS).cos()) * cutoff) as f32
+        };
+        let weights = if from == to {
+            Vec::new()
+        } else {
+            (0..phases)
+                .flat_map(|phase| {
+                    let centre = phase as f64 / phases as f64 + half as f64 - 1.0;
+                    (0..taps).map(move |i| weight(i as f64 - centre))
+                })
+                .collect()
+        };
         Some(Self {
-            step,
+            from,
             half,
-            table,
-            buffer: VecDeque::new(),
-            start: 0,
+            phases,
+            weights,
+            taps,
+            buffer: vec![0.0; half],
+            start: -(half as i64),
+            taken: 0,
             next: 0,
-            cutoff,
-            same: from == RATE,
         })
     }
 
     /// Takes input and appends what can be said to `out`.
     pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
-        if self.same {
+        if self.weights.is_empty() {
             out.extend_from_slice(input);
             return;
         }
-        self.buffer.extend(input);
-        self.drain(out, false);
+        self.buffer.extend_from_slice(input);
+        self.taken += input.len() as u64;
+        self.drain(out);
     }
 
     /// The end of the stream.
     pub fn finish(&mut self, out: &mut Vec<f32>) {
-        if !self.same {
-            self.drain(out, true);
+        if !self.weights.is_empty() {
+            self.buffer.resize(self.buffer.len() + self.taps, 0.0);
+            self.drain(out);
         }
     }
 
-    fn drain(&mut self, out: &mut Vec<f32>, end: bool) {
-        let available = self.start + self.buffer.len() as i64;
-        loop {
-            let centre = self.next as f64 * self.step;
-            let first = centre.floor() as i64 - self.half as i64 + 1;
-            let last = centre.floor() as i64 + self.half as i64;
-            if centre >= available as f64 || (!end && last >= available) {
+    fn drain(&mut self, out: &mut Vec<f32>) {
+        let to = u64::from(RATE);
+        let first = |next: u64| (next * self.from / to) as i64 - self.half as i64 + 1;
+        // Not beyond the input: what follows it in the buffer is the silence at the end.
+        while self.next * self.from < self.taken * to {
+            let at = (first(self.next) - self.start) as usize;
+            let Some(samples) = self.buffer.get(at..at + self.taps) else {
                 break;
-            }
-            let mut sum = 0.0f32;
-            for i in first.max(self.start)..=last.min(available - 1) {
-                let x = (i as f64 - centre).abs() * self.cutoff;
-                if x < ZEROS {
-                    let at = x * STEPS as f64;
-                    let below = at as usize;
-                    let part = (at - below as f64) as f32;
-                    let a = self.table[below];
-                    let b = self.table.get(below + 1).copied().unwrap_or(0.0);
-                    sum += self.buffer[(i - self.start) as usize] * (a + (b - a) * part);
-                }
-            }
-            out.push(sum * self.cutoff as f32);
+            };
+            let phase = (self.next * self.from % to * self.phases / to) as usize;
+            out.push(dot(
+                samples,
+                &self.weights[phase * self.taps..][..self.taps],
+            ));
             self.next += 1;
         }
-        let needed = (self.next as f64 * self.step).floor() as i64 - self.half as i64;
-        while self.start < needed && !self.buffer.is_empty() {
-            self.buffer.pop_front();
-            self.start += 1;
+        let gone = (first(self.next) - self.start).clamp(0, self.buffer.len() as i64);
+        self.buffer.drain(..gone as usize);
+        self.start += gone;
+    }
+}
+
+/// The sum of the products. Both are whole [`LANES`] long.
+fn dot(samples: &[f32], weights: &[f32]) -> f32 {
+    let mut sums = [0.0f32; LANES];
+    let (samples, _) = samples.as_chunks::<LANES>();
+    let (weights, _) = weights.as_chunks::<LANES>();
+    for (a, b) in samples.iter().zip(weights) {
+        for lane in 0..LANES {
+            sums[lane] += a[lane] * b[lane];
         }
     }
+    sums.iter().sum()
 }
 
 #[cfg(test)]
@@ -122,7 +151,8 @@ mod tests {
 
     #[test]
     fn a_tone_stays_a_tone_whatever_the_pieces() {
-        for rate in [8_000, 22_050, 44_100, 48_000] {
+        // 44,056 Hz has more places between two samples than have weights.
+        for rate in [8_000, 11_025, 22_050, 44_056, 44_100, 48_000] {
             let input = tone(rate, 440.0, 1.0);
             let mut whole = Vec::new();
             let mut r = Resampler::new(rate).unwrap();
@@ -151,5 +181,12 @@ mod tests {
         r.push(&input, &mut out);
         assert!(out[200..7_000].iter().all(|s| s.abs() < 0.02));
         assert!(Resampler::new(0).is_none());
+    }
+
+    /// A book of 200 hours at the highest rate does not overflow the count of its samples.
+    #[test]
+    fn the_end_of_a_very_long_stream_is_still_counted_right() {
+        let last: u64 = 200 * 3600 * 384_000;
+        assert!(last.checked_mul(u64::from(RATE)).is_some());
     }
 }

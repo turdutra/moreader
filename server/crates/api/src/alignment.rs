@@ -44,6 +44,9 @@ use crate::state::{AppState, unix_now};
 
 /// Part of both fingerprints: raised when the aligner changes so that old results are wrong.
 const VERSION: u32 = 1;
+/// Part of the `ETag` of what is answered from a result: raised when the same result gives another
+/// answer.
+const ANSWERS: u32 = 1;
 /// The folder, in the config folder, of the running job.
 const DIR: &str = "alignments";
 /// Below this share of the sentences a result waits for the admin.
@@ -600,7 +603,9 @@ fn in_order(sentences: Vec<StoredSentence>) -> Vec<StoredSentence> {
 fn anchors(stored: &Stored) -> Vec<(f64, usize, f64)> {
     let progression = |chapter: usize, offset: usize| {
         let length = stored.chapters.get(chapter).map_or(0, |c| c.length);
-        offset.min(length) as f64 / length.max(1) as f64
+        // A millionth of a chapter is less than a letter. Written out in full, these digits would be
+        // half of an answer that has thousands of them, and the half that does not compress.
+        (offset.min(length) as f64 / length.max(1) as f64 * 1e6).round() / 1e6
     };
     let mut out = Vec::with_capacity(stored.sentences.len());
     for (i, &(chapter, start, end, offset, length, follows)) in stored.sentences.iter().enumerate()
@@ -666,11 +671,11 @@ fn fresh(row: &Alignment, pair: &PairFiles) -> bool {
         && row.audio_fingerprint.as_ref() == Some(&pair.audio_fingerprint)
 }
 
-/// A finished alignment that is in use, of files that have not changed since.
+/// A finished alignment that is in use, of files that have not changed since. What it found is
+/// hundreds of KB, and read only when it is wanted.
 pub(crate) struct InUse {
     row: Alignment,
     epub: ItemFile,
-    stored: Stored,
 }
 
 /// The caller has checked that the user may see both items.
@@ -691,33 +696,42 @@ pub(crate) async fn in_use(
     else {
         return Ok(None);
     };
-    let Some(json) = alignments::map(&state.db, ebook, audio).await? else {
-        return Ok(None);
-    };
-    let stored = serde_json::from_str(&json).map_err(ApiError::internal)?;
     Ok(Some(InUse {
         row,
         epub: pair.epub,
-        stored,
     }))
 }
 
 impl InUse {
-    pub(crate) fn in_step(self) -> InStep {
-        InStep {
+    async fn stored(&self, state: &AppState) -> Result<Option<Stored>, ApiError> {
+        let (ebook, audio) = (self.row.ebook_item_id, self.row.audio_item_id);
+        alignments::map(&state.db, ebook, audio)
+            .await?
+            .map(|json| serde_json::from_str(&json).map_err(ApiError::internal))
+            .transpose()
+    }
+
+    /// `None` when it was removed meanwhile.
+    pub(crate) async fn in_step(self, state: &AppState) -> Result<Option<InStep>, ApiError> {
+        let Some(stored) = self.stored(state).await? else {
+            return Ok(None);
+        };
+        Ok(Some(InStep {
             level: 2,
             ebook_item_id: self.row.ebook_item_id,
             audio_item_id: self.row.audio_item_id,
-            anchors: anchors(&self.stored),
-            chapters: self.stored.chapters.into_iter().map(|c| c.href).collect(),
-            titles: self.stored.titles,
+            anchors: anchors(&stored),
+            chapters: stored.chapters.into_iter().map(|c| c.href).collect(),
+            titles: stored.titles,
             made_at: self.row.made_at.unwrap_or_default(),
-        }
+        }))
     }
 
-    pub(crate) fn etag(&self, chapter: Option<usize>) -> String {
+    /// Of the answer `what` made from it. Everything in the answers comes from this run and these
+    /// files, and from the code ([`ANSWERS`]).
+    pub(crate) fn etag(&self, what: &str) -> String {
         let hash = Sha256::digest(format!(
-            "{}|{:?}|{:?}|{}|{chapter:?}",
+            "{ANSWERS}|{}|{:?}|{:?}|{}|{what}",
             self.row.run, self.row.ebook_fingerprint, self.row.audio_fingerprint, self.epub.id,
         ));
         format!("\"{}\"", hex(&hash[..8]))
@@ -729,6 +743,9 @@ impl InUse {
         state: &AppState,
         chapter: Option<usize>,
     ) -> Result<Option<InStepSentences>, ApiError> {
+        let Some(stored) = self.stored(state).await? else {
+            return Ok(None);
+        };
         let Some(library) = libraries::get(&state.db, self.epub.library_id).await? else {
             return Ok(None);
         };
@@ -743,7 +760,7 @@ impl InUse {
             let (mut zip, spine) = open_epub(file)?;
             let mut chapters: Vec<InStepChapter> = Vec::new();
             let mut open: Option<(usize, Option<Chapter>)> = None;
-            for &(index, start, end, offset, length, _) in &self.stored.sentences {
+            for &(index, start, end, offset, length, _) in &stored.sentences {
                 if chapter.is_some_and(|c| c != index) {
                     continue;
                 }
@@ -756,7 +773,7 @@ impl InUse {
                     open = Some((index, parsed));
                 }
                 let (Some((_, Some(text))), Some(known)) =
-                    (open.as_ref(), self.stored.chapters.get(index))
+                    (open.as_ref(), stored.chapters.get(index))
                 else {
                     continue;
                 };

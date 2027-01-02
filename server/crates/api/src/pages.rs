@@ -47,7 +47,7 @@ use axum::response::{IntoResponse, Response};
 use db::covers::Flush;
 use db::items::ItemFile;
 use db::{ItemKind, items, libraries};
-use domain::repeated::{Content, is_noted};
+use domain::repeated::{Content, noted};
 use scanner::archive::{ArchiveFormat, ComicArchive, ExtractError, Page, image_mime, read_place};
 use scanner::comic::folder_page_names;
 use scanner::limits::MAX_PAGE_BYTES;
@@ -594,18 +594,6 @@ pub(crate) async fn page_contents(
 ) -> Result<Vec<Option<Content>>, ApiError> {
     let pages = named_pages(state, file).await?;
     Ok(pages.into_iter().map(|(_, content)| content).collect())
-}
-
-/// The pages of `contents` that are noted for suggestions.
-pub(crate) fn noted(
-    contents: impl ExactSizeIterator<Item = Option<Content>>,
-) -> Vec<(u32, Content)> {
-    let count = u32::try_from(contents.len()).unwrap_or(u32::MAX);
-    contents
-        .zip(0u32..)
-        .filter(|&(_, index)| is_noted(index, count))
-        .filter_map(|(content, index)| Some((index, content?)))
-        .collect()
 }
 
 async fn list_pages(state: &AppState, file: &ItemFile) -> Result<PagesResponse, ApiError> {

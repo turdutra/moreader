@@ -24,29 +24,42 @@ const ITEM_SECONDS: &str =
     "(SELECT CASE WHEN COUNT(*) = COUNT(f.duration_s) THEN SUM(f.duration_s) END
      FROM item_files f WHERE f.item_id = i.id AND f.missing_since IS NULL)";
 
-/// SQL over `i` (item), `w` (work), `l` (library), `m` (match) and `c` (lookup), with `?1` = now:
-/// the item may be asked about.
-fn due_from() -> String {
+/// SQL over `i` (item), `w` (work), `l` (library) and `m` (match): the item may be asked about.
+fn may_ask() -> String {
     format!(
-        "FROM items i
+        "i.kind = 'audio' AND i.missing_since IS NULL AND l.metadata_lookups = 1
+         AND length(w.asin) = 10 AND w.asin NOT GLOB '*[^0-9A-Za-z]*'
+         AND ifnull(m.state, '') <> 'no_match'
+         AND {ITEM_SECONDS} > 0"
+    )
+}
+
+/// The retry that comes next. The job asks every few minutes, and few lookups wait for one: it
+/// starts from those, not from every audiobook.
+fn next_retry_query() -> String {
+    format!(
+        "SELECT MIN(c.next_attempt_at) FROM chapter_lookups c
+         CROSS JOIN items i ON i.id = c.item_id
          JOIN works w ON w.id = i.work_id
          JOIN libraries l ON l.id = i.library_id
          LEFT JOIN work_match m ON m.work_id = w.id
-         LEFT JOIN chapter_lookups c ON c.item_id = i.id
-         WHERE i.kind = 'audio' AND i.missing_since IS NULL AND l.metadata_lookups = 1
-           AND length(w.asin) = 10 AND w.asin NOT GLOB '*[^0-9A-Za-z]*'
-           AND ifnull(m.state, '') <> 'no_match'
-           AND {ITEM_SECONDS} > 0"
+         WHERE c.next_attempt_at IS NOT NULL AND {}",
+        may_ask()
     )
 }
 
 /// Up to `limit` items that were not asked about (for this ASIN and length), or whose retry is due.
 pub async fn due(db: &Db, now: i64, limit: i64) -> Result<Vec<Due>> {
-    let from = due_from();
+    let may_ask = may_ask();
     let rows: Vec<(i64, String, f64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT i.id, w.asin, {ITEM_SECONDS},
              CASE WHEN c.asin = w.asin THEN c.attempts ELSE 0 END, w.title
-         {from}
+         FROM items i
+         JOIN works w ON w.id = i.work_id
+         JOIN libraries l ON l.id = i.library_id
+         LEFT JOIN work_match m ON m.work_id = w.id
+         LEFT JOIN chapter_lookups c ON c.item_id = i.id
+         WHERE {may_ask}
            AND (c.item_id IS NULL OR c.asin <> w.asin OR abs(c.duration_s - {ITEM_SECONDS}) > 1
                 OR c.next_attempt_at <= ?1)
          ORDER BY i.id LIMIT ?2"
@@ -84,13 +97,9 @@ pub async fn due(db: &Db, now: i64, limit: i64) -> Result<Vec<Due>> {
 
 /// When the next failed request becomes due (unix seconds), if one is waiting.
 pub async fn next_retry_at(db: &Db) -> Result<Option<i64>> {
-    let from = due_from();
-    let at = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT MIN(c.next_attempt_at) {from}"
-    )))
-    .fetch_one(db.pool())
-    .await?;
-    Ok(at)
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(next_retry_query()))
+        .fetch_one(db.pool())
+        .await?)
 }
 
 /// What became of one request.
@@ -243,4 +252,18 @@ pub async fn audio_seconds(db: &Db, work_id: i64) -> Result<Vec<Option<f64>>> {
     .fetch_all(db.pool())
     .await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::plan_tests::{assert_no_scans, plan};
+
+    #[tokio::test]
+    async fn the_next_retry_starts_from_the_lookups_that_wait() {
+        let db = Db::open_in_memory().await.unwrap();
+        let steps = plan(&db, &next_retry_query()).await;
+        assert_eq!(steps[0].what.split(' ').nth(1), Some("c"), "{steps:#?}");
+        assert_no_scans(&steps[1..], "the next retry");
+    }
 }

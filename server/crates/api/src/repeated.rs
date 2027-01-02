@@ -10,13 +10,13 @@ use axum::Json;
 use axum::extract::State;
 use db::repeated::{self as store, Comic, Decision, Scope, Target};
 use db::{Db, items, libraries};
-use domain::repeated::{Content, groups, is_noted};
+use domain::repeated::{Content, groups, is_noted, noted};
 use scanner::archive::{ArchiveFormat, ComicArchive};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
-use crate::pages::{comic_file, no_such_page, noted, page_contents};
+use crate::pages::{comic_file, no_such_page, page_contents};
 use crate::serve::{ResolveError, open_in_root, resolve_dir_in_root};
 use crate::session::IdentifyUser;
 use crate::state::{AppState, unix_now};

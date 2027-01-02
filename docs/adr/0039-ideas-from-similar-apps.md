@@ -244,8 +244,9 @@ Credits and advertisements of scan groups are the same picture in many volumes.
 - **Two kinds of knowledge.** Whether a page is skipped is decided when the page list is made, from the checksums that the index of ADR
   0037 now keeps and the decisions (`hidden_pages`): a volume that arrives later, or a file that was replaced, needs no pass. The
   `page_marks` of the first and last five pages (never the cover) serve only suggestions and counts.
-- **The marks are filled** when a page list is made, when suggestions or a count are asked for (at most 500 comics of the series then), and
-  by a pass after every scan that reads one directory at a time, with a pause between. A tar is recognised by its first bytes and not
+- **The marks are filled** by the scan that reads a comic (since 2027-01-02: its directory is open then, and a RAR has to be walked from end to end
+  for it), when a page list is made, when suggestions or a count are asked for (at most 500 comics of the series then), and
+  for what is left by a pass after every scan that reads one directory at a time, with a pause between. A tar is recognised by its first bytes and not
   listed (it has no checksums). The index version went from 1 to 2 for the checksums; old indexes of a tar are kept.
 - **Threshold.** A suggestion is in at least three comics, and in all of them while the series has three to five. A comic is one file: two
   copies of a volume are two.

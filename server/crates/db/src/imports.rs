@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use domain::import::{Book, Date, ImportRead, ReadState, Source};
 use domain::link::{BookKey, isbn13, lookup_keys};
-use sqlx::{FromRow, SqliteConnection};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
 use crate::access::{self, Access};
 use crate::collections::{MAX_PER_USER, MAX_WORKS_PER_FOLDER};
@@ -593,51 +593,48 @@ pub async fn run(
     .fetch_one(&mut *tx)
     .await?;
 
+    // New books take the next ids: nobody else makes any while this holds the lock.
+    let mut next: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) + 1 FROM works")
+        .fetch_one(&mut *tx)
+        .await?;
     let mut made: HashMap<usize, i64> = HashMap::new();
-    let mut folders = Folders::load(&mut tx, user).await?;
+    let mut authors = Authors::default();
+    let mut rows = Rows::default();
+    let mut works = Vec::with_capacity(changes.len());
     for change in &changes {
         let work = match change.target {
             Target::Library(id) | Target::Own(id) => id,
             Target::New(n) => match made.get(&n) {
                 Some(&id) => id,
                 None => {
-                    let id = insert_work(&mut tx, access, change.book, now).await?;
+                    let id = next;
+                    next += 1;
                     made.insert(n, id);
+                    rows.works.push((id, change.book));
+                    for (position, name) in (0_i64..).zip(&change.book.authors) {
+                        let author = authors.id(&mut tx, access, name).await?;
+                        rows.credits.push((id, author, position));
+                    }
                     id
                 }
             },
         };
+        works.push(work);
         let added = change
             .book
             .added
             .as_deref()
             .map_or(now, crate::stats::unix_of_date);
         for read in &change.reads {
-            insert_read(&mut tx, user, work, read, change.book, added, now, import).await?;
+            rows.reads.push((work, read, change.book, added));
         }
         if change.review {
-            // A deleted review is not there: writing over it starts a new one.
-            sqlx::query(
-                "INSERT INTO reviews (user_id, work_id, rating_half_stars, body, private,
-                                      created_at, updated_at, import_id)
-                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)
-                 ON CONFLICT (user_id, work_id) DO UPDATE SET
-                     rating_half_stars = excluded.rating_half_stars, body = excluded.body,
-                     private = 1, created_at = excluded.created_at,
-                     updated_at = excluded.updated_at, deleted_at = NULL,
-                     import_id = excluded.import_id
-                 WHERE reviews.deleted_at IS NOT NULL",
-            )
-            .bind(user)
-            .bind(work)
-            .bind(change.book.half_stars.map(i64::from))
-            .bind(&change.book.review)
-            .bind(added)
-            .bind(now)
-            .bind(import)
-            .execute(&mut *tx)
-            .await?;
+            rows.reviews.push((work, change.book, added));
         }
+    }
+    rows.write(&mut tx, user, import, now).await?;
+    let mut folders = Folders::load(&mut tx, user).await?;
+    for (change, work) in changes.iter().zip(works) {
         for name in change.shelves {
             folders.put(&mut tx, user, import, name, work, now).await?;
         }
@@ -646,38 +643,23 @@ pub async fn run(
     Ok((Some(import), plan))
 }
 
-/// A gone work of the user for a book that is not in the library.
-async fn insert_work(
-    conn: &mut SqliteConnection,
-    access: &Access,
-    book: &Book,
-    now: i64,
-) -> Result<i64> {
-    let user = access.user_id;
-    let work: i64 = sqlx::query_scalar(
-        "INSERT INTO works (title, series_index, isbn, genres, tags, title_key, sort_title,
-                            gone_at, imported_by)
-         VALUES (?, ?, ?, '[]', '[]', ?, ?, ?, ?) RETURNING id",
-    )
-    .bind(&book.title)
-    .bind(
-        book.series_index
-            .as_deref()
-            .and_then(|i| i.parse::<f64>().ok()),
-    )
-    .bind(book.isbns.first())
-    .bind(domain::link::title_key(&book.title))
-    .bind(crate::sort_key(&book.title))
-    .bind(now)
-    .bind(user)
-    .fetch_all(&mut *conn)
-    .await?
-    .pop()
-    .ok_or(sqlx::Error::RowNotFound)?;
-    for (position, name) in (0_i64..).zip(&book.authors) {
+/// The authors of imported books, each looked up once.
+#[derive(Default)]
+struct Authors(HashMap<String, i64>);
+
+impl Authors {
+    /// An author the user can see already, else one of their own: never a row that a scan would
+    /// take over, nor one that only others can see.
+    async fn id(
+        &mut self,
+        conn: &mut SqliteConnection,
+        access: &Access,
+        name: &str,
+    ) -> Result<i64> {
         let key = domain::normalize_name(name);
-        // An author the user can see already, else one of their own: never a row that a scan
-        // would take over, nor one that only others can see.
+        if let Some(&id) = self.0.get(&key) {
+            return Ok(id);
+        }
         let seen: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT a.id FROM authors a WHERE a.name_key = ? AND EXISTS
                  (SELECT 1 FROM work_authors wa JOIN works w ON w.id = wa.work_id
@@ -687,10 +669,10 @@ async fn insert_work(
         .bind(&key)
         .fetch_all(&mut *conn)
         .await?;
-        let author = if let [id] = seen.as_slice() {
+        let id = if let [id] = seen.as_slice() {
             *id
         } else {
-            let private = format!("\u{1}{user}:{key}");
+            let private = format!("\u{1}{}:{key}", access.user_id);
             let mine: Option<i64> =
                 sqlx::query_scalar("SELECT id FROM authors WHERE name_key = ? LIMIT 1")
                     .bind(&private)
@@ -701,58 +683,131 @@ async fn insert_work(
                 None => crate::authors::insert(conn, name, &private, None).await?,
             }
         };
-        sqlx::query(
-            "INSERT OR IGNORE INTO work_authors (work_id, author_id, role, position)
-             VALUES (?, ?, 'author', ?)",
-        )
-        .bind(work)
-        .bind(author)
-        .bind(position)
-        .execute(&mut *conn)
-        .await?;
+        self.0.insert(key, id);
+        Ok(id)
     }
-    Ok(work)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn insert_read(
-    conn: &mut SqliteConnection,
-    user: i64,
-    work: i64,
-    read: &ImportRead,
-    book: &Book,
-    added: i64,
-    now: i64,
-    import: i64,
-) -> Result<()> {
-    let precision = match (&read.ended, read.state) {
-        (Date::Month(_), _) => "month",
-        (Date::Unknown, ReadState::Finished) => "unknown",
-        _ => "day",
-    };
-    // A read of unknown date has no start either.
-    let started = read.started.as_deref().filter(|_| precision != "unknown");
-    let format = book
-        .audio
-        .map(|audio| if audio { "audiobook" } else { "ebook" });
-    // A row without a date sorts by the day it was made: the day the book was added to the site.
-    sqlx::query(
-        "INSERT INTO reads (user_id, work_id, status, started_on, finished_on, date_precision,
-                            format_hint, created_at, updated_at, import_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(user)
-    .bind(work)
-    .bind(status_name(read.state))
-    .bind(started)
-    .bind(read.ended.day())
-    .bind(precision)
-    .bind(format)
-    .bind(added)
-    .bind(now)
-    .bind(import)
-    .execute(conn)
-    .await?;
+/// How many rows one statement writes. Everybody who writes waits for the import, at most 5 s (the
+/// busy timeout): 19,000 books took 18 s with a statement for each row.
+const ROWS: usize = 200;
+
+/// What an import adds, gathered to be written many rows at a time.
+#[derive(Default)]
+struct Rows<'a> {
+    /// Gone works of the user, for books that are not in the library.
+    works: Vec<(i64, &'a Book)>,
+    /// Work, author, position.
+    credits: Vec<(i64, i64, i64)>,
+    /// Work, read, book, and when the book was added to the site.
+    reads: Vec<(i64, &'a ImportRead, &'a Book, i64)>,
+    reviews: Vec<(i64, &'a Book, i64)>,
+}
+
+impl Rows<'_> {
+    async fn write(
+        &self,
+        conn: &mut SqliteConnection,
+        user: i64,
+        import: i64,
+        now: i64,
+    ) -> Result<()> {
+        for some in self.works.chunks(ROWS) {
+            let mut sql = QueryBuilder::new(
+                "INSERT INTO works (id, title, series_index, isbn, genres, tags, title_key,
+                                    sort_title, gone_at, imported_by) ",
+            );
+            sql.push_values(some, |mut row, (id, book)| {
+                let index = book.series_index.as_deref();
+                row.push_bind(*id)
+                    .push_bind(&book.title)
+                    .push_bind(index.and_then(|i| i.parse::<f64>().ok()))
+                    .push_bind(book.isbns.first())
+                    .push("'[]'")
+                    .push("'[]'")
+                    .push_bind(domain::link::title_key(&book.title))
+                    .push_bind(crate::sort_key(&book.title))
+                    .push_bind(now)
+                    .push_bind(user);
+            });
+            execute(conn, sql).await?;
+        }
+        for some in self.credits.chunks(ROWS) {
+            let mut sql = QueryBuilder::new(
+                "INSERT OR IGNORE INTO work_authors (work_id, author_id, role, position) ",
+            );
+            sql.push_values(some, |mut row, (work, author, position)| {
+                row.push_bind(*work)
+                    .push_bind(*author)
+                    .push("'author'")
+                    .push_bind(*position);
+            });
+            execute(conn, sql).await?;
+        }
+        for some in self.reads.chunks(ROWS) {
+            let mut sql = QueryBuilder::new(
+                "INSERT INTO reads (user_id, work_id, status, started_on, finished_on,
+                                    date_precision, format_hint, created_at, updated_at, import_id) ",
+            );
+            sql.push_values(some, |mut row, (work, read, book, added)| {
+                let precision = match (&read.ended, read.state) {
+                    (Date::Month(_), _) => "month",
+                    (Date::Unknown, ReadState::Finished) => "unknown",
+                    _ => "day",
+                };
+                // A read of unknown date has no start either.
+                let started = read.started.as_deref().filter(|_| precision != "unknown");
+                let format = book
+                    .audio
+                    .map(|audio| if audio { "audiobook" } else { "ebook" });
+                // A row without a date sorts by the day it was made: the day the book was added to
+                // the site.
+                row.push_bind(user)
+                    .push_bind(*work)
+                    .push_bind(status_name(read.state))
+                    .push_bind(started)
+                    .push_bind(read.ended.day())
+                    .push_bind(precision)
+                    .push_bind(format)
+                    .push_bind(*added)
+                    .push_bind(now)
+                    .push_bind(import);
+            });
+            execute(conn, sql).await?;
+        }
+        for some in self.reviews.chunks(ROWS) {
+            let mut sql = QueryBuilder::new(
+                "INSERT INTO reviews (user_id, work_id, rating_half_stars, body, private,
+                                      created_at, updated_at, import_id) ",
+            );
+            sql.push_values(some, |mut row, (work, book, added)| {
+                row.push_bind(user)
+                    .push_bind(*work)
+                    .push_bind(book.half_stars.map(i64::from))
+                    .push_bind(&book.review)
+                    .push("1")
+                    .push_bind(*added)
+                    .push_bind(now)
+                    .push_bind(import);
+            });
+            // A deleted review is not there: writing over it starts a new one.
+            sql.push(
+                " ON CONFLICT (user_id, work_id) DO UPDATE SET
+                      rating_half_stars = excluded.rating_half_stars, body = excluded.body,
+                      private = 1, created_at = excluded.created_at,
+                      updated_at = excluded.updated_at, deleted_at = NULL,
+                      import_id = excluded.import_id
+                  WHERE reviews.deleted_at IS NOT NULL",
+            );
+            execute(conn, sql).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Runs a statement made for so many rows. It is not kept prepared: its text is long.
+async fn execute(conn: &mut SqliteConnection, mut sql: QueryBuilder<Sqlite>) -> Result<()> {
+    sql.build().persistent(false).execute(conn).await?;
     Ok(())
 }
 
@@ -1005,13 +1060,60 @@ struct Waiting {
     isbn: Option<String>,
 }
 
+/// SQL: the importer of the book `w` still keeps something on it.
+const LIVE: &str = "(EXISTS (SELECT 1 FROM reads r WHERE r.work_id = w.id
+                             AND r.user_id = w.imported_by AND r.deleted_at IS NULL)
+    OR EXISTS (SELECT 1 FROM reviews v WHERE v.work_id = w.id
+               AND v.user_id = w.imported_by AND v.deleted_at IS NULL))";
+
+/// The imported books of a user that are in the library now, and which book each is there.
+async fn arrived(conn: &mut SqliteConnection, access: &Access) -> Result<Vec<(i64, i64)>> {
+    let waiting: Vec<Waiting> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.id, w.title, w.series_index, w.isbn FROM works w
+         WHERE w.imported_by = ? AND {LIVE}"
+    )))
+    .bind(access.user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let credits: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT wa.work_id, a.name FROM works w JOIN work_authors wa ON wa.work_id = w.id
+         JOIN authors a ON a.id = wa.author_id
+         WHERE w.imported_by = ? ORDER BY wa.work_id, wa.position",
+    )
+    .bind(access.user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut authors: HashMap<i64, Vec<String>> = HashMap::new();
+    for (work, name) in credits {
+        authors.entry(work).or_default().push(name);
+    }
+    let wanted: Vec<Wanted> = waiting
+        .iter()
+        .map(|work| {
+            let authors = authors.get(&work.id).map_or(&[][..], Vec::as_slice);
+            Wanted::new(
+                &work.title,
+                authors,
+                work.isbn.as_slice(),
+                work.series_index,
+            )
+        })
+        .collect();
+    let all: Vec<&Wanted> = wanted.iter().collect();
+    let library = Index::load(conn, access, &catalogue(access), &all).await?;
+    Ok(waiting
+        .iter()
+        .zip(&wanted)
+        .filter_map(|(work, wanted)| match library.find(wanted) {
+            Found::One(into) => Some((work.id, into)),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Move what users keep on imported books to the books of the library that are them, where exactly
 /// one that the user may see is. Run after a scan. Returns how many books were joined.
 pub async fn join_arrived(db: &Db, now: i64) -> Result<u64> {
-    const LIVE: &str = "(EXISTS (SELECT 1 FROM reads r WHERE r.work_id = w.id
-                                 AND r.user_id = w.imported_by AND r.deleted_at IS NULL)
-        OR EXISTS (SELECT 1 FROM reviews v WHERE v.work_id = w.id
-                   AND v.user_id = w.imported_by AND v.deleted_at IS NULL))";
     let waiting_users: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT DISTINCT w.imported_by FROM works w WHERE w.imported_by IS NOT NULL AND {LIVE}"
     )))
@@ -1023,38 +1125,18 @@ pub async fn join_arrived(db: &Db, now: i64) -> Result<u64> {
             continue;
         };
         let access = access::for_user(db, &user).await?;
-        let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-        let waiting: Vec<Waiting> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT w.id, w.title, w.series_index, w.isbn FROM works w
-             WHERE w.imported_by = ? AND {LIVE}"
-        )))
-        .bind(user_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut wanted = Vec::with_capacity(waiting.len());
-        for work in &waiting {
-            let authors: Vec<String> = sqlx::query_scalar(
-                "SELECT a.name FROM work_authors wa JOIN authors a ON a.id = wa.author_id
-                 WHERE wa.work_id = ? ORDER BY wa.position",
-            )
-            .bind(work.id)
-            .fetch_all(&mut *tx)
-            .await?;
-            let isbns: Vec<String> = work.isbn.iter().cloned().collect();
-            wanted.push(Wanted::new(
-                &work.title,
-                &authors,
-                &isbns,
-                work.series_index,
-            ));
+        // Most scans bring none of these books: that is found out without the write lock, which
+        // would hold up everybody's places for as long as the library is compared.
+        let mut tx = db.pool().begin().await?;
+        let none = arrived(&mut tx, &access).await?.is_empty();
+        tx.commit().await?;
+        if none {
+            continue;
         }
-        let all: Vec<&Wanted> = wanted.iter().collect();
-        let library = Index::load(&mut tx, &access, &catalogue(&access), &all).await?;
-        for (work, wanted) in waiting.iter().zip(&wanted) {
-            if let Found::One(into) = library.find(wanted) {
-                move_rows(&mut tx, user_id, work.id, into, now).await?;
-                joined += 1;
-            }
+        let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+        for (from, into) in arrived(&mut tx, &access).await? {
+            move_rows(&mut tx, user_id, from, into, now).await?;
+            joined += 1;
         }
         tx.commit().await?;
     }
@@ -1145,4 +1227,30 @@ async fn move_rows(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After a scan that brought none of the imported books, which is nearly every scan, nobody had
+    /// to wait for the comparison.
+    #[tokio::test]
+    async fn a_scan_that_brings_no_imported_book_takes_no_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("moreader.db")).await.unwrap();
+        for sql in [
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'a', 'x', 'user')",
+            "INSERT INTO works (id, title, title_key, sort_title, gone_at, imported_by)
+             VALUES (7, 'Dune', 'dune', 'dune', 1, 1)",
+            "INSERT INTO reads (user_id, work_id, status, finished_on, created_at, updated_at)
+             VALUES (1, 7, 'finished', '2024-02-03', 1, 1)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        // Somebody writes.
+        let writing = db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert_eq!(join_arrived(&db, 10).await.unwrap(), 0);
+        writing.commit().await.unwrap();
+    }
 }

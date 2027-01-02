@@ -18,7 +18,10 @@ pub mod numbers;
 pub mod resample;
 pub mod text;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
 
@@ -140,22 +143,61 @@ struct Window {
     keep: usize,
 }
 
-/// Cuts the stream of samples into windows and has them answered, a few at a time.
-struct Listener<'a, M: Acoustic + ?Sized> {
-    model: &'a M,
-    threads: usize,
+/// What a window was answered, and which of them it is.
+type Answer = (usize, Result<Vec<f32>, Fail>);
+
+/// Cuts the stream of samples into windows and hands them to the threads that run the model, so that
+/// these go on while the audio is decoded.
+struct Listener {
     memory_mb: usize,
     buffer: Vec<f32>,
     /// The sample `buffer[0]` is.
     start: usize,
     /// The window that is next.
     next: usize,
-    waiting: Vec<Window>,
+    /// Holds a few windows: whoever cuts faster than the model answers waits.
+    windows: SyncSender<(usize, Window)>,
+    answers: Receiver<Answer>,
+    /// Answers that came before those of an earlier window.
+    early: BTreeMap<usize, Vec<f32>>,
+    /// The window whose answer comes next in `emissions`.
+    answered: usize,
     emissions: Emissions,
     samples: usize,
 }
 
-impl<M: Acoustic + ?Sized> Listener<'_, M> {
+/// One of the threads that run the model: until there are no more windows.
+fn answer<M: Acoustic + ?Sized>(
+    model: &M,
+    windows: &Mutex<Receiver<(usize, Window)>>,
+    answers: &Sender<Answer>,
+) {
+    loop {
+        // The lock is held while it waits: the others wait behind it.
+        let next = windows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv();
+        let Ok((number, window)) = next else { return };
+        let kept = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut answer = model.logprobs(&window.samples)?;
+            let classes = model.letters().len();
+            let end = (window.skip + window.keep) * classes;
+            if answer.len() < end {
+                return Err(Fail::new("the model answered too little"));
+            }
+            answer.truncate(end);
+            answer.drain(..window.skip * classes);
+            Ok(answer)
+        }))
+        .unwrap_or_else(|_| Err(Fail::new("the model gave up")));
+        if answers.send((number, kept)).is_err() {
+            return;
+        }
+    }
+}
+
+impl Listener {
     fn push(&mut self, samples: &[f32], progress: &mut dyn FnMut(Progress)) -> Result<(), Fail> {
         self.samples += samples.len();
         if self.samples > MAX_SECONDS * RATE as usize {
@@ -163,53 +205,44 @@ impl<M: Acoustic + ?Sized> Listener<'_, M> {
         }
         self.buffer.extend_from_slice(samples);
         while self.start + self.buffer.len() >= (self.next + 1) * CORE + CONTEXT {
-            self.cut(CORE);
-            if self.waiting.len() >= self.threads {
-                self.answer(progress)?;
+            self.cut(CORE)?;
+            while let Ok(answer) = self.answers.try_recv() {
+                self.take(answer, progress)?;
             }
         }
         Ok(())
     }
 
     /// The window `next`, of which `core` samples are left.
-    fn cut(&mut self, core: usize) {
+    fn cut(&mut self, core: usize) -> Result<(), Fail> {
         let from = (self.next * CORE).saturating_sub(CONTEXT);
         let to = (self.next * CORE + core + CONTEXT).min(self.start + self.buffer.len());
-        self.waiting.push(Window {
+        let window = Window {
             samples: self.buffer[from - self.start..to - self.start].to_vec(),
             skip: (self.next * CORE - from) / FRAME,
             keep: core / FRAME,
-        });
+        };
+        self.windows
+            .send((self.next, window))
+            .map_err(|_| Fail::new("the model gave up"))?;
         self.next += 1;
         let needed = (self.next * CORE).saturating_sub(CONTEXT);
         let gone = needed.saturating_sub(self.start).min(self.buffer.len());
         self.buffer.drain(..gone);
         self.start += gone;
+        Ok(())
     }
 
-    fn answer(&mut self, progress: &mut dyn FnMut(Progress)) -> Result<(), Fail> {
-        let model = self.model;
-        let answers: Vec<Result<Vec<f32>, Fail>> = std::thread::scope(|scope| {
-            let running: Vec<_> = self
-                .waiting
-                .iter()
-                .map(|w| scope.spawn(move || model.logprobs(&w.samples)))
-                .collect();
-            running
-                .into_iter()
-                .map(|t| {
-                    t.join()
-                        .unwrap_or_else(|_| Err(Fail::new("the model gave up")))
-                })
-                .collect()
-        });
-        let classes = self.emissions.classes;
-        for (window, answer) in self.waiting.drain(..).zip(answers) {
-            let answer = answer?;
-            let kept = answer
-                .get(window.skip * classes..(window.skip + window.keep) * classes)
-                .ok_or_else(|| Fail::new("the model answered too little"))?;
-            self.emissions.push(kept);
+    /// Puts an answer behind those of the windows before it, as soon as they are all there.
+    fn take(
+        &mut self,
+        (number, answer): Answer,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), Fail> {
+        self.early.insert(number, answer?);
+        while let Some(answer) = self.early.remove(&self.answered) {
+            self.emissions.push(&answer);
+            self.answered += 1;
         }
         if resident_mb().is_some_and(|mb| mb > self.memory_mb) {
             return Err(Fail::new(format!(
@@ -227,13 +260,52 @@ impl<M: Acoustic + ?Sized> Listener<'_, M> {
         let end = self.start + self.buffer.len();
         while self.next * CORE + FRAME <= end {
             let core = (end - self.next * CORE).min(CORE);
-            self.cut(core);
+            self.cut(core)?;
         }
-        if !self.waiting.is_empty() {
-            self.answer(progress)?;
+        while self.answered < self.next {
+            let answer = self
+                .answers
+                .recv()
+                .map_err(|_| Fail::new("the model gave up"))?;
+            self.take(answer, progress)?;
         }
         Ok((self.emissions, self.samples))
     }
+}
+
+/// What the model hears in the audio that `feed` hands over, and how many samples that were.
+fn listen<M: Acoustic + ?Sized>(
+    model: &M,
+    options: Options,
+    feed: impl FnOnce(&mut dyn FnMut(&[f32]) -> Result<(), Fail>) -> Result<(), Fail>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(Emissions, usize), Fail> {
+    let (windows, waiting) = sync_channel(1);
+    let (answered, answers) = channel();
+    // Dropped with the last of the threads, so that nobody waits for a thread that is gone.
+    let waiting = Arc::new(Mutex::new(waiting));
+    std::thread::scope(|scope| {
+        for _ in 0..threads(&options, model.bytes_per_thread()) {
+            let (waiting, answered) = (waiting.clone(), answered.clone());
+            scope.spawn(move || answer(model, &waiting, &answered));
+        }
+        drop((waiting, answered));
+        // Dropped at the end of this block, also after a failure: the threads then end.
+        let mut listener = Listener {
+            memory_mb: options.memory_mb,
+            buffer: Vec::new(),
+            start: 0,
+            next: 0,
+            windows,
+            answers,
+            early: BTreeMap::new(),
+            answered: 0,
+            emissions: Emissions::new(model.letters().len()),
+            samples: 0,
+        };
+        feed(&mut |samples| listener.push(samples, progress))?;
+        listener.finish(progress)
+    })
 }
 
 /// The letters of the whole book without spaces, and where words and sentences begin.
@@ -373,20 +445,7 @@ pub fn align_with<M: Acoustic + ?Sized>(
         return Err(Fail::new("the book has no text"));
     }
 
-    let threads = threads(&options, model.bytes_per_thread());
-    let mut listener = Listener {
-        model,
-        threads,
-        memory_mb: options.memory_mb,
-        buffer: Vec::new(),
-        start: 0,
-        next: 0,
-        waiting: Vec::new(),
-        emissions: Emissions::new(letters.len()),
-        samples: 0,
-    };
-    feed(&mut |samples| listener.push(samples, progress))?;
-    let (emissions, samples) = listener.finish(progress)?;
+    let (emissions, samples) = listen(model, options, feed, progress)?;
 
     let space = letters.class(' ');
     let book = book(&sentences, space);

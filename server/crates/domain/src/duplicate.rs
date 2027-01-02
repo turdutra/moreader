@@ -335,7 +335,10 @@ impl Candidate {
             fold(facts.title),
             facts.subtitle.map(fold).unwrap_or_default()
         );
-        let has = |phrase: &str| everything.contains(&format!(" {phrase} "));
+        // Nearly no title has any of them: first whether it is there at all.
+        let has = |phrase: &str| {
+            everything.contains(phrase) && everything.contains(&format!(" {phrase} "))
+        };
 
         for at in (1..main.len()).rev() {
             let end = &main[at..];
@@ -394,10 +397,6 @@ impl Candidate {
             audio: facts.audio,
             duration_s: facts.duration_s.filter(|d| *d > 0.0),
         }
-    }
-
-    pub fn is_comic(&self) -> bool {
-        self.comic
     }
 
     /// What works must share to be compared at all, so that no library is compared all with all.

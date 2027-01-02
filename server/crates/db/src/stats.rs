@@ -117,18 +117,34 @@ pub async fn reading_seconds(db: &Db, access: &Access, from: i64, to: i64) -> Re
     session_seconds(db, access, "reading_sessions", from, to).await
 }
 
-async fn session_seconds(db: &Db, access: &Access, table: &str, from: i64, to: i64) -> Result<f64> {
-    let (seconds,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+/// The seconds of a user between two times. Every chunk they ever read is gone through, so only in
+/// the index (migration 0035).
+fn seconds_sql(access: &Access, table: &str) -> String {
+    format!(
         "SELECT COALESCE(SUM(s.seconds), 0) FROM {table} s
          JOIN items i ON i.id = s.item_id
          WHERE s.user_id = ? AND s.started_at >= ? AND s.started_at < ? AND {}",
         access.kept_item_cond("i")
-    )))
-    .bind(access.user_id)
-    .bind(from)
-    .bind(to)
-    .fetch_one(db.pool())
-    .await?;
+    )
+}
+
+/// The seconds of a user by day, the clock moved by the first parameter.
+fn days_sql(access: &Access, table: &str) -> String {
+    format!(
+        "SELECT (s.started_at + ?) / 86400, SUM(s.seconds) FROM {table} s
+         JOIN items i ON i.id = s.item_id
+         WHERE s.user_id = ? AND {} GROUP BY 1",
+        access.kept_item_cond("i")
+    )
+}
+
+async fn session_seconds(db: &Db, access: &Access, table: &str, from: i64, to: i64) -> Result<f64> {
+    let (seconds,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(seconds_sql(access, table)))
+        .bind(access.user_id)
+        .bind(from)
+        .bind(to)
+        .fetch_one(db.pool())
+        .await?;
     Ok(seconds as f64)
 }
 
@@ -164,16 +180,11 @@ pub async fn activity(
     // Days since 1970 => (read, listened).
     let mut all: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
     for (table, read) in [("reading_sessions", true), ("listening_sessions", false)] {
-        let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT (s.started_at + ?) / 86400, SUM(s.seconds) FROM {table} s
-             JOIN items i ON i.id = s.item_id
-             WHERE s.user_id = ? AND {} GROUP BY 1",
-            access.kept_item_cond("i")
-        )))
-        .bind(shift)
-        .bind(access.user_id)
-        .fetch_all(db.pool())
-        .await?;
+        let rows: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(days_sql(access, table)))
+            .bind(shift)
+            .bind(access.user_id)
+            .fetch_all(db.pool())
+            .await?;
         for (day, seconds) in rows {
             let entry = all.entry(day).or_default();
             if read {
@@ -508,4 +519,28 @@ pub(crate) fn unix_of_date(date: &str) -> i64 {
     let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     (era * 146_097 + doe - 719_468) * 86_400
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::plan_tests::{plan, viewers};
+
+    /// A chunk a minute for years: the statistics read them from an index that has all they need.
+    #[tokio::test]
+    async fn the_time_spent_is_added_up_in_an_index() {
+        let db = Db::open_in_memory().await.unwrap();
+        for access in viewers() {
+            for (table, index) in [
+                ("reading_sessions", "reading_times"),
+                ("listening_sessions", "listening_times"),
+            ] {
+                for sql in [seconds_sql(&access, table), days_sql(&access, table)] {
+                    let steps = plan(&db, &sql).await;
+                    let wanted = format!("SEARCH s USING COVERING INDEX {index} (user_id=?");
+                    assert!(steps[0].what.starts_with(&wanted), "{steps:#?}\n{sql}");
+                }
+            }
+        }
+    }
 }

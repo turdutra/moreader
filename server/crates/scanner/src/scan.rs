@@ -15,6 +15,7 @@ use crate::model::*;
 use crate::pdf;
 use crate::util::{catch_panic, natural_cmp, push_unique_identifier};
 use domain::MediaKind;
+use domain::repeated::Content;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -150,18 +151,16 @@ pub fn read_cover(kind: MediaKind, path: &Path) -> Result<Option<CoverImage>, St
         MediaKind::Epub => epub::read(path).map(|i| i.cover),
         MediaKind::Mobi => mobi::read(path).map(|i| i.cover),
         MediaKind::Fb2 => fb2::read(path).map(|i| i.cover),
-        MediaKind::Comic => catch_panic("comic parser", || {
-            comic::read_archive(path).map(|r| r.cover)
-        }),
+        MediaKind::Comic => catch_panic("comic parser", || comic::read_archive_cover(path)),
         MediaKind::Audio => audio::read_cover(path),
         MediaKind::Pdf => Ok(None),
     }
 }
 
-/// Keep where a cover is and drop its bytes.
-fn reference(image: Option<CoverImage>, path: &Path, kind: MediaKind) -> Option<Cover> {
-    image.map(|i| Cover {
-        mime: i.mime,
+/// Keep where a cover of this MIME type is.
+fn reference(mime: Option<String>, path: &Path, kind: MediaKind) -> Option<Cover> {
+    mime.map(|mime| Cover {
+        mime,
         source: CoverSource::Embedded {
             path: path.to_path_buf(),
             kind,
@@ -228,7 +227,10 @@ struct Look {
 
 /// What a parser made of one book file.
 struct Extracted {
-    read: Result<(Metadata, Option<CoverImage>), String>,
+    /// The metadata, and the MIME type of the cover if there is one. Its bytes are not kept.
+    read: Result<(Metadata, Option<String>), String>,
+    /// [`ScannedItem::page_marks`]
+    page_marks: Option<Vec<(u32, Content)>>,
     drm: bool,
     too_large: bool,
     /// A comic's `ComicInfo.xml` could not be read.
@@ -246,13 +248,15 @@ fn parse_book(
 ) -> Extracted {
     let mut out = Extracted {
         read: Ok((Metadata::default(), None)),
+        page_marks: None,
         drm: false,
         too_large: false,
         info_error: None,
         not_comic: false,
     };
+    let mime = |cover: Option<CoverImage>| cover.map(|c| c.mime);
     out.read = match kind {
-        MediaKind::Epub => epub::read(path).map(|i| (i.metadata, i.cover)),
+        MediaKind::Epub => epub::read(path).map(|i| (i.metadata, mime(i.cover))),
         MediaKind::Pdf => match pdf::read_with(path, pdf_max_bytes) {
             Ok(metadata) => Ok((metadata, None)),
             Err(e) => {
@@ -262,12 +266,13 @@ fn parse_book(
         },
         MediaKind::Mobi => mobi::read(path).map(|i| {
             out.drm = i.drm;
-            (i.metadata, i.cover)
+            (i.metadata, mime(i.cover))
         }),
-        MediaKind::Fb2 => fb2::read(path).map(|i| (i.metadata, i.cover)),
+        MediaKind::Fb2 => fb2::read(path).map(|i| (i.metadata, mime(i.cover))),
         MediaKind::Comic => catch_panic("comic parser", || comic::read_archive(path))
             .map(|read| {
                 out.info_error = read.info_error;
+                out.page_marks = Some(read.marks);
                 let metadata = comic_name.map_or_else(Metadata::default, |ctx| {
                     comic::metadata(read.info.as_ref(), ctx, Some(read.page_count))
                 });
@@ -653,9 +658,8 @@ impl Scanner<'_> {
         self.report.files_parsed += 1;
         let parsed = self.parse(path, move || {
             let mut out = parse_book(kind, &parse_path, name.as_ref(), pdf_max);
-            // Only where the cover is leaves this thread.
             let cover = match &mut out.read {
-                Ok((_, image)) => reference(image.take(), &parse_path, kind),
+                Ok((_, mime)) => reference(mime.take(), &parse_path, kind),
                 Err(_) => None,
             };
             (out, cover)
@@ -669,6 +673,7 @@ impl Scanner<'_> {
             metadata: Metadata::default(),
             clues,
             cover: None,
+            page_marks: None,
             companion: Companion::default(),
             needs_review: false,
             review_reasons: Vec::new(),
@@ -678,6 +683,7 @@ impl Scanner<'_> {
             Err(message) => (
                 Extracted {
                     read: Err(message),
+                    page_marks: None,
                     drm: false,
                     too_large: false,
                     info_error: None,
@@ -704,6 +710,7 @@ impl Scanner<'_> {
             Ok((metadata, _)) => {
                 item.metadata = metadata;
                 item.cover = cover;
+                item.page_marks = extracted.page_marks;
             }
             Err(e) if extracted.not_comic => {
                 // A zip, rar, 7z or tar that is not a comic: leave it alone.
@@ -859,6 +866,8 @@ impl Scanner<'_> {
             metadata: comic::metadata(info.as_ref(), &ctx, page_count),
             clues,
             cover,
+            // Loose images have no checksums.
+            page_marks: Some(Vec::new()),
             companion: Companion::default(),
             needs_review: false,
             review_reasons: Vec::new(),
@@ -894,7 +903,8 @@ impl Scanner<'_> {
         self.report.files_parsed += 1;
         let parsed = self.parse(&look.path, move || {
             audio::read_with(&path, with_cover).map(|mut info| {
-                let cover = reference(info.cover.take(), &path, MediaKind::Audio);
+                let cover = info.cover.take().map(|c| c.mime);
+                let cover = reference(cover, &path, MediaKind::Audio);
                 (info, cover)
             })
         })?;
@@ -1039,7 +1049,8 @@ impl Scanner<'_> {
             Some(_) => {
                 let path = first.path.clone();
                 let looked = self.parse(&first.path, move || {
-                    audio::read_cover(&path).map(|image| reference(image, &path, MediaKind::Audio))
+                    audio::read_cover(&path)
+                        .map(|image| reference(image.map(|i| i.mime), &path, MediaKind::Audio))
                 });
                 match looked.map(|l| l.and_then(|r| r)) {
                     Some(Ok(cover)) => cover,
@@ -1080,6 +1091,7 @@ impl Scanner<'_> {
             metadata,
             clues,
             cover,
+            page_marks: None,
             companion: Companion::default(),
             needs_review: !review_reasons.is_empty(),
             review_reasons,

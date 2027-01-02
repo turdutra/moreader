@@ -116,23 +116,41 @@ pub(crate) async fn get(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     crate::access::require_work(&state, &user.access, work_id).await?;
+    let pairs = pairs(&state, &user.access, work_id, query.item).await?;
+    // The sentences of a pair where there are some, else the chapters of the first pair that can be
+    // matched.
+    for &(ebook, audio) in &pairs {
+        let Some(aligned) = crate::alignment::in_use(&state, ebook, audio).await? else {
+            continue;
+        };
+        // Asked at every opening of the book, and thousands of anchors long: what the caller has
+        // is recognised before they are read.
+        let etag = aligned.etag("map");
+        if matches_etag(&headers, &etag) {
+            return Ok(unchanged(&etag));
+        }
+        let Some(map) = aligned.in_step(&state).await? else {
+            continue;
+        };
+        return json(written(&map)?, &etag);
+    }
+    for (ebook, audio) in pairs {
+        let Some(map) = of_pair(&state, ebook, audio).await? else {
+            continue;
+        };
+        let body = written(&map)?;
+        let hash = Sha256::digest(&body);
+        let etag = format!(
+            "\"{:016x}\"",
+            u64::from_be_bytes(hash[..8].try_into().map_err(ApiError::internal)?)
+        );
+        if matches_etag(&headers, &etag) {
+            return Ok(unchanged(&etag));
+        }
+        return json(body, &etag);
+    }
     // Most books have no audiobook: that is an answer, not an error.
-    let Some(found) = find(&state, &user.access, work_id, query.item).await? else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    };
-    let body = serde_json::to_vec(&found).map_err(ApiError::internal)?;
-    let hash = Sha256::digest(&body);
-    let etag = format!(
-        "\"{:016x}\"",
-        u64::from_be_bytes(hash[..8].try_into().map_err(ApiError::internal)?)
-    );
-    let mut response = if matches_etag(&headers, &etag) {
-        StatusCode::NOT_MODIFIED.into_response()
-    } else {
-        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
-    };
-    cache_headers(&mut response, &etag);
-    Ok(response)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// A sentence of the ebook and when it is said.
@@ -203,20 +221,32 @@ pub(crate) async fn sentences(
             continue;
         };
         // The text is read from the book, so what the caller has is recognised before that.
-        let etag = aligned.etag(query.chapter);
-        let mut response = if matches_etag(&headers, &etag) {
-            StatusCode::NOT_MODIFIED.into_response()
-        } else {
-            let Some(found) = aligned.sentences(&state, query.chapter).await? else {
-                continue;
-            };
-            let body = serde_json::to_vec(&found).map_err(ApiError::internal)?;
-            ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+        let etag = aligned.etag(&format!("sentences {:?}", query.chapter));
+        if matches_etag(&headers, &etag) {
+            return Ok(unchanged(&etag));
+        }
+        let Some(found) = aligned.sentences(&state, query.chapter).await? else {
+            continue;
         };
-        cache_headers(&mut response, &etag);
-        return Ok(response);
+        return json(written(&found)?, &etag);
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+fn written(answer: &impl Serialize) -> Result<Vec<u8>, ApiError> {
+    serde_json::to_vec(answer).map_err(ApiError::internal)
+}
+
+fn json(body: Vec<u8>, etag: &str) -> Result<Response, ApiError> {
+    let mut response = ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+    cache_headers(&mut response, etag);
+    Ok(response)
+}
+
+fn unchanged(etag: &str) -> Response {
+    let mut response = StatusCode::NOT_MODIFIED.into_response();
+    cache_headers(&mut response, etag);
+    response
 }
 
 fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
@@ -229,9 +259,11 @@ fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
         })
 }
 
+/// The `ETag` is sent as a weak one, or the answer would be taken for a file and not be compressed
+/// (`webui::with_compression`).
 fn cache_headers(response: &mut Response, etag: &str) {
     let headers = response.headers_mut();
-    if let Ok(value) = HeaderValue::from_str(etag) {
+    if let Ok(value) = HeaderValue::from_str(&format!("W/{etag}")) {
         headers.insert(header::ETAG, value);
     }
     headers.insert(
@@ -266,28 +298,6 @@ async fn pairs(
         }
     }
     Ok(out)
-}
-
-/// The sentences of a pair where there are some, else the chapters of the first pair that can be
-/// matched.
-async fn find(
-    state: &AppState,
-    access: &Access,
-    work_id: i64,
-    wanted: Option<i64>,
-) -> Result<Option<InStep>, ApiError> {
-    let pairs = pairs(state, access, work_id, wanted).await?;
-    for &(ebook, audio) in &pairs {
-        if let Some(aligned) = crate::alignment::in_use(state, ebook, audio).await? {
-            return Ok(Some(aligned.in_step()));
-        }
-    }
-    for (ebook, audio) in pairs {
-        if let Some(found) = of_pair(state, ebook, audio).await? {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
 }
 
 /// The map of one pair, from the table or made now. The caller has checked that the user may see

@@ -451,7 +451,7 @@ async fn a_book_is_aligned_and_followed() {
             assert!(
                 anchors.iter().any(|a| a[0] == anchor[0]
                     && a[1].as_f64() == Some(anchor[1])
-                    && (a[2].as_f64().unwrap() - progression).abs() < 1e-9),
+                    && (a[2].as_f64().unwrap() - progression).abs() < 1e-6),
                 "{anchors:?}"
             );
             n += 1;
@@ -473,6 +473,35 @@ async fn a_book_is_aligned_and_followed() {
         )
         .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+
+    // Both are long and are asked for at every opening: their tags are weak, so that they are
+    // compressed (`webui::with_compression`), and who has them is told so without reading them.
+    let tag = map.headers["etag"].to_str().unwrap().to_owned();
+    assert!(
+        tag.starts_with("W/") && etag.starts_with("W/"),
+        "{tag} {etag}"
+    );
+    let kept: String = sqlx::query_scalar("SELECT map_json FROM alignments")
+        .fetch_one(w.app.db().pool())
+        .await
+        .unwrap();
+    let set_map = async |json: &str| {
+        sqlx::query("UPDATE alignments SET map_json = ?")
+            .bind(json)
+            .execute(w.app.db().pool())
+            .await
+            .unwrap();
+    };
+    set_map("{}").await;
+    for (rest, tag) in [("in-step", &tag), ("in-step/sentences", &etag)] {
+        let request = Req::get(&w.uri(rest)).bearer(&w.user);
+        let r = w.app.send(request.header("if-none-match", tag)).await;
+        assert_eq!(r.status, StatusCode::NOT_MODIFIED, "{rest}");
+        assert_eq!(r.headers["etag"].to_str().unwrap(), tag);
+        let unreadable = w.get(rest).await.status;
+        assert_eq!(unreadable, StatusCode::INTERNAL_SERVER_ERROR, "{rest}");
+    }
+    set_map(&kept).await;
 
     // A changed file: the chapters serve again, and the admin is told why.
     sqlx::query("UPDATE item_files SET fingerprint = 'other' WHERE item_id = ?")
