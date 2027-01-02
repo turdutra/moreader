@@ -27,7 +27,8 @@ fn json_ids(ids: &[i64]) -> String {
 
 // --- the noted pages -----------------------------------------------------------------------------
 
-/// The live comic items after `after` whose marks are not those of their file, with that file.
+/// The live comic items after `after` whose marks are not those of their file, with that file. Not
+/// the files that scans leave closed because they stopped the server or never ended (ADR 0017).
 pub async fn unread(db: &Db, after: i64, limit: i64) -> Result<Vec<(i64, i64)>> {
     Ok(sqlx::query_as(
         "SELECT i.id, f.id FROM items i
@@ -35,6 +36,8 @@ pub async fn unread(db: &Db, after: i64, limit: i64) -> Result<Vec<(i64, i64)>> 
          LEFT JOIN page_mark_reads r ON r.item_id = i.id
          WHERE i.id > ? AND i.kind = 'comic' AND i.trashed_at IS NULL
            AND r.fingerprint IS NOT f.fingerprint
+           AND NOT EXISTS (SELECT 1 FROM scan_quarantine q WHERE q.library_id = f.library_id
+                           AND q.path = CAST(f.path AS BLOB))
          GROUP BY i.id ORDER BY i.id LIMIT ?",
     )
     .bind(after)

@@ -15,7 +15,7 @@ use db::in_step::StoredMap;
 use db::{ItemKind, access::Access, in_step, items, libraries};
 use domain::in_step::{Audio, Map, Text, TocEntry, pair};
 use domain::xpointer::Chapter;
-use scanner::epubchapter::EpubZip;
+use scanner::epubchapter::{EpubZip, Spine, TocLink};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
@@ -34,6 +34,12 @@ pub(crate) const TRIED: usize = 3;
 pub(crate) const MAX_FILES: usize = 3_000;
 pub(crate) const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TIME: Duration = Duration::from_secs(20);
+/// A book that took longer is tried again after this long: the disk may have been busy.
+const SLOW_AGAIN_SECS: i64 = 3600;
+
+/// Reading the files took longer than [`MAX_TIME`], which says nothing about the book.
+#[derive(Debug, PartialEq)]
+struct TooSlow;
 
 /// The words of a place, from a moment on.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -324,7 +330,16 @@ pub(crate) async fn of_pair(
             r.ebook_fingerprint == ebook_fingerprint && r.audio_fingerprint == heard.fingerprint
         })
     };
-    let mut row = stored(in_step::get(&state.db, ebook, audio).await?);
+    let too_slow = format!("{ebook_fingerprint}:slow");
+    let found = in_step::get(&state.db, ebook, audio).await?;
+    if found.as_ref().is_some_and(|r| {
+        r.ebook_fingerprint == too_slow
+            && r.audio_fingerprint == heard.fingerprint
+            && (0..SLOW_AGAIN_SECS).contains(&(unix_now() - r.made_at))
+    }) {
+        return Ok(None);
+    }
+    let mut row = stored(found);
     if row.is_none() {
         let Some(library) = libraries::get(&state.db, file.library_id).await? else {
             return Ok(None);
@@ -348,23 +363,44 @@ pub(crate) async fn of_pair(
             let chapters = heard.audio;
             let made = tokio::task::spawn_blocking(move || {
                 let opened = open_in_root_blocking(Path::new(&root), &path).ok()?;
-                Some(read_book(opened).and_then(|text| {
-                    let tagged = tracks.and_then(|(root, paths)| {
-                        let titles = track_titles(Path::new(&root), &paths)?;
-                        let mut audio = chapters.clone();
-                        for (chapter, title) in audio.chapters.iter_mut().zip(titles) {
-                            chapter.0 = title;
-                        }
-                        pair(&text, &audio)
-                    });
-                    tagged.or_else(|| pair(&text, &chapters))
-                }))
+                let text = match read_book(opened, MAX_TIME) {
+                    Ok(Some(text)) => text,
+                    Ok(None) => return Some(Ok(None)),
+                    Err(slow) => return Some(Err(slow)),
+                };
+                let titles = match tracks {
+                    Some((root, paths)) => track_titles(Path::new(&root), &paths, MAX_TIME),
+                    None => Ok(None),
+                };
+                let slow = titles.is_err();
+                let tagged = titles.ok().flatten().and_then(|titles| {
+                    let mut audio = chapters.clone();
+                    for (chapter, title) in audio.chapters.iter_mut().zip(titles) {
+                        chapter.0 = title;
+                    }
+                    pair(&text, &audio)
+                });
+                let map = tagged.or_else(|| pair(&text, &chapters));
+                Some(if map.is_none() && slow {
+                    Err(TooSlow)
+                } else {
+                    Ok(map)
+                })
             })
             .await;
+            let mut ebook_fingerprint = ebook_fingerprint.clone();
             let map = match made {
                 // A file that cannot be opened now may open later: nothing is noted.
                 Ok(None) => return Ok(None),
-                Ok(Some(map)) => map,
+                Ok(Some(Ok(map))) => map,
+                Ok(Some(Err(TooSlow))) => {
+                    tracing::info!(
+                        ebook,
+                        "pairing a book with its audiobook took too long: later"
+                    );
+                    ebook_fingerprint = too_slow;
+                    None
+                }
                 // A panic over a hostile file: no map of this file.
                 Err(e) => {
                     tracing::warn!(ebook, error = %e, "cannot pair a book with its audiobook");
@@ -376,13 +412,16 @@ pub(crate) async fn of_pair(
                 .transpose()
                 .map_err(ApiError::internal)?;
             let new = StoredMap {
-                ebook_fingerprint: ebook_fingerprint.clone(),
+                ebook_fingerprint,
                 audio_fingerprint: heard.fingerprint.clone(),
                 level: LEVEL,
                 map_json,
                 made_at: unix_now(),
             };
-            in_step::put(&state.db, ebook, audio, &new).await?;
+            // The answer does not depend on its being kept (a full disk, a book that just went).
+            if let Err(e) = in_step::put(&state.db, ebook, audio, &new).await {
+                crate::state::not_noted(&e);
+            }
             row = Some(new);
         }
     }
@@ -479,22 +518,30 @@ pub(crate) async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard
 
 /// The title tag of every file, when each has one and they tell the files apart. LibriVox names
 /// its files by their number alone, and says in the tag which chapters they hold.
-fn track_titles(root: &Path, paths: &[String]) -> Option<Vec<String>> {
+fn track_titles(
+    root: &Path,
+    paths: &[String],
+    limit: Duration,
+) -> Result<Option<Vec<String>>, TooSlow> {
     let started = Instant::now();
-    let titles = paths
-        .iter()
-        .map(|path| {
-            if started.elapsed() > MAX_TIME {
-                return None;
-            }
-            // The check that the file is inside the library.
-            open_in_root_blocking(root, path).ok()?;
-            let info = scanner::audio::read_with(&root.join(path), false).ok()?;
-            info.track_title.filter(|t| !t.trim().is_empty())
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let title = |path: &String| {
+        // The check that the file is inside the library.
+        open_in_root_blocking(root, path).ok()?;
+        let info = scanner::audio::read_with(&root.join(path), false).ok()?;
+        info.track_title.filter(|t| !t.trim().is_empty())
+    };
+    let mut titles = Vec::with_capacity(paths.len());
+    for path in paths {
+        if started.elapsed() > limit {
+            return Err(TooSlow);
+        }
+        let Some(title) = title(path) else {
+            return Ok(None);
+        };
+        titles.push(title);
+    }
     let different: HashSet<&String> = titles.iter().collect();
-    (different.len() * 2 > titles.len()).then_some(titles)
+    Ok((different.len() * 2 > titles.len()).then_some(titles))
 }
 
 /// The characters of a document that is not well-formed XHTML: what is outside its tags.
@@ -520,30 +567,16 @@ fn rough_length(markup: &str) -> usize {
 
 /// The files of the spine with the length of their text, and the contents with their places.
 /// `None` for what is no EPUB, has no contents or is beyond the bounds.
-fn read_book(file: File) -> Option<Text> {
-    // A file that is no zip is found out at its first bytes, before the directory is sought.
-    let mut reader = BufReader::new(file.try_clone().ok()?);
-    let mut magic = [0; 2];
-    reader.read_exact(&mut magic).ok()?;
-    if magic != *b"PK" {
-        return None;
-    }
+fn read_book(file: File, limit: Duration) -> Result<Option<Text>, TooSlow> {
     let started = Instant::now();
-    let mut zip = EpubZip::open(file)?;
-    let spine = zip.spine()?;
-    let size: u64 = spine.items.iter().map(|i| i.size).sum();
-    if spine.items.len() > MAX_FILES || size > MAX_TEXT_BYTES {
-        return None;
-    }
-    let contents = zip.contents(&spine);
-    if contents.is_empty() {
-        return None;
-    }
+    let Some((mut zip, spine, contents)) = open_book(file) else {
+        return Ok(None);
+    };
     let mut text = Text::default();
     let mut offsets = vec![0; contents.len()];
     for (index, item) in spine.items.iter().enumerate() {
-        if started.elapsed() > MAX_TIME {
-            return None;
+        if started.elapsed() > limit {
+            return Err(TooSlow);
         }
         text.hrefs.push(item.path.clone());
         let markup = (item.linear && item.markup)
@@ -563,8 +596,8 @@ fn read_book(file: File) -> Option<Text> {
                 && let Some(id) = &entry.fragment
             {
                 // Thousands of entries into one long file: each is looked for from its start.
-                if started.elapsed() > MAX_TIME {
-                    return None;
+                if started.elapsed() > limit {
+                    return Err(TooSlow);
                 }
                 *offset = chapter.offset_of_id(id).unwrap_or(0);
             }
@@ -584,5 +617,62 @@ fn read_book(file: File) -> Option<Text> {
             depth: entry.depth,
         })
         .collect();
-    Some(text)
+    Ok(Some(text))
+}
+
+fn open_book(file: File) -> Option<(EpubZip, Spine, Vec<TocLink>)> {
+    // A file that is no zip is found out at its first bytes, before the directory is sought.
+    let mut reader = BufReader::new(file.try_clone().ok()?);
+    let mut magic = [0; 2];
+    reader.read_exact(&mut magic).ok()?;
+    if magic != *b"PK" {
+        return None;
+    }
+    let mut zip = EpubZip::open(file)?;
+    let spine = zip.spine()?;
+    let size: u64 = spine.items.iter().map(|i| i.size).sum();
+    if spine.items.len() > MAX_FILES || size > MAX_TEXT_BYTES {
+        return None;
+    }
+    let contents = zip.contents(&spine);
+    (!contents.is_empty()).then_some((zip, spine, contents))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Running out of time says nothing about the book, unlike a file that is no book.
+    #[test]
+    fn too_slow_is_not_the_same_as_no_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.epub");
+        let container =
+            b"<container><rootfiles><rootfile full-path=\"c.opf\"/></rootfiles></container>";
+        let package = b"<package><manifest>\
+            <item id=\"a\" href=\"a.xhtml\" media-type=\"application/xhtml+xml\"/>\
+            <item id=\"n\" href=\"n.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\
+            </manifest><spine><itemref idref=\"a\"/></spine></package>";
+        let nav = b"<html xmlns:epub=\"e\"><body><nav epub:type=\"toc\"><ol>\
+            <li><a href=\"a.xhtml\">One</a></li></ol></nav></body></html>";
+        scanner::testutil::write_zip(
+            &path,
+            &[
+                ("META-INF/container.xml", container),
+                ("c.opf", package),
+                ("n.xhtml", nav),
+                ("a.xhtml", b"<html><body><p>Words.</p></body></html>"),
+            ],
+        );
+        let read = |limit| read_book(File::open(&path).unwrap(), limit).map(|t| t.is_some());
+        assert_eq!(read(MAX_TIME), Ok(true));
+        assert_eq!(read(Duration::ZERO), Err(TooSlow));
+        std::fs::write(&path, b"no book").unwrap();
+        assert_eq!(read(Duration::ZERO), Ok(false));
+
+        let tracks = [String::from("b.epub")];
+        let titles = |limit| track_titles(dir.path(), &tracks, limit);
+        assert_eq!(titles(MAX_TIME), Ok(None));
+        assert_eq!(titles(Duration::ZERO), Err(TooSlow));
+    }
 }

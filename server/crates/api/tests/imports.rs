@@ -520,3 +520,58 @@ async fn one_import_at_a_time_and_not_too_often() {
     }
     assert_eq!(last.error_code(), "rate_limited", "{:?}", last.json);
 }
+
+/// An admin merges duplicates: what the import put on a shelf is then on the shelf under the book that
+/// stays, and still goes with the import. What its user had there before stays.
+#[tokio::test]
+async fn undo_reaches_shelves_after_books_were_merged() {
+    let lib = Library::new().await;
+    let mut lines = Vec::new();
+    for title in ["Gone", "Twice"] {
+        book(&lib, title, "Ann Author", None).await;
+        lines.push(line(title, "Ann Author", "", 0, "", "sea", "to-read", ""));
+    }
+    let id = import(&lib, &file(&lines), "").await["id"]
+        .as_i64()
+        .unwrap();
+    let stays = book(&lib, "Gone (another copy)", "Ann Author", None).await;
+    let work = async |title: &str| -> i64 {
+        sqlx::query_scalar("SELECT id FROM works WHERE title = ?")
+            .bind(title)
+            .fetch_one(lib.app.db().pool())
+            .await
+            .unwrap()
+    };
+    // Put on the same shelf by hand.
+    let by_hand = book(&lib, "By hand", "Ann Author", None).await;
+    let shelf: i64 = sqlx::query_scalar("SELECT id FROM collections WHERE name = 'sea'")
+        .fetch_one(lib.app.db().pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO collection_works (collection_id, work_id, position) VALUES (?, ?, 9)")
+        .bind(shelf)
+        .bind(by_hand)
+        .execute(lib.app.db().pool())
+        .await
+        .unwrap();
+    let later = 4_000_000_000;
+    for (into, from) in [(stays, work("Gone").await), (by_hand, work("Twice").await)] {
+        db::edit::merge_works(lib.app.db(), into, &[from], later)
+            .await
+            .unwrap();
+    }
+    let r = lib
+        .app
+        .send(Req::delete(&format!("/api/v1/me/imports/{id}")).bearer(&lib.user))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert_eq!(r.json["shelved"], 1);
+    let left: Vec<i64> = sqlx::query_scalar(
+        "SELECT work_id FROM collection_works WHERE collection_id = ? AND deleted_at IS NULL",
+    )
+    .bind(shelf)
+    .fetch_all(lib.app.db().pool())
+    .await
+    .unwrap();
+    assert_eq!(left, [by_hand]);
+}

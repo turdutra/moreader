@@ -503,10 +503,14 @@ pub fn half_stars(text: &str) -> Option<u8> {
 pub fn plain_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
+    // No tag ends after this. Without it every `<` of a long text that closes none looks through all
+    // that follows.
+    let last_end = html.rfind('>').unwrap_or(0);
     while let Some(at) = rest.find(['<', '&']) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        if let Some((tag, after)) = tag(rest) {
+        let may_close = html.len() - rest.len() < last_end;
+        if let Some((tag, after)) = may_close.then(|| tag(rest)).flatten() {
             match tag.as_str() {
                 "br" => out.push('\n'),
                 "/p" | "/div" | "/li" | "/blockquote" => out.push_str("\n\n"),
@@ -713,6 +717,14 @@ mod tests {
 
     fn goodreads_row(line: &str) -> Book {
         books(&format!("{GOODREADS}\n{line}\n")).remove(0)
+    }
+
+    #[test]
+    fn a_text_of_tags_that_never_end_is_read_at_once() {
+        let started = std::time::Instant::now();
+        let text = format!("<b>Good</b> {}", "<a".repeat(1_000_000));
+        assert!(plain_text(&text).starts_with("Good <a<a"));
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 
     #[test]

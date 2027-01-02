@@ -601,7 +601,12 @@ async fn list_pages(state: &AppState, file: &ItemFile) -> Result<PagesResponse, 
     // Noted here as well as by the background pass, which has not reached every comic yet.
     if !db::repeated::is_read(&state.db, file.item_id, &file.fingerprint).await? {
         let marks = noted(pages.iter().map(|(_, content)| *content));
-        db::repeated::store(&state.db, file.item_id, &file.fingerprint, &marks).await?;
+        // The comic opens also when that cannot be stored now (a full disk, a long write of somebody else).
+        if let Err(e) =
+            db::repeated::store(&state.db, file.item_id, &file.fingerprint, &marks).await
+        {
+            crate::state::not_noted(&e);
+        }
     }
     // Before what is hidden: a change in between is then asked for once more, never missed.
     let hidden_revision = db::repeated::revision(&state.db).await?;

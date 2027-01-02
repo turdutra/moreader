@@ -409,15 +409,15 @@ impl AppState {
     }
 }
 
-/// Say that a time of last use could not be stored. Once a minute at most: with a full disk that is
-/// every request.
+/// Say that something a request only notes in passing could not be stored. Once a minute at most:
+/// with a full disk that is every request.
 pub(crate) fn not_noted(error: &db::Error) {
     use std::sync::atomic::{AtomicI64, Ordering};
     static SAID: AtomicI64 = AtomicI64::new(0);
     let now = unix_now();
     if (now - SAID.load(Ordering::Relaxed)).abs() >= 60 {
         SAID.store(now, Ordering::Relaxed);
-        tracing::warn!(%error, "cannot note when a session or app password was last used, or a device synced");
+        tracing::warn!(%error, "cannot note when a session or app password was last used, when a device synced, or what was worked out about a book");
     }
 }
 

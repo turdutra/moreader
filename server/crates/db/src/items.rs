@@ -695,6 +695,20 @@ pub async fn set_pages(db: &Db, item_id: i64, pages: i64, now: i64) -> Result<()
     Ok(())
 }
 
+/// The length of an audiobook, when its files changed it.
+pub async fn set_duration(db: &Db, item_id: i64, seconds: f64, now: i64) -> Result<()> {
+    sqlx::query(
+        "UPDATE items SET duration_s = ?1, updated_at = ?2
+         WHERE id = ?3 AND (duration_s IS NULL OR abs(duration_s - ?1) > 0.01)",
+    )
+    .bind(seconds)
+    .bind(now)
+    .bind(item_id)
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
 /// Audiobook chapters of an item as `(title, start in seconds)`, in order (their position is
 /// their index). One transaction; nothing to do for an empty list.
 pub async fn insert_chapters(db: &Db, item_id: i64, chapters: &[(String, f64)]) -> Result<()> {

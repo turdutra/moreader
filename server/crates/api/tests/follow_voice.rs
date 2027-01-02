@@ -749,3 +749,36 @@ async fn nothing_can_be_done_without_a_pair_or_a_language() {
     assert_eq!(r.error_code(), "admin_required");
     assert!(w.library > 0);
 }
+
+/// The work of an hour is not lost to a disk that is full at its end, and the job does not stay
+/// "running" with nobody at it.
+#[tokio::test]
+async fn a_result_that_cannot_be_stored_is_stored_later() {
+    let w = World::new().await;
+    w.install().await;
+    w.answers(&answer(seconds(), &[]));
+    let (reached, go) = (w.script.path().join("at"), w.script.path().join("go"));
+    let worker = w.state.start_alignments(w.aligner(&format!(
+        "touch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n{ANSWERS}",
+        reached.display(),
+        go.display()
+    )));
+    w.start().await;
+    w.until("running").await;
+    while !reached.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let writes = async |pragma: &'static str| {
+        sqlx::query(pragma)
+            .execute(w.app.db().pool())
+            .await
+            .unwrap();
+    };
+    writes("PRAGMA query_only = 1").await;
+    std::fs::write(&go, b"").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(w.status().await["state"], "running");
+    writes("PRAGMA query_only = 0").await;
+    w.until("done").await;
+    worker.abort();
+}

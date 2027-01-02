@@ -29,4 +29,5 @@ workspace = true
 
 [dev-dependencies]
 domain = { version = "0.4.1", path = "../crates/domain" }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite"] }
 tempfile = "3.27.0"

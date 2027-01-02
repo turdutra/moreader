@@ -82,6 +82,13 @@ pub enum Error {
     RootUnavailable { path: String, message: String },
 }
 
+impl Error {
+    /// The database was in use for too long, or nothing can be written: another try later may do.
+    pub fn is_passing(&self) -> bool {
+        matches!(self, Self::Db(e) if e.is_busy() || e.cannot_write())
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// A path that could not be ingested, and why.
@@ -126,6 +133,9 @@ pub struct IngestSummary {
     pub not_read: usize,
     /// Of those, the files and folders left because they changed a moment ago.
     pub still_writing: usize,
+    /// Items that were read and could not be stored now: the database was in use for too long, or
+    /// its disk is full. The next scan reads them again.
+    pub not_stored: usize,
     pub errors: Vec<IngestError>,
 }
 
@@ -576,7 +586,10 @@ pub async fn ingest(
                     &rows,
                 ));
             }
-            Err(e) => s.error(p.rel_path.clone(), e.to_string()),
+            Err(e) => {
+                s.not_stored += usize::from(e.is_busy() || e.cannot_write());
+                s.error(p.rel_path.clone(), e.to_string());
+            }
         }
     }
     db::items::record_stats(db, library.id, &stats, now).await?;
@@ -695,6 +708,13 @@ async fn apply_item(
         && outcomes.iter().any(|o| matches!(o, Outcome::Changed(_)))
     {
         db::items::set_pages(db, item_id, i64::from(pages), now).await?;
+    }
+    // So does the length of an audiobook, also when a file was taken out of its folder: the files of a
+    // book are read together.
+    if p.item.kind == MediaKind::Audio
+        && let Some(duration) = p.item.metadata.duration
+    {
+        db::items::set_duration(db, item_id, duration.as_secs_f64(), now).await?;
     }
     // Chapters follow the files that were read (ADR 0039). That a file has none any more is
     // believed only when one of them changed.

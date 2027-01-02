@@ -18,6 +18,11 @@ const AHEAD_SECS: i64 = 60;
 /// The stored end can be ahead of the clock by [`AHEAD_SECS`]; much more means that the clock was wrong.
 const WRONG_CLOCK_SECS: i64 = 3600;
 
+/// SQL: the highest item and work id there ever was.
+const KNOWN_IDS: &str = "SELECT MAX(COALESCE((SELECT MAX(id) FROM items), 0),
+                                    COALESCE((SELECT MAX(item_id) FROM deleted_items), 0)),
+                                COALESCE((SELECT MAX(id) FROM works), 0)";
+
 /// What the database still knows for sure of a history that was lost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Restored {
@@ -58,7 +63,42 @@ pub struct History {
 
 impl History {
     /// The server starts, and the first time it gives out is `first` or later.
+    ///
+    /// It starts also when nothing can be written (a full disk): a restore is then noticed by this run
+    /// as always, and the next one, which finds the same end, counts this run as part of the gap.
     pub(crate) async fn begin(pool: &SqlitePool, first: i64) -> Result<Self> {
+        match Self::note_start(pool, first).await {
+            Err(e) if e.cannot_write() || e.is_busy() => {
+                tracing::warn!(error = %e, "cannot note that the server started");
+                Self::as_stored(pool, first).await
+            }
+            done => done,
+        }
+    }
+
+    /// What [`Self::note_start`] would store, kept in memory only.
+    async fn as_stored(pool: &SqlitePool, first: i64) -> Result<Self> {
+        let (until,): (i64,) = sqlx::query_as("SELECT synced_until FROM sync_history")
+            .fetch_one(pool)
+            .await?;
+        let mut gaps: Vec<Gap> = sqlx::query_as("SELECT * FROM sync_gaps ORDER BY after_time")
+            .fetch_all(pool)
+            .await?;
+        if first > until + 1 && gaps.iter().all(|g| g.after_time != until) {
+            let (known_item, known_work) = sqlx::query_as(KNOWN_IDS).fetch_one(pool).await?;
+            gaps.push(Gap {
+                after_time: until,
+                before_time: first,
+                known_item,
+                known_work,
+            });
+        }
+        Ok(Self {
+            state: Mutex::new(State { until, gaps }),
+        })
+    }
+
+    async fn note_start(pool: &SqlitePool, first: i64) -> Result<Self> {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let (mut until,): (i64,) = sqlx::query_as("SELECT synced_until FROM sync_history")
             .fetch_one(&mut *tx)
@@ -72,18 +112,18 @@ impl History {
                 .execute(&mut *tx)
                 .await?;
         } else if first > until + 1 {
+            let (item, work): (i64, i64) = sqlx::query_as(KNOWN_IDS).fetch_one(&mut *tx).await?;
             sqlx::query(
                 "INSERT INTO sync_gaps (after_time, before_time, known_item, known_work)
-                 VALUES (?1, ?2,
-                         MAX(COALESCE((SELECT MAX(id) FROM items), 0),
-                             COALESCE((SELECT MAX(item_id) FROM deleted_items), 0)),
-                         COALESCE((SELECT MAX(id) FROM works), 0))
+                 VALUES (?, ?, ?, ?)
                  -- Started again before anybody synced. Books found by the run in between have ids
                  -- that a lost history may have given to others.
                  ON CONFLICT (after_time) DO UPDATE SET before_time = excluded.before_time",
             )
             .bind(until)
             .bind(first)
+            .bind(item)
+            .bind(work)
             .execute(&mut *tx)
             .await?;
         }
@@ -196,6 +236,24 @@ mod tests {
 
     fn lost(db: &Db, since: i64) -> bool {
         db.history().lost(since).is_some()
+    }
+
+    /// The server starts with a full disk, notices a restore, and the next start makes up for it.
+    #[tokio::test]
+    async fn a_start_that_cannot_be_written_is_a_start() {
+        let db = database(10_000).await;
+        add_work(&db).await;
+        let writes = async |pragma: &'static str| {
+            sqlx::query(pragma).execute(db.pool()).await.unwrap();
+        };
+        writes("PRAGMA query_only = 1").await;
+        let run = start(&db, 50_000).await;
+        let restored = run.history().lost(30_000).unwrap();
+        assert_eq!((restored.known_until, restored.known_work), (9_940, 1));
+        assert!(!lost(&run, 9_999) && !lost(&run, 50_000));
+        writes("PRAGMA query_only = 0").await;
+        let next = start(&db, 90_000).await;
+        assert!(lost(&next, 30_000) && lost(&next, 60_000) && !lost(&next, 90_000));
     }
 
     #[tokio::test]

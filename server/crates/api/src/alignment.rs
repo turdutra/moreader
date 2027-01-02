@@ -60,6 +60,8 @@ const MAX_LINE: usize = 1024;
 /// The shortest and longest a job may take; between them, as long as the audiobook plays.
 const MIN_TIME: Duration = Duration::from_secs(30 * 60);
 const MAX_TIME: Duration = Duration::from_secs(12 * 3600);
+/// The longest wait before the end of a job is stored once more, when that failed.
+const STORE_AGAIN: Duration = Duration::from_secs(5 * 60);
 /// A silence this long ends a run of sentences.
 const PAUSE: f64 = 5.0;
 
@@ -183,22 +185,35 @@ impl AppState {
         };
         let folder = self.config_dir().join(DIR).join(job.run.to_string());
         tokio::fs::remove_dir_all(folder).await.ok();
-        *self.alignments.lock() = None;
-        let stored = if self.alignments.shutdown.is_cancelled() {
-            alignments::put_back(&self.db, job.run).await
-        } else if cancel.is_cancelled() || !wanted {
-            // Stopped by the admin: the row is gone.
-            Ok(())
-        } else {
-            let outcome = outcome.unwrap_or_else(|message| {
+        let outcome = outcome.unwrap_or_else(|message| {
+            if !cancel.is_cancelled() && wanted {
                 tracing::warn!(ebook = job.ebook_item_id, %message, "an alignment failed");
-                Outcome::Failed(message)
-            });
-            alignments::finish(&self.db, job.run, &outcome, unix_now()).await
-        };
-        if let Err(error) = stored {
-            tracing::warn!(%error, "cannot store the end of an alignment");
+            }
+            Outcome::Failed(message)
+        });
+        // Until it is stored: a row that stays "running" keeps the book from being aligned again until
+        // the server is started anew, and an hour of work would be lost to a disk that was full.
+        let mut wait = Duration::from_secs(1);
+        loop {
+            let stopping = self.alignments.shutdown.is_cancelled();
+            let stored = if stopping {
+                alignments::put_back(&self.db, job.run).await
+            } else if cancel.is_cancelled() || !wanted {
+                // Stopped by the admin: the row is gone.
+                Ok(())
+            } else {
+                alignments::finish(&self.db, job.run, &outcome, unix_now()).await
+            };
+            let Err(error) = stored else { break };
+            if stopping {
+                tracing::warn!(%error, "cannot put an alignment back in the queue");
+                break;
+            }
+            tracing::warn!(%error, again_in_seconds = wait.as_secs(), "cannot store the end of an alignment");
+            cancel.run_until_cancelled(tokio::time::sleep(wait)).await;
+            wait = (wait * 2).min(STORE_AGAIN);
         }
+        *self.alignments.lock() = None;
     }
 
     async fn align(
