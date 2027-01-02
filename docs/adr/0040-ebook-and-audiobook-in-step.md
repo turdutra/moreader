@@ -64,3 +64,33 @@ First level 1 in server, web and app. At the same time the trial of the aligner.
 - EPUBs with audio inside (media overlays) as a result: a second copy of the audio, and a file in the library.
 - A second container for the aligner (the plan of 2027-01-01): the owner wants one.
 - Estimating over the whole book without chapters: an introduction or credits move everything by minutes.
+
+## Level 1 as built (2027-01-02)
+What the decision left open, settled while building:
+
+**The map.** `anchors` holds the start and end of every paired chapter, and every file boundary inside one (as the end of one file and the
+start of the next, at the moment the share of letters gives). So two anchors next to each other are in one file, or nothing is read between
+them, and a client needs no lengths. `titles: [{seconds, title}]` gives the words of a place, so that an offer needs nothing else, offline too.
+`?item=` asks for the pair with that item: the one being opened counts as used.
+
+**The pairing.** Numbers in digits, Roman numerals and words (English, Portuguese), "Part", "Letter", prologue, epilogue, and the words of the
+name, weighed against the letters per second of each pair, in order (dynamic programming). One audio chapter may hold several of the text when
+its title names them ("Chapters 1-3", "Capítulos I a V", "01 … - 02 …"); "Chapter 24, Part 1" and "Part 2" are one. A multi-file audiobook
+without a chapter list is read a chapter a file, by the file names, as the players show it. The contents are taken with and without their
+sections, and the map that covers most wins. Project Gutenberg's licence (`id="pg-footer"`) is not counted as the book.
+
+**Steady** means: the middle pace of the pairs is 8 to 24 letters a second (people read aloud at 10 to 19; an abridged recording against the
+whole text is far above), a pair reading more than 1.4 times faster or slower than that is dropped (2 times under three minutes, where a
+heading weighs), and at most one pair in seven may be dropped. Audio cut into equal pieces (four in five within 1 %) has no chapters.
+
+**No map** therefore also for: a recording whose chapter timings are wrong, contents with names alone against audio with numbers alone
+(Machado de Assis' *Dom Casmurro* as Project Gutenberg has it), an audiobook in a few large parts, and languages written without spaces,
+whose letters per second fall outside the range. Nothing is made of a book whose files pass 64 MB of markup or that takes more than 20 s.
+
+**Somewhere else** means more than 2 % of the paired audio or the length of the chapter the reader is in, whichever is less, and in any case
+more than 120 s (about a page). Finished is 99 % in either format. "Declined" is kept on the device it was said on (the browser; the app's
+Room cache), and holds until the other place is 60 s away from where it was.
+
+**Android.** The maps are rows of the existing `journal_cache` table (no new Room version), written when a download of either format
+completes and whenever one is asked for. The question in the reader is a dialog, as "another device is further" is there; in the player a
+line. "Listen from where you stopped reading" opens the audiobook and then seeks. Nothing is asked in the car or from a headset.
