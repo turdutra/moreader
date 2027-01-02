@@ -1043,4 +1043,8 @@
     <string name="time_left_chapter_book">%1$s left in chapter · %2$s in book</string>
     <string name="time_left_chapter">%1$s left in chapter</string>
     <string name="time_left_book">%1$s left in book</string>
+    <string name="in_step_read">You read on, to about here: %1$s.</string>
+    <string name="in_step_read_plain">You read on, to about here.</string>
+    <string name="in_step_listen_from_reading">Listen from where you stopped reading</string>
+    <string name="in_step_read_from_listening">Read from where you stopped listening</string>
 </resources>

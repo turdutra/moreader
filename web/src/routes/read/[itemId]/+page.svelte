@@ -172,6 +172,7 @@
 				workId={item.work_id}
 				{workLanguage}
 				{spot}
+				fromListening={page.url.searchParams.has('instep')}
 			/>
 		{/key}
 	{:else if reader === 'comic'}

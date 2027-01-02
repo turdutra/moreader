@@ -476,6 +476,12 @@ export const en = {
 	'common.yearAuthor': 'Most read author',
 	'common.yearGenre': 'Most read genre',
 	'common.yearMonth': 'Month with most books',
+	'common.inStep.listened': 'You listened on, to about here: {title}.',
+	'common.inStep.read': 'You read on, to about here: {title}.',
+	'common.inStep.listenedPlain': 'You listened on, to about here.',
+	'common.inStep.readPlain': 'You read on, to about here.',
+	'common.inStep.readFromListening': 'Read from where you stopped listening',
+	'common.inStep.listenFromReading': 'Listen from where you stopped reading',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -1802,6 +1808,12 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.yearAuthor': 'Autor mais lido',
 	'common.yearGenre': 'Gênero mais lido',
 	'common.yearMonth': 'Mês com mais livros',
+	'common.inStep.listened': 'Você continuou ouvindo até mais ou menos aqui: {title}.',
+	'common.inStep.read': 'Você continuou lendo até mais ou menos aqui: {title}.',
+	'common.inStep.listenedPlain': 'Você continuou ouvindo até mais ou menos aqui.',
+	'common.inStep.readPlain': 'Você continuou lendo até mais ou menos aqui.',
+	'common.inStep.readFromListening': 'Ler de onde você parou de ouvir',
+	'common.inStep.listenFromReading': 'Ouvir de onde você parou de ler',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -2746,6 +2758,8 @@ export interface MessageArgs {
 	'common.currentStreak': 'count';
 	'common.days': 'count';
 	'common.yourYear': 'year';
+	'common.inStep.listened': 'title';
+	'common.inStep.read': 'title';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

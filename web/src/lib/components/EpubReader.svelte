@@ -25,6 +25,9 @@
 		type RestoreTarget
 	} from '../reader/locator';
 	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { loadOther } from '../inStep/load';
+	import { decline, declined, readingOffer, type ReadingOffer } from '../inStep/offer';
+	import InStepBanner from './InStepBanner.svelte';
 	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
@@ -71,6 +74,8 @@
 		workLanguage?: string | null;
 		/** Opened from a clipping: go there instead of the saved position. */
 		spot?: Spot | null;
+		/** "Read from where you stopped listening" was chosen on the book's page. */
+		fromListening?: boolean;
 	}
 
 	let {
@@ -82,7 +87,8 @@
 		fileHint,
 		workId,
 		workLanguage = null,
-		spot = null
+		spot = null,
+		fromListening = false
 	}: Props = $props();
 
 	let host: HTMLElement | undefined = $state();
@@ -104,6 +110,8 @@
 		loadSettings(typeof localStorage === 'undefined' ? null : localStorage)
 	);
 	let conflict = $state<ProgressInfo | null>(null);
+	/** Where listening got to, offered until it is answered or a page is turned (ADR 0040). */
+	let inStep = $state.raw<ReadingOffer | null>(null);
 	// Positions are not saved until the saved one has been restored (opening must not overwrite it).
 	let tracking = false;
 
@@ -222,6 +230,9 @@
 		if (!place) return;
 		await goThere(() => engine?.restore(restoreTarget(positionOf(place)) ?? START));
 	}
+
+	/** A page was turned since the book was opened. */
+	let turned = false;
 
 	/** The note of the link that was pressed, open next to it. */
 	let note = $state.raw<{ text: string; hidden: boolean; link: BookLink } | null>(null);
@@ -366,6 +377,8 @@
 		if (!tracking || same) return;
 		// A swipe or a scroll: the user reads on from where they are.
 		if (r.turned) {
+			turned = true;
+			inStep = null;
 			endVisit(itemId);
 			back.turned();
 			note = null;
@@ -389,6 +402,8 @@
 	/** A page turn of the user ends a visit, when the page really changed. */
 	async function turn(direction: 1 | -1) {
 		const from = here && placeOf(here);
+		turned = true;
+		inStep = null;
 		turning = true;
 		try {
 			await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
@@ -435,6 +450,33 @@
 		await jump(() => engine?.goToHref(item.href));
 	}
 
+	/** `asked`: "Read from where you stopped listening" was chosen, so nobody is asked again. */
+	async function offerInStep(asked: boolean) {
+		const other = await loadOther(workId, itemId);
+		// A page turned while this was on its way: the reader is reading.
+		if (!other || other.map.ebook_item_id !== itemId || turned) return;
+		const now = here && here.progression !== null ? here : null;
+		const offer = readingOffer(
+			other.map,
+			now && { href: now.href, progression: now.progression ?? 0 },
+			initial,
+			other.progress
+		);
+		if (!offer) return;
+		if (asked) await goInStep(offer);
+		else if (!declined(itemId, offer)) inStep = offer;
+	}
+
+	async function goInStep(offer: ReadingOffer) {
+		inStep = null;
+		await jump(() => engine?.restore({ kind: 'href', ...offer.place }));
+	}
+
+	function stayHere(offer: ReadingOffer) {
+		decline(itemId, offer);
+		inStep = null;
+	}
+
 	async function jumpToConflict() {
 		const current = conflict;
 		conflict = null;
@@ -479,7 +521,10 @@
 					await instance.show(spot.locator);
 				}
 				// Late relocations from the restore itself must not count as reading.
-				setTimeout(() => (tracking = true), 400);
+				setTimeout(() => {
+					tracking = true;
+					if (!spot) void offerInStep(fromListening);
+				}, 400);
 			} catch (e) {
 				failure = errorMessage(e);
 				phase = 'error';
@@ -622,6 +667,15 @@
 				<button class="btn small secondary" onclick={() => (conflict = null)}>
 					{t('reader.stayHere')}
 				</button>
+			</div>
+		{:else if inStep && !visiting(itemId)}
+			<div class="in-step">
+				<InStepBanner
+					other="listened"
+					title={inStep.title}
+					ongo={() => inStep && void goInStep(inStep)}
+					onstay={() => inStep && stayHere(inStep)}
+				/>
 			</div>
 		{/if}
 
@@ -931,6 +985,13 @@
 		color: var(--text);
 		border: 1px solid var(--border);
 		box-shadow: var(--shadow-lg);
+		z-index: 3;
+	}
+
+	.in-step {
+		position: absolute;
+		inset: auto 0 1rem;
+		pointer-events: none;
 		z-index: 3;
 	}
 

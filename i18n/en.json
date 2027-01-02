@@ -487,7 +487,15 @@
 		"yearBestRated": "Best rated",
 		"yearAuthor": "Most read author",
 		"yearGenre": "Most read genre",
-		"yearMonth": "Month with most books"
+		"yearMonth": "Month with most books",
+		"inStep": {
+			"listened": "You listened on, to about here: {title}.",
+			"read": "You read on, to about here: {title}.",
+			"listenedPlain": "You listened on, to about here.",
+			"readPlain": "You read on, to about here.",
+			"readFromListening": "Read from where you stopped listening",
+			"listenFromReading": "Listen from where you stopped reading"
+		}
 	},
 	"web": {
 		"language": {
@@ -2374,7 +2382,11 @@
 			"time_hours_minutes": "@common.durationHoursMinutes",
 			"time_left_chapter_book": "@common.timeLeftChapterBook",
 			"time_left_chapter": "@common.timeLeftChapter",
-			"time_left_book": "@common.timeLeftBook"
+			"time_left_book": "@common.timeLeftBook",
+			"in_step_read": "@common.inStep.read",
+			"in_step_read_plain": "@common.inStep.readPlain",
+			"in_step_listen_from_reading": "@common.inStep.listenFromReading",
+			"in_step_read_from_listening": "@common.inStep.readFromListening"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -2503,7 +2515,10 @@
 			"reader_return_place": "@common.backToMyPlace",
 			"reader_footnote": "@reader.footnote",
 			"reader_go_to_note": "@reader.goToNote",
-			"reader_show_time_left": "@common.showTimeLeft"
+			"reader_show_time_left": "@common.showTimeLeft",
+			"reader_in_step_listened": "@common.inStep.listened",
+			"reader_in_step_listened_plain": "@common.inStep.listenedPlain",
+			"reader_in_step_read_from_listening": "@common.inStep.readFromListening"
 		},
 		"comic": {
 			"comic_page_of": "Page {page:d} of {total:d}",
