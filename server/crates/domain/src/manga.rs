@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::link::fold;
-use crate::normalise_person;
+use crate::{ReadingDirection, normalise_person};
 
 /// What the library knows about a comic series (or a comic without one).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -108,6 +108,41 @@ fn keys(title: &str) -> Vec<String> {
     }
     out.retain(|k| !k.is_empty());
     out
+}
+
+/// The name says it is an omnibus or another edition, whose numbers are not the original's.
+pub fn is_edition(title: &str) -> bool {
+    const RENUMBERED: &[&str] = &[
+        "omnibus",
+        "3 in 1",
+        "2 in 1",
+        "vizbig",
+        "box set",
+        "deluxe",
+        "complete edition",
+        "collectors edition",
+        "master edition",
+        "perfect edition",
+        "ultimate edition",
+    ];
+    let title = format!(" {} ", key(title));
+    RENUMBERED
+        .iter()
+        .any(|word| title.contains(&format!(" {word} ")))
+}
+
+/// How tall (height over width) a first page is at least for it to be a long strip. A printed
+/// page is about 1.4 to 1.6.
+pub const STRIP_RATIO: f64 = 2.5;
+
+/// The reading direction a match says (ADR 0039), by where the comic was made (AniList's
+/// `countryOfOrigin`) and whether its pages are long strips. `None`: left to right.
+pub fn direction(country: &str, tall: bool) -> Option<ReadingDirection> {
+    match country {
+        "JP" | "KR" | "CN" | "TW" if tall => Some(ReadingDirection::Webtoon),
+        "JP" => Some(ReadingDirection::Rtl),
+        _ => None,
+    }
 }
 
 /// The title to send to AniList: without brackets and edition words.
@@ -292,5 +327,36 @@ mod tests {
         }
         assert!(!author_agrees(&["Tom King".into()], &entry));
         assert!(!author_agrees(&["Miura".into()], &entry));
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+
+    #[test]
+    fn the_country_and_the_pages_say_how_it_is_read() {
+        use ReadingDirection::{Rtl, Webtoon};
+        for (country, tall, expected) in [
+            ("JP", false, Some(Rtl)),
+            ("JP", true, Some(Webtoon)),
+            ("KR", true, Some(Webtoon)),
+            ("CN", true, Some(Webtoon)),
+            ("TW", true, Some(Webtoon)),
+            ("KR", false, None),
+            ("CN", false, None),
+            ("US", true, None),
+            ("", false, None),
+        ] {
+            assert_eq!(direction(country, tall), expected, "{country} tall={tall}");
+        }
+    }
+
+    #[test]
+    fn editions_are_told_by_their_name() {
+        assert!(is_edition("Naruto (3-in-1 Edition)"));
+        assert!(is_edition("Berserk Deluxe Edition"));
+        assert!(!is_edition("Berserk"));
+        assert!(!is_edition("Berserk (Digital)"));
     }
 }

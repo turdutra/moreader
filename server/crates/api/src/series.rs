@@ -8,6 +8,7 @@ use db::access::Access;
 use db::comics::{ComicMatch, Target};
 use db::series::{self, SeriesFilter, SeriesSort};
 use db::{reads, works::Work};
+use domain::completeness::{self, Totals};
 use metadata::providers::anilist;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -284,6 +285,11 @@ pub struct SeriesWork {
     pub language: Option<String>,
     pub volume_number: Option<f64>,
     pub chapter_number: Option<f64>,
+    /// The last volume and chapter of a file that holds a range. Absent from older servers.
+    #[schema(required = false)]
+    pub volume_end: Option<f64>,
+    #[schema(required = false)]
+    pub chapter_end: Option<f64>,
     /// Position in the series (the volume, else the chapter), if known.
     pub series_index: Option<f64>,
     pub cover_url: Option<String>,
@@ -326,6 +332,66 @@ pub struct SeriesDetail {
     pub reading_direction: Option<ReadingDirection>,
     /// By volume, then chapter, then title; works with neither (specials) last.
     pub works: Vec<SeriesWork>,
+    /// What there is of the series and what is missing, from the works you may see; null when
+    /// nothing certain can be said. Absent from older servers.
+    #[schema(required = false)]
+    pub completeness: Option<Completeness>,
+}
+
+/// How a series stands as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SeriesStatus {
+    Ongoing,
+    Finished,
+    Hiatus,
+    Cancelled,
+}
+
+/// What `missing`, `have` count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SeriesUnit {
+    Volume,
+    Chapter,
+    Book,
+}
+
+/// What there is of a series and what is missing (ADR 0039).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Completeness {
+    pub status: Option<SeriesStatus>,
+    pub total_volumes: Option<i64>,
+    pub total_chapters: Option<i64>,
+    /// Numbers (`5`) and ranges (`7–9`) you do not have: between the first and the last one, and
+    /// from 1 to the total of a finished series. Empty when that is not certain.
+    pub missing: Vec<String>,
+    /// What the numbers count; null when that is not certain.
+    pub unit: Option<SeriesUnit>,
+    /// How many different whole numbers you have; null when that is not certain.
+    pub have: Option<i64>,
+}
+
+impl From<completeness::Completeness> for Completeness {
+    fn from(c: completeness::Completeness) -> Self {
+        Self {
+            status: c.status.map(|s| match s {
+                completeness::Status::Ongoing => SeriesStatus::Ongoing,
+                completeness::Status::Finished => SeriesStatus::Finished,
+                completeness::Status::Hiatus => SeriesStatus::Hiatus,
+                completeness::Status::Cancelled => SeriesStatus::Cancelled,
+            }),
+            total_volumes: c.total_volumes,
+            total_chapters: c.total_chapters,
+            missing: c.missing,
+            unit: c.unit.map(|u| match u {
+                completeness::Unit::Volume => SeriesUnit::Volume,
+                completeness::Unit::Chapter => SeriesUnit::Chapter,
+                completeness::Unit::Book => SeriesUnit::Book,
+            }),
+            have: c.have,
+        }
+    }
 }
 
 /// The direction a comic is read in.
@@ -376,6 +442,7 @@ struct About {
     description: Option<String>,
     published_year: Option<i64>,
     source: Option<SourceInfo>,
+    totals: Totals,
 }
 
 async fn about(state: &AppState, access: &Access, series_id: i64) -> Result<About, ApiError> {
@@ -394,6 +461,7 @@ async fn about(state: &AppState, access: &Access, series_id: i64) -> Result<Abou
         return Ok(About::default());
     }
     Ok(About {
+        totals: anilist::totals(&candidate),
         source: candidate
             .description
             .as_ref()
@@ -444,6 +512,11 @@ pub(crate) async fn get(
         About::default()
     };
 
+    let pieces = series::pieces(db, &user.access, id).await?;
+    let completeness =
+        completeness::completeness(&pieces, about.totals, domain::manga::is_edition(&row.name))
+            .map(Into::into);
+
     let summary = SeriesSummary::from(row);
     let works = rows
         .into_iter()
@@ -455,7 +528,9 @@ pub(crate) async fn get(
                 subtitle,
                 series_index,
                 volume_number,
+                volume_end,
                 chapter_number,
+                chapter_end,
                 language,
                 ..
             } = w.work;
@@ -467,7 +542,9 @@ pub(crate) async fn get(
                 genres,
                 language,
                 volume_number,
+                volume_end,
                 chapter_number,
+                chapter_end,
                 series_index,
                 cover_url: w.has_cover.then(|| format!("/api/v1/works/{id}/cover")),
                 kinds: w.kinds.into_iter().map(Into::into).collect(),
@@ -494,5 +571,6 @@ pub(crate) async fn get(
         age_rating,
         reading_direction,
         works,
+        completeness,
     }))
 }

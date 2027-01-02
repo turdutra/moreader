@@ -254,12 +254,25 @@ pub fn number_text(n: f64) -> String {
     }
 }
 
+/// A number, or the range it starts (`1–3`).
+pub fn range_text(first: f64, end: Option<f64>) -> String {
+    match end {
+        Some(end) => format!("{}–{}", number_text(first), number_text(end)),
+        None => number_text(first),
+    }
+}
+
 /// `Series - Vol. 1 Ch. 3` and its parts.
-fn label(series: &str, volume: Option<f64>, chapter: Option<f64>) -> Option<String> {
+fn label(
+    series: &str,
+    volume: Option<(f64, Option<f64>)>,
+    chapter: Option<(f64, Option<f64>)>,
+) -> Option<String> {
+    let text = |(first, end)| range_text(first, end);
     let part = match (volume, chapter) {
-        (Some(v), Some(c)) => format!("Vol. {} Ch. {}", number_text(v), number_text(c)),
-        (Some(v), None) => format!("Vol. {}", number_text(v)),
-        (None, Some(c)) => format!("Ch. {}", number_text(c)),
+        (Some(v), Some(c)) => format!("Vol. {} Ch. {}", text(v), text(c)),
+        (Some(v), None) => format!("Vol. {}", text(v)),
+        (None, Some(c)) => format!("Ch. {}", text(c)),
         (None, None) => return None,
     };
     Some(format!("{series} - {part}"))
@@ -294,6 +307,9 @@ pub fn metadata(info: Option<&ComicInfo>, ctx: &NameContext, page_count: Option<
     let info_chapter = info_number.filter(|_| !number_is_volume);
     let volume = info_volume.or(name_volume).or(ctx.folder_volume);
     let chapter = info_chapter.or(name_chapter).or(ctx.folder_chapter);
+    // The end of a range goes with its start: a ComicInfo that says otherwise drops it.
+    let volume_end = name.volume_end.filter(|_| volume == name_volume);
+    let chapter_end = name.chapter_end.filter(|_| chapter == name_chapter);
 
     let info_title = info.and_then(|i| i.title.clone());
     let mut m = Metadata {
@@ -302,7 +318,9 @@ pub fn metadata(info: Option<&ComicInfo>, ctx: &NameContext, page_count: Option<
     };
     match &series {
         Some(series) => {
-            m.title = label(series, volume, chapter).or_else(|| {
+            let volumes = volume.map(|v| (v, volume_end));
+            let chapters = chapter.map(|c| (c, chapter_end));
+            m.title = label(series, volumes, chapters).or_else(|| {
                 // A special or one-shot of a series: its own title, else the series name.
                 info_title
                     .clone()
@@ -333,6 +351,9 @@ pub fn metadata(info: Option<&ComicInfo>, ctx: &NameContext, page_count: Option<
     let comic = ComicMeta {
         volume,
         chapter,
+        volume_end,
+        chapter_end,
+        count: info.and_then(|i| i.count),
         reading_direction: info.and_then(|i| i.reading_direction),
     };
     m.comic = Some(comic);
@@ -402,6 +423,26 @@ mod tests {
         let m = metadata(None, &ctx("Spy x Family - c044.5", &[]), None);
         assert_eq!(m.title.as_deref(), Some("Spy x Family - Ch. 44.5"));
         assert_eq!(m.series.unwrap().index.as_deref(), Some("44.5"));
+    }
+
+    #[test]
+    fn a_range_keeps_both_ends_and_shows_them() {
+        let m = metadata(None, &ctx("Berserk v01-03", &[]), None);
+        assert_eq!(m.title.as_deref(), Some("Berserk - Vol. 1–3"));
+        assert_eq!(m.series.unwrap().index.as_deref(), Some("1"));
+        let c = m.comic.unwrap();
+        assert_eq!((c.volume, c.volume_end), (Some(1.0), Some(3.0)));
+        // ComicInfo names another volume: the range of the name is not about it.
+        let i = info(
+            "<ComicInfo><Series>Berserk</Series><Volume>7</Volume><Count>41</Count></ComicInfo>",
+        );
+        let c = metadata(Some(&i), &ctx("Berserk v01-03", &[]), None)
+            .comic
+            .unwrap();
+        assert_eq!(
+            (c.volume, c.volume_end, c.count),
+            (Some(7.0), None, Some(41))
+        );
     }
 
     #[test]

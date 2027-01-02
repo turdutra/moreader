@@ -7,18 +7,18 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 
 | Slice (ADR 0039) | State |
 |---|---|
-| 1 Audio player and Android Auto: app, then web | app merged (#81; not tried on a phone or in a car); web in #84 |
-| 2 Manga and series: server, then one line in web and app | #83 |
+| 1 Audio player and Android Auto: app, then web | merged (#81, #84; not tried on a phone, in a car or with a real headset) |
+| 2 Manga and series: server, then one line in web and app | merged (#83; not tried on a real library: the first scan reads every comic again) |
 | 3 Time spent reading, time left, streak, "Your year" | building |
-| 4 KOReader places | #82 (1,507 places compared with the real engine; not tried on a device) |
+| 4 KOReader places | merged (#82; 1,507 places compared with the real engine, not tried on a device) |
 | 5 Audiobook matching, chapters, watching folders | building |
 | 6 Import from Goodreads and StoryGraph | building |
 | 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | |
-| 8 Comic readers: margins, wide pages, colours, tall pages, next volume | building |
-| 9 PDF in the app (androidx.pdf) | |
+| 8 Comic readers: margins, wide pages, colours, tall pages, next volume | #85 |
+| 9 PDF in the app (androidx.pdf), on by default (the owner, 2027-01-02) | building |
 | 10 Voices from one's own speech server | |
 | 11 Ebook and audiobook in step (ADR 0040) | |
-| 12 Finding duplicates (the owner, later the same day) | |
+| 12 Finding duplicates (the owner, later the same day) | building |
 | 13 Repeated pages in comics (the same) | |
 
 ## Done

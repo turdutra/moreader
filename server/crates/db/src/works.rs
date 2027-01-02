@@ -38,6 +38,11 @@ pub struct Work {
     pub chapter_number: Option<f64>,
     /// `ltr`, `rtl` or `webtoon`; `None` means left to right. Use [`Work::direction`].
     pub reading_direction: Option<String>,
+    /// The last volume and chapter of a file that holds a range.
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
+    /// `ComicInfo` `Count`.
+    pub series_count: Option<i64>,
     /// Free text from ComicInfo (`Teen`, `Mature 17+`).
     pub age_rating: Option<String>,
     /// JSON array of strings. Use [`Work::genre_list`].
@@ -117,6 +122,9 @@ pub struct NewWork {
     pub volume_number: Option<f64>,
     pub chapter_number: Option<f64>,
     pub reading_direction: Option<domain::ReadingDirection>,
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
+    pub series_count: Option<i64>,
     pub age_rating: Option<String>,
     pub genres: Vec<String>,
     pub tags: Vec<String>,
@@ -188,8 +196,8 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     let (work_id,): (i64,) = sqlx::query_as(
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language, isbn, asin,
                             volume_number, chapter_number, reading_direction, age_rating, genres, tags,
-                            title_key, sort_title)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                            title_key, sort_title, volume_end, chapter_end, series_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(&new.title)
     .bind(&new.subtitle)
@@ -207,6 +215,9 @@ pub async fn insert(db: &Db, new: &NewWork) -> Result<i64> {
     .bind("[]")
     .bind(domain::link::title_key(&new.title))
     .bind(crate::sort_key(&new.title))
+    .bind(new.volume_end)
+    .bind(new.chapter_end)
+    .bind(new.series_count)
     .fetch_one(&mut *tx)
     .await?;
 

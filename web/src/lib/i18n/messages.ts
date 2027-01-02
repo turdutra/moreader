@@ -437,6 +437,15 @@ export const en = {
 	'common.asFound': 'As found',
 	'common.shelfNotDeleted': 'Nothing was deleted. {error}',
 	'common.savedFilterShelfGone': 'A shelf in “{name}” is gone, so the filter was not applied.',
+	'common.completeness.volumes': '{count, plural, one {# volume} other {# volumes}}',
+	'common.completeness.chapters': '{count, plural, one {# chapter} other {# chapters}}',
+	'common.completeness.have': '{have} of {total}',
+	'common.completeness.missing': 'missing {list}',
+	'common.completeness.listLast': '{first} and {last}',
+	'common.completeness.finished': 'finished',
+	'common.completeness.ongoing': 'ongoing',
+	'common.completeness.hiatus': 'on hiatus',
+	'common.completeness.cancelled': 'cancelled',
 	'common.cutMargins': 'Cut margins',
 	'common.splitWide': 'Split wide pages',
 	'common.brightness': 'Brightness',
@@ -1731,6 +1740,15 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.asFound': 'Como encontrado',
 	'common.shelfNotDeleted': 'Nada foi excluído. {error}',
 	'common.savedFilterShelfGone': 'Uma estante de “{name}” não existe mais; o filtro não foi aplicado.',
+	'common.completeness.volumes': '{count, plural, one {# volume} other {# volumes}}',
+	'common.completeness.chapters': '{count, plural, one {# capítulo} other {# capítulos}}',
+	'common.completeness.have': '{have} de {total}',
+	'common.completeness.missing': 'faltando {list}',
+	'common.completeness.listLast': '{first} e {last}',
+	'common.completeness.finished': 'concluída',
+	'common.completeness.ongoing': 'em andamento',
+	'common.completeness.hiatus': 'em hiato',
+	'common.completeness.cancelled': 'cancelada',
 	'common.cutMargins': 'Cortar as margens',
 	'common.splitWide': 'Dividir páginas largas',
 	'common.brightness': 'Brilho',
@@ -2666,6 +2684,11 @@ export interface MessageArgs {
 	'common.tagsUpTo': 'max';
 	'common.shelfNotDeleted': 'error';
 	'common.savedFilterShelfGone': 'name';
+	'common.completeness.volumes': 'count';
+	'common.completeness.chapters': 'count';
+	'common.completeness.have': 'have' | 'total';
+	'common.completeness.missing': 'list';
+	'common.completeness.listLast': 'first' | 'last';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

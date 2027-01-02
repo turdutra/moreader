@@ -6,6 +6,7 @@
 //! then chapter; works with only a chapter number (a loose `Chapter 97`) follow the volumes;
 //! works with neither (specials, one-shots, omake) come last, by their `series_index` and title.
 
+use domain::completeness::Piece;
 use sqlx::FromRow;
 
 use crate::access::Access;
@@ -493,6 +494,46 @@ pub async fn works(
             hidden: row.hidden,
             work: row.work,
         })
+        .collect())
+}
+
+/// What each work of a series says about its number, for [`domain::completeness`]: **only works the
+/// viewer may see**, whether or not they hid them (what they hid themselves is not missing).
+pub async fn pieces(db: &Db, access: &Access, series_id: i64) -> Result<Vec<Piece>> {
+    type Row = (
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<i64>,
+        bool,
+    );
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT w.volume_number, w.volume_end, w.chapter_number, w.chapter_end, w.series_index,
+                w.series_count,
+                EXISTS (SELECT 1 FROM items i WHERE i.work_id = w.id AND i.kind = 'comic'
+                        AND {item})
+         FROM works w WHERE w.series_id = ? AND {work}",
+        item = access.item_cond("i"),
+        work = access.work_cond("w"),
+    )))
+    .bind(series_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(volume, volume_end, chapter, chapter_end, index, count, comic)| Piece {
+                volume,
+                volume_end,
+                chapter,
+                chapter_end,
+                index,
+                count,
+                comic,
+            },
+        )
         .collect())
 }
 

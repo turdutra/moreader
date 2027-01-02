@@ -31,6 +31,9 @@ data class SeriesVolume(
     /** 0 to 100, null when never opened. */
     val progressPercent: Double?,
     val coverUrl: String?,
+    /** The last volume and chapter of a file that holds a range; not stored on the phone. */
+    val volumeEnd: Double? = null,
+    val chapterEnd: Double? = null,
 ) {
     val finished: Boolean get() = readStatus == ReadStatus.Finished || (progressPercent ?: 0.0) >= 99.5
     val isComic: Boolean get() = ItemKind.Comic in kinds
@@ -53,4 +56,16 @@ data class SeriesDetail(
     val description: String? = null,
     val publishedYear: Int? = null,
     val source: MetadataSource? = null,
+    /** From the server only: offline, and with an older server, there is none. */
+    val completeness: SeriesCompleteness? = null,
+)
+
+/** What there is of a series and what is missing (ADR 0039). */
+data class SeriesCompleteness(
+    val missing: List<String> = emptyList(),
+    val status: String? = null,
+    val totalVolumes: Int? = null,
+    val totalChapters: Int? = null,
+    val unit: String? = null,
+    val have: Int? = null,
 )
