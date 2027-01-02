@@ -1,0 +1,193 @@
+//! The whole way with a made-up model: the level of the samples of a frame says which letter
+//! was "spoken" there.
+
+use std::path::Path;
+
+use super::*;
+use crate::model::Letters;
+
+struct Fake(Letters);
+
+impl Fake {
+    fn new() -> Self {
+        let mut vocab = String::from("▁ 0\n");
+        for (i, c) in ('a'..='z').enumerate() {
+            vocab.push_str(&format!("{c} {}\n", i + 1));
+        }
+        vocab.push_str("<blk> 27\n");
+        Self(Letters::parse(&vocab).unwrap())
+    }
+
+    /// Audio that says `words`: 60 ms of sound and 20 ms of silence a letter.
+    fn say(&self, words: &str) -> Vec<f32> {
+        let mut samples = Vec::new();
+        for c in words.chars() {
+            let class = self.0.class(c).unwrap_or(0);
+            samples.extend(std::iter::repeat_n(f32::from(class + 1) / 100.0, 3 * FRAME));
+            samples.extend(std::iter::repeat_n(0.0, FRAME));
+        }
+        samples
+    }
+}
+
+impl Acoustic for Fake {
+    fn letters(&self) -> &Letters {
+        &self.0
+    }
+
+    fn logprobs(&self, samples: &[f32]) -> Result<Vec<f32>, Fail> {
+        let mut out = Vec::new();
+        for frame in samples.chunks(FRAME) {
+            let level = (frame[frame.len() / 2] * 100.0).round() as usize;
+            let heard = level.checked_sub(1).unwrap_or(self.0.blank);
+            out.extend((0..self.0.len()).map(|c| if c == heard { -0.01 } else { -9.0 }));
+        }
+        Ok(out)
+    }
+}
+
+/// Sentences that do not repeat themselves.
+fn sentences(seed: u64, n: usize) -> Vec<String> {
+    let mut x = seed;
+    let mut random = move |below: u64| {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (x >> 33) % below
+    };
+    (0..n)
+        .map(|_| {
+            let words: Vec<String> = (0..4 + random(6))
+                .map(|_| {
+                    (0..2 + random(7))
+                        .map(|_| char::from(b'a' + random(26) as u8))
+                        .collect()
+                })
+                .collect();
+            words.join(" ")
+        })
+        .collect()
+}
+
+fn chapter(name: &str, sentences: &[String]) -> Chapter {
+    let body: String = sentences.iter().map(|s| format!("<p>{s}.</p>")).collect();
+    Chapter {
+        href: name.into(),
+        xhtml: format!("<html><body>{body}</body></html>"),
+    }
+}
+
+fn run(model: &Fake, chapters: &[Chapter], audio: &[f32]) -> Alignment {
+    align_with(
+        model,
+        chapters,
+        Language::English,
+        Options::default(),
+        |sink| audio.chunks(5_000).try_for_each(sink),
+        &mut |_| {},
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_chapter_out_of_a_book_with_credits_extra_audio_and_a_sentence_left_out() {
+    let model = Fake::new();
+    let (one, two, three) = (sentences(1, 60), sentences(2, 80), sentences(3, 60));
+    let chapters = [chapter("1", &one), chapter("2", &two), chapter("3", &three)];
+    // The audio is chapter 2: an introduction, then the sentences with a pause after each, one
+    // left out, and in the middle half a minute of something else.
+    let mut audio = model.say(&sentences(9, 12).join(" "));
+    let mut starts = Vec::new();
+    for (i, sentence) in two.iter().enumerate() {
+        if i == 40 {
+            audio.extend(model.say(&sentences(8, 14).join(" ")));
+        }
+        if i == 20 {
+            starts.push(None);
+            continue;
+        }
+        starts.push(Some(audio.len() as f64 / f64::from(RATE)));
+        audio.extend(model.say(sentence));
+        audio.extend(vec![0.0; 10 * FRAME]);
+    }
+    audio.extend(model.say(&sentences(7, 10).join(" ")));
+
+    let out = run(&model, &chapters, &audio);
+    assert!((out.seconds - audio.len() as f64 / 16_000.0).abs() < 1e-9);
+    let found = &out.sentences[60..140];
+    for (i, (sentence, start)) in found.iter().zip(&starts).enumerate() {
+        match start {
+            Some(start) => {
+                assert!(sentence.matched, "sentence {i}: {sentence:?}");
+                let off = sentence.start.unwrap() - start;
+                assert!(off.abs() < 0.2, "sentence {i} is {off} s off");
+            }
+            None => assert!(!sentence.matched, "sentence {i} was not read: {sentence:?}"),
+        }
+    }
+    let elsewhere = out.sentences[..60]
+        .iter()
+        .chain(&out.sentences[140..])
+        .filter(|s| s.matched)
+        .count();
+    assert_eq!(elsewhere, 0);
+}
+
+#[test]
+fn audio_of_another_book_matches_nothing() {
+    let model = Fake::new();
+    let chapters = [chapter("1", &sentences(1, 40))];
+    let audio = model.say(&sentences(2, 40).join(" "));
+    let out = run(&model, &chapters, &audio);
+    assert!(
+        out.sentences
+            .iter()
+            .all(|s| !s.matched && s.start.is_none())
+    );
+    // And no audio at all.
+    let out = run(&model, &chapters, &[]);
+    assert_eq!((out.seconds, out.sentences.len()), (0.0, 40));
+}
+
+#[test]
+fn a_chapter_that_was_not_read_is_jumped_over() {
+    let model = Fake::new();
+    let (one, two, three) = (sentences(4, 40), sentences(5, 200), sentences(6, 40));
+    let chapters = [chapter("1", &one), chapter("2", &two), chapter("3", &three)];
+    let audio = model.say(&[one.join(" "), three.join(" ")].join(" "));
+    let out = run(&model, &chapters, &audio);
+    let matched = |r: std::ops::Range<usize>| out.sentences[r].iter().filter(|s| s.matched).count();
+    assert!(matched(0..40) >= 38, "{}", matched(0..40));
+    assert!(matched(240..280) >= 38, "{}", matched(240..280));
+    assert!(matched(40..240) <= 2, "{}", matched(40..240));
+}
+
+#[test]
+fn a_book_without_text_and_a_file_that_is_no_audio() {
+    let model = Fake::new();
+    let empty = align_with(
+        &model,
+        &[chapter("1", &[])],
+        Language::English,
+        Options::default(),
+        |_| Ok(()),
+        &mut |_| {},
+    );
+    assert!(empty.is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.mp3");
+    std::fs::write(&path, b"not audio at all").unwrap();
+    assert!(audio::decode(&path, &mut |_| Ok(())).is_err());
+    assert!(audio::decode(Path::new("/nowhere"), &mut |_| Ok(())).is_err());
+}
+
+#[test]
+fn an_mp3_comes_out_at_16_khz() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/phone/track1.mp3");
+    let mut samples = 0;
+    audio::decode(&path, &mut |piece| {
+        assert!(piece.iter().all(|s| s.is_finite()));
+        samples += piece.len();
+        Ok(())
+    })
+    .unwrap();
+    assert!(samples > 1_000, "{samples}");
+}

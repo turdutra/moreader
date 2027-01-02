@@ -1,0 +1,77 @@
+# Trial only (ADR 0040, level 2); removed before the branch is finished.
+name: align-trial
+
+on:
+  push:
+    branches: [feature/apps-11-aligner]
+    paths: ["server/crates/align/**", "server/moreader/**", "scripts/align-trial/**", ".github/workflows/align-trial.yml"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (the action itself; toolchain below)
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -qq -y ffmpeg time > /dev/null
+          pip install -q torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy onnxruntime
+          nproc; free -g
+      - name: Tests and lint of the new code
+        working-directory: server
+        run: |
+          cargo fmt --check -p align -p moreader
+          cargo test -p align
+          cargo clippy -p align -p moreader --all-targets -- -D warnings
+      - name: Release binary, and the one of the base
+        run: |
+          (cd server && cargo build --release --locked -p moreader)
+          cp server/target/release/moreader "$RUNNER_TEMP/moreader"
+          git worktree add "$RUNNER_TEMP/base" "$(git merge-base HEAD origin/feature/similar-apps)"
+          (cd "$RUNNER_TEMP/base/server" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/server/target" cargo build --release --locked -p moreader)
+          echo "binary bytes: base $(stat -c %s server/target/release/moreader) new $(stat -c %s "$RUNNER_TEMP/moreader")"
+          ldd "$RUNNER_TEMP/moreader"
+          (cd server && cargo build --release --locked -p align --example trialdump)
+      - name: Fetch
+        run: scripts/align-trial/fetch.sh "$RUNNER_TEMP/data"
+      - name: Decoder, features and tract against the references
+        run: |
+          for pair in "en alice_01" "pt dom_01"; do
+            set -- $pair
+            mkdir -p "$RUNNER_TEMP/dump_$1"
+            server/target/release/examples/trialdump "$RUNNER_TEMP/data/$1" "$RUNNER_TEMP/data/audio/$2.mp3" "$RUNNER_TEMP/dump_$1"
+            python -I scripts/align-trial/check_front.py "$RUNNER_TEMP/data" "$RUNNER_TEMP/dump_$1" "$RUNNER_TEMP/data/audio/$2.mp3" $1
+          done
+      - name: Align
+        run: scripts/align-trial/run.sh "$RUNNER_TEMP/data" "$RUNNER_TEMP/moreader"
+      - name: Against the reference
+        run: python -I scripts/align-trial/reference.py "$RUNNER_TEMP/data"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: align-trial
+          path: ${{ runner.temp }}/data/results/
+          if-no-files-found: ignore

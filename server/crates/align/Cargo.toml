@@ -1,0 +1,24 @@
+[package]
+name = "align"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# The chapters (XHTML) and the voice model's description.
+quick-xml = { version = "0.42", features = ["escape-html"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# Decoding of the audio: MP3, AAC in MP4 (M4B/M4A) and FLAC. MPL-2.0 (an exception in deny.toml).
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "aac", "flac", "isomp4"] }
+# Runs the speech model (ONNX) on the CPU, pure Rust.
+tract-onnx = "0.23"
+# Accents off for the model's letters.
+unicode-normalization = "0.1.26"
+rustfft = "6"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
