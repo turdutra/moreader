@@ -87,13 +87,31 @@ fun formatNumber(value: Double): String = if (value % 1.0 == 0.0) value.toLong()
 fun volumeChapterLabel(
     volume: Double?,
     chapter: Double?,
-): String? =
-    when {
-        volume != null && chapter != null -> stringResource(R.string.vol_ch, formatNumber(volume), formatNumber(chapter))
-        volume != null -> stringResource(R.string.vol, formatNumber(volume))
-        chapter != null -> stringResource(R.string.ch, formatNumber(chapter))
-        else -> null
+    volumeEnd: Double? = null,
+    chapterEnd: Double? = null,
+): String? {
+    fun range(
+        first: Double,
+        end: Double?,
+    ) = if (end == null) formatNumber(first) else "${formatNumber(first)}–${formatNumber(end)}"
+    return when {
+        volume != null && chapter != null -> {
+            stringResource(R.string.vol_ch, range(volume, volumeEnd), range(chapter, chapterEnd))
+        }
+
+        volume != null -> {
+            stringResource(R.string.vol, range(volume, volumeEnd))
+        }
+
+        chapter != null -> {
+            stringResource(R.string.ch, range(chapter, chapterEnd))
+        }
+
+        else -> {
+            null
+        }
     }
+}
 
 @Composable
 fun ReadingDirection.label(): String =

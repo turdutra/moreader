@@ -188,3 +188,10 @@ describe('reading directions', () => {
 		expect(readingDirectionLabel('whatever')).toBe('Left to right');
 	});
 });
+
+describe('ranges', () => {
+	it('shows both ends of a file that holds more than one', () => {
+		expect(volumeLabel({ volume_number: 1, volume_end: 3 })).toBe('Vol. 1–3');
+		expect(volumeLabel({ chapter_number: 1, chapter_end: 5 })).toBe('Ch. 1–5');
+	});
+});

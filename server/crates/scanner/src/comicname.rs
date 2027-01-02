@@ -3,9 +3,11 @@
 //!
 //! What it understands, case-insensitively:
 //!
-//! * volumes: `v01`, `Vol.2`, `Vol 2`, `Volume 3`, `Tome 4`; ranges (`v01-03`) give the first;
-//! * chapters: `c003`, `Ch.10`, `Chapter 3`, `Ep 12`, `#001`, decimals (`c044.5`), ranges
-//!   (`c001-005` gives 1);
+//! * volumes: `v01`, `Vol.2`, `Vol 2`, `Volume 3`, `Tome 4`, `第3巻`, `3巻`, `第3卷`, `3권`;
+//! * chapters: `c003`, `Ch.10`, `Chapter 3`, `Ep 12`, `#001`, decimals (`c044.5`), `Cap. 3`,
+//!   `Capítulo 3`, `Edição 3`, `Ed. 3`, `第12話`, `第12话`, `第12回`, `12화`;
+//! * ranges keep both ends (`v01-03` is volumes 1 to 3). A dash with spaces around it is a
+//!   range only when the marker is repeated (`v01 - v03`): `v01 - 100 Bullets` is not one;
 //! * a bare number at the end (`Series 097`, `Series - 003`, `Akira 01`): three or more digits as
 //!   written is a chapter, one or two is a volume (`097` is chapter 97, `01` is volume 1);
 //! * specials: `SP`, `SP01`, `Special`, `Omake`, `OVA`, `One-shot`, `Extra`, at the end of a name
@@ -30,6 +32,9 @@ pub struct ComicName {
     pub series: Option<String>,
     pub volume: Option<f64>,
     pub chapter: Option<f64>,
+    /// The last volume of a range (`v01-03` has 1 here in `volume` and 3 here).
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
     /// The text after the last marker (`Vol.1 Ch.3 - The Beginning`), or, for a name with no
     /// markers at all, the whole cleaned name.
     pub title: Option<String>,
@@ -54,7 +59,10 @@ fn re(p: &str) -> Regex {
 }
 
 const NUM: &str = r"(\d{1,4}(?:\.\d+)?)";
-const RANGE: &str = r"(?:\s*[-–~]\s*(?:(?:vol(?:ume)?|ch(?:apter)?|c|v)\.?\s*)?\d{1,4}(?:\.\d+)?)?";
+/// The words that mean "chapter" or "issue". `ed` needs its dot: `Ed 209` is a name.
+const CHAPTER_WORDS: &str = r"chapters?|chap|ch|c|episode|ep|issue|#|cap(?:i|í|i\x{301})tulo|cap|edi(?:ç|c\x{327}?)(?:ã|a\x{303}?)o|ed\.";
+/// The end of a range: the space before and after the dash, a repeated marker, the number.
+const RANGE: &str = r"(?:(\s*)[-–~](\s*)(?:((?:vol(?:ume)?|tomo|tome|ch(?:apter)?|cap|c|v))\.?\s*)?(\d{1,4}(?:\.\d+)?))?";
 const AFTER: &str = r"(?:$|[\s\-–—,.)#\]])";
 
 static VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -64,13 +72,37 @@ static VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CHAPTER_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"(?i)(?:^|[\s\-–—,.\]_])((?:chapters?|chap|ch|c|episode|ep|issue|#)\.?\s*{NUM}{RANGE}){AFTER}"
+        r"(?i)(?:^|[\s\-–—,.\]_])((?:{CHAPTER_WORDS})\.?\s*{NUM}{RANGE}){AFTER}"
     ))
+});
+
+/// What may follow a Japanese, Chinese or Korean marker that has no `第` or `제` before it: a
+/// `화` or `권` followed by more letters is part of a word.
+const AFTER_CJK: &str = r"(?:$|[\s\-–—,.)#\]、。：:（(「『【［\[])";
+const CJK_RANGE: &str = r"(?:\s*[-–~〜～]\s*(\d{1,4}))?";
+
+/// `第3巻`, `제3권`; then `3巻`, `3권`.
+static CJK_VOLUME_RE: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    [
+        re(&format!(r"((?:第|제)\s*{NUM}{CJK_RANGE}\s*[巻卷권])")),
+        re(&format!(
+            r"(?:^|[^\d.第제])({NUM}{CJK_RANGE}\s*[巻卷권]){AFTER_CJK}"
+        )),
+    ]
+});
+/// `第12話`, `第12回`; then `12話`, `12화`. `12回` alone is "12 times".
+static CJK_CHAPTER_RE: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    [
+        re(&format!(r"((?:第|제)\s*{NUM}{CJK_RANGE}\s*[話话回화])")),
+        re(&format!(
+            r"(?:^|[^\d.第제])({NUM}{CJK_RANGE}\s*[話话화]){AFTER_CJK}"
+        )),
+    ]
 });
 /// A number at the very end: `Series 097`, `Series - 003`, `001`.
 static TRAILING_NUMBER_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"(?:^|[\s\-–—])({NUM}(?:\s*[-–~]\s*\d{{1,4}}(?:\.\d+)?)?)\s*$"
+        r"(?:^|[\s\-–—])({NUM}(?:(\s*)[-–~](\s*)(\d{{1,4}}(?:\.\d+)?))?)\s*$"
     ))
 });
 /// `Series - 003 - Title`.
@@ -83,12 +115,12 @@ static SPECIAL_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static FOLDER_VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"(?i)^(?:volumes?|vol|v|tome|tomo|book)[\s._\-]*{NUM}{RANGE}$"
+        r"(?i)^(?:(?:volumes?|vol|v|tome|tomo|book)[\s._\-]*{NUM}{RANGE}|(?:第|제)?\s*(\d{{1,4}}){CJK_RANGE}\s*[巻卷권])$"
     ))
 });
 static FOLDER_CHAPTER_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"(?i)^(?:chapters?|chap|ch|c|episode|ep|issue)[\s._\-]*{NUM}{RANGE}$"
+        r"(?i)^(?:(?:{CHAPTER_WORDS})[\s._\-]*{NUM}{RANGE}|(?:第|제)?\s*(\d{{1,4}}){CJK_RANGE}\s*[話话화]|第\s*(\d{{1,4}}){CJK_RANGE}\s*回)$"
     ))
 });
 static FOLDER_SPECIAL_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -241,32 +273,74 @@ fn tidy(text: &str) -> String {
 }
 
 fn number(text: &str) -> Option<f64> {
-    text.parse().ok().filter(|n: &f64| n.is_finite())
+    // Japanese and Chinese names often write full-width digits.
+    let ascii: String = text
+        .chars()
+        .filter_map(|c| match c {
+            '０'..='９' => char::from_u32(u32::from(c) - u32::from('０') + u32::from('0')),
+            '．' => Some('.'),
+            c => Some(c),
+        })
+        .collect();
+    ascii.parse().ok().filter(|n: &f64| n.is_finite())
+}
+
+/// The end of a range, if it is one: larger than the start, not a year, not absurdly far.
+fn range_end(first: f64, text: &str) -> Option<f64> {
+    let end = number(text)?;
+    (year_of(text).is_none() && end > first && end - first <= 500.0).then_some(end)
 }
 
 /// A match of a marker regex: the numbers and where the marker sits.
 struct Marker {
     first: f64,
+    last: Option<f64>,
     start: usize,
     end: usize,
+}
+
+/// `v2019` is a year, not a volume.
+fn is_year(digits: &str, value: f64) -> bool {
+    digits.len() == 4 && !digits.contains('.') && (1900..=2100).contains(&(value as i32))
 }
 
 fn find_marker(re: &Regex, masked: &str) -> Option<Marker> {
     re.captures_iter(masked).find_map(|caps| {
         let core = caps.get(1)?;
-        let first = number(caps.get(2)?.as_str())?;
-        // `v2019` is a year, not a volume.
-        let whole_digits = caps.get(2)?.as_str();
-        if whole_digits.len() == 4
-            && !whole_digits.contains('.')
-            && (1900..=2100).contains(&(first as i32))
-        {
+        let digits = caps.get(2)?.as_str();
+        let first = number(digits)?;
+        if is_year(digits, first) {
             return None;
         }
+        // 3 and 4 are the spaces around the dash, 5 the repeated marker, 6 the end.
+        let spaced = [3, 4]
+            .iter()
+            .any(|&i| caps.get(i).is_some_and(|m| !m.is_empty()));
+        let last = caps
+            .get(6)
+            .filter(|_| !spaced || caps.get(5).is_some())
+            .and_then(|m| range_end(first, m.as_str()));
         Some(Marker {
             first,
+            last,
             start: core.start(),
             end: core.end(),
+        })
+    })
+}
+
+fn find_cjk(res: &[Regex], masked: &str) -> Option<Marker> {
+    res.iter().find_map(|re| {
+        re.captures_iter(masked).find_map(|caps| {
+            let core = caps.get(1)?;
+            let first = number(caps.get(2)?.as_str())?;
+            let last = caps.get(3).and_then(|m| range_end(first, m.as_str()));
+            Some(Marker {
+                first,
+                last,
+                start: core.start(),
+                end: core.end(),
+            })
         })
     })
 }
@@ -277,10 +351,12 @@ pub fn parse_file_stem(stem: &str) -> ComicName {
     let mask = masked(&text);
     let mut name = ComicName::default();
 
-    let volume = find_marker(&VOLUME_RE, &mask);
-    let chapter = find_marker(&CHAPTER_RE, &mask);
+    let volume = find_marker(&VOLUME_RE, &mask).or_else(|| find_cjk(&*CJK_VOLUME_RE, &mask));
+    let chapter = find_marker(&CHAPTER_RE, &mask).or_else(|| find_cjk(&*CJK_CHAPTER_RE, &mask));
     name.volume = volume.as_ref().map(|m| m.first);
     name.chapter = chapter.as_ref().map(|m| m.first);
+    name.volume_end = volume.as_ref().and_then(|m| m.last);
+    name.chapter_end = chapter.as_ref().and_then(|m| m.last);
     let mut spans: Vec<(usize, usize)> = [&volume, &chapter]
         .into_iter()
         .flatten()
@@ -294,23 +370,36 @@ pub fn parse_file_stem(stem: &str) -> ComicName {
             .and_then(|c| {
                 let whole = c.get(1)?;
                 let digits = c.get(2)?;
-                Some((whole.start(), whole.end(), digits.as_str().to_owned()))
+                // A dash with spaces is no range (`Series 2 - 3`).
+                let tight = [3, 4]
+                    .iter()
+                    .all(|&i| c.get(i).is_some_and(|m| m.is_empty()));
+                let end = c.get(5).filter(|_| tight).map(|m| m.as_str().to_owned());
+                Some((whole.start(), whole.end(), digits.as_str().to_owned(), end))
             })
             .or_else(|| {
                 MIDDLE_NUMBER_RE.captures(&mask).and_then(|c| {
                     let digits = c.get(1)?;
-                    Some((digits.start(), digits.end(), digits.as_str().to_owned()))
+                    Some((
+                        digits.start(),
+                        digits.end(),
+                        digits.as_str().to_owned(),
+                        None,
+                    ))
                 })
             });
-        if let Some((start, end, digits)) = bare
+        if let Some((start, end, digits, last)) = bare
             && let Some(value) = number(&digits)
             && year_of(&digits).is_none()
         {
             let width = digits.split('.').next().map_or(0, str::len);
+            let last = last.and_then(|text| range_end(value, &text));
             if width >= 3 {
                 name.chapter = Some(value);
+                name.chapter_end = last;
             } else {
                 name.volume = Some(value);
+                name.volume_end = last;
             }
             name.bare_number = true;
             spans.push((start, end));
@@ -374,14 +463,15 @@ pub enum FolderRole {
 pub fn parse_folder(name: &str) -> FolderRole {
     let cleaned = clean_noise(&spaced(name.trim()), true);
     let text = cleaned.text;
-    if let Some(c) = FOLDER_VOLUME_RE.captures(&text)
-        && let Some(v) = number(&c[1])
-    {
+    // The first group that matched is the (first) number, whichever the form.
+    let first = |re: &Regex, numbers: &[usize]| {
+        let c = re.captures(&text)?;
+        numbers.iter().find_map(|&i| number(c.get(i)?.as_str()))
+    };
+    if let Some(v) = first(&FOLDER_VOLUME_RE, &[1, 6]) {
         return FolderRole::Volume(v);
     }
-    if let Some(c) = FOLDER_CHAPTER_RE.captures(&text)
-        && let Some(v) = number(&c[1])
-    {
+    if let Some(v) = first(&FOLDER_CHAPTER_RE, &[1, 6, 8]) {
         return FolderRole::Chapter(v);
     }
     if FOLDER_SPECIAL_RE.is_match(&text) {
@@ -567,6 +657,109 @@ mod tests {
     }
 
     #[test]
+    fn ranges_keep_their_end() {
+        for (stem, volume, chapter) in [
+            ("Series v01-03", Some((1.0, 3.0)), None),
+            ("Series Vol.01-Vol.05", Some((1.0, 5.0)), None),
+            ("Series v01 - v03", Some((1.0, 3.0)), None),
+            ("Series c001-005", None, Some((1.0, 5.0))),
+            ("Series 001-010", None, Some((1.0, 10.0))),
+            ("Series 01-03", Some((1.0, 3.0)), None),
+            ("進撃の巨人 第1-3巻", Some((1.0, 3.0)), None),
+        ] {
+            let n = parse(stem);
+            assert_eq!(n.volume.zip(n.volume_end), volume, "{stem}: {n:?}");
+            assert_eq!(n.chapter.zip(n.chapter_end), chapter, "{stem}: {n:?}");
+        }
+        for stem in [
+            "Series v01 - 100 Bullets",
+            "Series v03-01",
+            "Series v01-2019",
+            "Series 2 - 3",
+        ] {
+            let n = parse(stem);
+            assert_eq!((n.volume_end, n.chapter_end), (None, None), "{stem}: {n:?}");
+        }
+    }
+
+    #[test]
+    fn portuguese_and_spanish_marks() {
+        for (stem, chapter) in [
+            ("Turma da Mônica Cap 12", 12.0),
+            ("Turma da Mônica cap.12", 12.0),
+            ("Turma da Mônica Capítulo 12", 12.0),
+            ("Turma da Mônica capitulo 12", 12.0),
+            ("Turma da Mônica Capi\u{301}tulo 12", 12.0),
+            ("Turma da Mônica Edição 12", 12.0),
+            ("Turma da Mônica edicao 12", 12.0),
+            ("Turma da Mônica Ed. 12", 12.0),
+        ] {
+            check(stem, Some("Turma da Mônica"), None, Some(chapter), None);
+        }
+        check("Mafalda Tomo 3", Some("Mafalda"), Some(3.0), None, None);
+        check("Mafalda Volume 3", Some("Mafalda"), Some(3.0), None, None);
+    }
+
+    #[test]
+    fn japanese_chinese_and_korean_marks() {
+        for (stem, series, volume, chapter) in [
+            ("進撃の巨人 第3巻", Some("進撃の巨人"), Some(3.0), None),
+            ("進撃の巨人第3巻", Some("進撃の巨人"), Some(3.0), None),
+            ("進撃の巨人 3巻", Some("進撃の巨人"), Some(3.0), None),
+            ("進撃の巨人 ３巻", Some("進撃の巨人"), Some(3.0), None),
+            ("進撃の巨人 第12話", Some("進撃の巨人"), None, Some(12.0)),
+            ("一人之下 第3卷", Some("一人之下"), Some(3.0), None),
+            ("一人之下 第12话", Some("一人之下"), None, Some(12.0)),
+            ("西游记 第12回", Some("西游记"), None, Some(12.0)),
+            ("신의 탑 3권", Some("신의 탑"), Some(3.0), None),
+            ("신의 탑 12화", Some("신의 탑"), None, Some(12.0)),
+            ("신의 탑 제3권", Some("신의 탑"), Some(3.0), None),
+            ("第3巻", None, Some(3.0), None),
+            (
+                "ワンピース 第2巻 第12話",
+                Some("ワンピース"),
+                Some(2.0),
+                Some(12.0),
+            ),
+        ] {
+            let n = parse(stem);
+            assert_eq!(n.series.as_deref(), series, "{stem}: {n:?}");
+            assert_eq!((n.volume, n.chapter), (volume, chapter), "{stem}: {n:?}");
+        }
+        assert_eq!(
+            parse("進撃の巨人 第3巻 出会い").title.as_deref(),
+            Some("出会い")
+        );
+    }
+
+    #[test]
+    fn words_that_are_no_marks() {
+        for stem in [
+            "Cap America",
+            "Capitão América",
+            "Capital",
+            "Recap",
+            "Edward",
+            "Ed Wood",
+            "Edge of Tomorrow",
+            "Wolfpack Chronicles",
+            "Escape",
+            "Decameron",
+            "Each Other",
+            "100回泣くこと",
+            "3권력",
+            "1화학 이야기",
+            "第一の事件",
+        ] {
+            let n = parse(stem);
+            assert_eq!((n.volume, n.chapter), (None, None), "{stem}: {n:?}");
+        }
+        // The number is the bare one at the end, as before: no issue mark.
+        assert!(parse("Ed 209").bare_number);
+        assert!(parse("Recap 3").bare_number);
+    }
+
+    #[test]
     fn issue_numbers_and_the_year_of_western_comics() {
         let n = parse("Batman (2016) #001");
         assert_eq!(n.series.as_deref(), Some("Batman (2016)"));
@@ -709,6 +902,25 @@ mod tests {
         assert_eq!(parse_folder("v03"), FolderRole::Volume(3.0));
         assert_eq!(parse_folder("Chapter 10.5"), FolderRole::Chapter(10.5));
         assert_eq!(parse_folder("c010"), FolderRole::Chapter(10.0));
+        for (name, role) in [
+            ("Tomo 2", FolderRole::Volume(2.0)),
+            ("第3巻", FolderRole::Volume(3.0)),
+            ("3巻", FolderRole::Volume(3.0)),
+            ("第3卷", FolderRole::Volume(3.0)),
+            ("3권", FolderRole::Volume(3.0)),
+            ("Capítulo 4", FolderRole::Chapter(4.0)),
+            ("cap.4", FolderRole::Chapter(4.0)),
+            ("Edição 4", FolderRole::Chapter(4.0)),
+            ("第12話", FolderRole::Chapter(12.0)),
+            ("第12回", FolderRole::Chapter(12.0)),
+            ("12화", FolderRole::Chapter(12.0)),
+        ] {
+            assert_eq!(parse_folder(name), role, "{name}");
+        }
+        assert_eq!(
+            parse_folder("Cap America"),
+            FolderRole::Series("Cap America".into())
+        );
         assert_eq!(parse_folder("Specials"), FolderRole::Special);
         assert_eq!(parse_folder("Omake"), FolderRole::Special);
         assert_eq!(
