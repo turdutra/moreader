@@ -102,6 +102,13 @@
     <string name="reader_speak_next">Next sentence</string>
     <string name="reader_speak_previous">Previous sentence</string>
     <string name="reader_speak_stop">Stop reading aloud</string>
+    <string name="reader_voice_listen">Listen</string>
+    <string name="reader_voice_play">Play</string>
+    <string name="reader_voice_pause">Pause</string>
+    <string name="reader_voice_stop">Stop listening</string>
+    <string name="reader_voice_back">Back to the voice</string>
+    <string name="reader_voice_from_here">Listen from here</string>
+    <string name="reader_voice_failed">The audiobook could not be played from here.</string>
     <string name="reader_speak_speed">%1$s×</string>
     <string name="reader_speak_voice">Voice</string>
     <string name="reader_speak_voice_default">The phone\'s default</string>
