@@ -83,6 +83,7 @@ class MoreaderApi(
     private val synced: suspend () -> Long = { 0 },
     /** The server refused a write because it was restored from an older copy. */
     private val onRestored: () -> Unit = {},
+    private val maxAnswerBytes: Long = MAX_ANSWER_BYTES,
 ) {
     /** Also the probe of [Reachability], so it is tried even while other reads fail at once. */
     suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer(), always = true)
@@ -358,7 +359,7 @@ class MoreaderApi(
 
                         else -> {
                             if (!it.isSuccessful) throw errorOf(it)
-                            val text = it.body.string()
+                            val text = textOf(it)
                             InStepAnswer.Found(decode(it, InStepDto.serializer(), text), text, it.header("ETag"))
                         }
                     }
@@ -1186,7 +1187,7 @@ class MoreaderApi(
     private fun <T> decode(
         response: Response,
         serializer: kotlinx.serialization.KSerializer<T>,
-        text: String = response.body.string(),
+        text: String = textOf(response),
     ): T =
         try {
             json.decodeFromString(serializer, text)
@@ -1195,6 +1196,13 @@ class MoreaderApi(
         } catch (e: IllegalArgumentException) {
             throw unreadable(response, text, e)
         }
+
+    /** All of an answer, which has to fit into memory: one without an end would end the app. */
+    private fun textOf(response: Response): String {
+        val source = response.body.source()
+        if (source.request(maxAnswerBytes + 1)) throw BadResponseException("The answer of the server is too long")
+        return response.body.string()
+    }
 
     /**
      * JSON of another shape is a version mismatch. Anything that is not JSON is not our server answering, once signed
@@ -1277,7 +1285,7 @@ class MoreaderApi(
     }
 
     private fun errorOf(response: Response): ApiException {
-        val body = runCatching { response.body.string() }.getOrDefault("")
+        val body = runCatching { textOf(response) }.getOrDefault("")
         val parsed = runCatching { json.decodeFromString(ErrorBodyDto.serializer(), body) }.getOrNull()
         if (response.code == 412) onRestored()
         return ApiException(
@@ -1298,6 +1306,9 @@ class MoreaderApi(
         const val MAX_ERROR_BODY = 64 * 1024
 
         const val MAX_EXPORT_BYTES = 32L * 1024 * 1024
+
+        /** Far more than the first sync of somebody who marked every page, or the sentences of the longest book. */
+        const val MAX_ANSWER_BYTES = 64L * 1024 * 1024
         const val MAX_DICTIONARY_BYTES = 4L * 1024 * 1024 * 1024
     }
 }

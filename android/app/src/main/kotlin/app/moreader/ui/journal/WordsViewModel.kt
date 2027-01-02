@@ -71,7 +71,7 @@ class WordsViewModel(
                     _state.update {
                         it.copy(
                             // Two rows with one id end the app.
-                            words = if (more) (it.words + page.items).distinctBy(WordDto::id) else page.items,
+                            words = ((if (more) it.words else emptyList()) + page.items).distinctBy(WordDto::id),
                             total = page.total,
                             offline = page.offline,
                             loading = false,

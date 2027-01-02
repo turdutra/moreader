@@ -7,6 +7,7 @@ import app.moreader.data.instep.InStepStore
 import app.moreader.support.Broken
 import app.moreader.support.FakeServer
 import app.moreader.support.TestHttp
+import app.moreader.support.fillUp
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -157,5 +158,36 @@ class InStepOffersTest {
                     null
                 }
             assertNull(offers.forReading(1, null))
+        }
+
+    @Test fun `a map longer than a row Android gives back is used and not kept`() =
+        runBlocking {
+            val anchors = (0..120_000).joinToString(",") { "[$it.25,0,0.123456]" }
+            server.json(
+                "GET",
+                "/api/v1/works/7/in-step",
+                """{"level":2,"ebook_item_id":1,"audio_item_id":2,"chapters":["a.xhtml"],"made_at":0,
+                   "anchors":[$anchors],"titles":[]}""",
+            )
+            val store = InStepStore(TestHttp(listOf(server.baseUrl)).api(server.baseUrl), db.journal(), serverId = 1)
+            assertEquals(120_001, store.refresh(1)!!.anchors.size)
+            // The second opening reads what is kept: a row of over 2 MB throws.
+            assertEquals(120_001, store.refresh(1)!!.anchors.size)
+            assertNull(store.kept(1))
+        }
+
+    @Test fun `a phone without room has the map all the same`() =
+        runBlocking {
+            val anchors = (0..9_000).joinToString(",") { "[$it.25,0,0.123456]" }
+            server.json(
+                "GET",
+                "/api/v1/works/7/in-step",
+                """{"level":2,"ebook_item_id":1,"audio_item_id":2,"chapters":["a.xhtml"],"made_at":0,
+                   "anchors":[$anchors],"titles":[]}""",
+            )
+            val store = InStepStore(TestHttp(listOf(server.baseUrl)).api(server.baseUrl), db.journal(), serverId = 1)
+            db.fillUp()
+            assertEquals(9_001, store.refresh(1)!!.anchors.size)
+            assertNull(store.kept(1))
         }
 }

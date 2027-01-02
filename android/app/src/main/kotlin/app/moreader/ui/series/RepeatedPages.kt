@@ -57,7 +57,8 @@ fun RepeatedPagesDialog(
         failure = null
         try {
             change()
-            groups = api.repeatedPages(seriesId).groups
+            // Two rows with one key end the app.
+            groups = api.repeatedPages(seriesId).groups.distinctBy { it.sample }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

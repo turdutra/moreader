@@ -105,4 +105,8 @@ class VoiceLookTest {
         repeat(3) { assertEquals("0.25 4", Script.toString(run(PAGED_SCREEN))) }
         assertEquals(1, Script.toNumber(run("counted")).toInt())
     }
+
+    @Test fun `no words are nowhere, and looking for them ends`() {
+        assertEquals("", look("", before = "cold day. "))
+    }
 }
