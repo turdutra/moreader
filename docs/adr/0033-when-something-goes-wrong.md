@@ -68,4 +68,5 @@ The same rules for the pages in a browser. Each was broken somewhere and has a t
 - **A browser has one session, whatever its tabs show.** `moreader.account.signedIn` holds the id of whoever is signed in. A tab of somebody else sends nothing more and is loaded anew
   (`takenOver`, checked before every request). Time that waits to be sent (`outbox.ts`) belongs to who read, and is never sent for the next person.
 - **Signing out** first finishes what needs the session. If the server is away, the session ends at the next start, before anything is shown.
+- **What was typed is kept** in a field that is saved without a button, also when Escape or "Close" takes it away (`savesItself.ts`). What could not be saved is said, and is still there.
 - **No page without words**, also when the code or the texts of the app do not come: `routes/+error.svelte`, and `src/error.html` in both languages.

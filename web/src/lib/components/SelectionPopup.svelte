@@ -2,12 +2,13 @@
 	// The popup at a selection (colours, note, copy, "Look up" and "Translate"; ADR 0020) and at a
 	// highlight that was tapped (colour, note, delete).
 	import NoteDialog from './NoteDialog.svelte';
-	import { HIGHLIGHT_COLORS } from '../api/reader2';
+	import { HIGHLIGHT_COLORS, type Annotation } from '../api/reader2';
 	import { highlightColor, textOf } from '../annotations/list';
 	import { languageName } from '../dictionary/language';
 	import { t } from '../i18n/index.svelte';
 	import { placePopover } from '../reader/popover';
 	import type { ReaderTools } from '../reader/tools.svelte';
+	import { savesItself } from '../savesItself';
 
 	interface Props {
 		tools: ReaderTools;
@@ -36,6 +37,10 @@
 	function keepSelection(event: MouseEvent) {
 		if (!(event.target as HTMLElement).closest('textarea, input, a')) event.preventDefault();
 	}
+
+	/** The buttons here take no focus, and Escape closes: what was typed is saved all the same. */
+	const noteOf = (a: Annotation) =>
+		savesItself(a.note ?? '', (text) => void tools.saveNote(a.id, text));
 
 	/** "Note" on a selection opens the new highlight with the cursor in its note. */
 	function focusNote(node: HTMLTextAreaElement) {
@@ -99,15 +104,14 @@
 			<p class="quote">{textOf(edited).highlight ?? ''}</p>
 			<label class="note">
 				<span>{t('common.note')}</span>
-				<textarea
-					rows="3"
-					maxlength="4000"
-					value={edited.note ?? ''}
-					{@attach focusNote}
-					onchange={(e) => {
-						const note = e.currentTarget.value.trim();
-						void tools.store.update(edited.id, { note: note === '' ? null : note });
-					}}></textarea>
+				{#key edited.id}
+					<textarea
+						rows="3"
+						maxlength="4000"
+						value={tools.typedNote(edited)}
+						{@attach focusNote}
+						{@attach noteOf(edited)}></textarea>
+				{/key}
 			</label>
 			<button
 				type="button"

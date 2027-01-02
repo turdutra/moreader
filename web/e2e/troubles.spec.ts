@@ -196,6 +196,39 @@ test('closing a footnote gives the focus back to its link', async ({ browser }) 
 	await context.close();
 });
 
+test('a note typed on a highlight is kept, however its popup is closed', async ({ browser }) => {
+	const { context, page } = await openHostile(browser, notesEpub(), false);
+	await shown(page).toContain('A marked note');
+	const { item } = await find(context.request, /alice/i, 'epub');
+	const popup = page.getByTestId('selection-popup');
+	const notes = async () =>
+		(await (await context.request.get(`/api/v1/items/${item}/annotations`)).json())
+			.map((a: { note: string | null }) => a.note)
+			.filter((note: string | null) => note?.startsWith('typed'))
+			.sort();
+	for (const [nth, close] of [
+		() => popup.getByRole('button', { name: 'Close' }).click(),
+		() => page.keyboard.press('Escape')
+	].entries()) {
+		await chapter(page)!.evaluate((n) => {
+			const words = document.querySelectorAll('p')[n + 2];
+			getSelection()!.selectAllChildren(words);
+		}, nth);
+		await popup.getByRole('button', { name: 'Note', exact: true }).click();
+		await expect(popup.locator('textarea')).toBeFocused();
+		await page.keyboard.type(`typed ${nth}`);
+		await close();
+		await expect(popup).toBeHidden();
+		await expect.poll(async () => (await notes()).at(-1)).toBe(`typed ${nth}`);
+	}
+	// This book is the tests' own: what was made here does not stay.
+	const all = await (await context.request.get(`/api/v1/items/${item}/annotations`)).json();
+	for (const a of all as { id: string; note: string | null }[])
+		if (a.note?.startsWith('typed'))
+			await context.request.delete(`/api/v1/annotations/${a.id}`, { headers });
+	await context.close();
+});
+
 // --- places ---
 
 test('a place that cannot be read is not taken for a book never opened', async ({ browser }) => {

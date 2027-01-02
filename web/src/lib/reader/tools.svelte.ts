@@ -77,6 +77,8 @@ export class ReaderTools {
 	clipError = $state<string | null>(null);
 	clipBusy = $state(false);
 	private busy = false;
+	/** Notes that could not be saved, by highlight: still there when it is opened again. */
+	private unsaved: Record<string, string> = {};
 	/** The selection whose word was kept, so that closing and opening counts once. */
 	private kept: string | null = null;
 	private messageTimer: ReturnType<typeof setTimeout> | undefined;
@@ -297,6 +299,27 @@ export class ReaderTools {
 		if (!made || this.clip !== clip) return;
 		this.clip = null;
 		this.close();
+	}
+
+	/** What the note's field starts with. */
+	typedNote(a: Annotation): string {
+		return this.unsaved[a.id] ?? a.note ?? '';
+	}
+
+	/** Save the note of a highlight, and say so when that does not work. */
+	async saveNote(id: string, typed: string): Promise<void> {
+		const note = typed.trim();
+		const a = this.store.list.find((x) => x.id === id);
+		// Deleted, or nothing new.
+		const done =
+			!a ||
+			note === (a.note ?? '') ||
+			(await this.store.update(id, { note: note === '' ? null : note })) !== null;
+		if (done) delete this.unsaved[id];
+		else {
+			this.unsaved[id] = typed;
+			this.say(this.store.error ?? '');
+		}
 	}
 
 	async recolor(color: HighlightColor): Promise<void> {
