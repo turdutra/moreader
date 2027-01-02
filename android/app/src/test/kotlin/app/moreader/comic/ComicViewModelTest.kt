@@ -16,6 +16,7 @@ import app.moreader.support.expectThrows
 import app.moreader.support.stop
 import app.moreader.ui.comic.ComicLoadState
 import app.moreader.ui.comic.ComicViewModel
+import app.moreader.ui.comic.Hiding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -248,6 +249,60 @@ class ComicViewModelTest {
                         """{"id":20,"title":"v2","kinds":["comic"],"missing":false,"item_id":200,"volume_number":2.0}""",
             )
         assertNull(ready(vm).comic.next)
+    }
+
+    @Test fun `hiding asks how many comics have the page, hides it, and undo brings it back where the reader was`() {
+        settings = store()
+        var hidden = false
+
+        fun list() =
+            """{"count":180,"hidden_revision":1,"pages":[""" +
+                (0 until 180).joinToString(",") { """{"index":$it,"name":"$it.jpg","hidden":${hidden && it == 36}}""" } +
+                "]}"
+        val vm =
+            serve(beforeStart = {
+                fake.on("GET", "/api/v1/items/200/pages") { FakeServer.jsonResponse(list()) }
+                fake.on("POST", "/api/v1/items/200/pages/36/hide") {
+                    if (it.url.queryParameter("dry_run") != "true") hidden = true
+                    FakeServer.jsonResponse("""{"comics":3,"exact":false,"page_only":false}""")
+                }
+                fake.on("POST", "/api/v1/items/200/pages/36/show") {
+                    hidden = false
+                    FakeServer.jsonResponse("""{"comics":3,"exact":false,"page_only":false}""")
+                }
+            })
+
+        fun until(what: String, done: () -> Boolean) {
+            val end = System.currentTimeMillis() + 10_000
+            while (!done()) {
+                check(System.currentTimeMillis() < end) { "$what did not happen" }
+                Thread.sleep(20)
+            }
+        }
+
+        fun hiddenPages() = runBlocking { ready(vm).comic.source.pages() }.filter { it.hidden }.map { it.index }
+        ready(vm)
+        // The reader turns to page 37.
+        vm.onPage(37, 180)
+
+        vm.askToHide(36)
+        until("the question") { vm.hiding.value is Hiding.Ask }
+        assertEquals(3, (vm.hiding.value as Hiding.Ask).change.comics)
+        assertEquals("only asked", emptyList<Int>(), hiddenPages())
+        assertEquals(0, ready(vm).comic.jumps)
+
+        vm.setHidden(36, hide = true)
+        until("hiding") { vm.hiding.value == Hiding.Done(36) }
+        assertEquals(listOf(36), hiddenPages())
+        // The reader is built again at the page it was on, and goes on from there.
+        assertEquals(37, ready(vm).comic.startPage)
+        assertEquals(1, ready(vm).comic.jumps)
+
+        vm.setHidden(36, hide = false)
+        until("undo") { ready(vm).comic.jumps == 2 }
+        assertNull(vm.hiding.value)
+        assertEquals(emptyList<Int>(), hiddenPages())
+        assertEquals(37, ready(vm).comic.startPage)
     }
 
     @Test fun `a visit to a clipping leaves the saved page until another page is turned to`() {
