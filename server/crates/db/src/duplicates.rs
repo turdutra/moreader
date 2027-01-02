@@ -5,6 +5,7 @@
 //! but by [`set_works_apart`] and [`set_items_apart`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use domain::duplicate::{Candidate, Facts, Pair, Reason, group, identifiers};
 
@@ -74,6 +75,16 @@ async fn pairs_of(db: &Db, sql: &'static str) -> Result<HashSet<(i64, i64)>> {
     Ok(rows.into_iter().collect())
 }
 
+/// All files of the items that have a file which is there more than once. Of the others no copy can
+/// be found, and they are nearly all of a library.
+const FILES_IN_COMMON: &str = "SELECT item_id, fingerprint FROM item_files
+     WHERE missing_since IS NULL AND fingerprint <> '' AND item_id IN (
+         SELECT item_id FROM item_files WHERE missing_since IS NULL AND fingerprint IN (
+             SELECT fingerprint FROM item_files
+             WHERE missing_since IS NULL AND fingerprint <> ''
+             GROUP BY fingerprint HAVING COUNT(*) > 1))
+     ORDER BY item_id, fingerprint";
+
 /// The groups of the works this user sees listed: hidden, gone and trashed ones are left out, and
 /// so are works none of whose files is there.
 pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
@@ -92,12 +103,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
     )
     .fetch_all(db.pool())
     .await?;
-    let files: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT item_id, fingerprint FROM item_files
-         WHERE missing_since IS NULL AND fingerprint <> '' ORDER BY item_id, fingerprint",
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let files: Vec<(i64, String)> = sqlx::query_as(FILES_IN_COMMON).fetch_all(db.pool()).await?;
     let credits: Vec<(i64, String)> = sqlx::query_as(
         "SELECT wa.work_id, a.name FROM work_authors wa JOIN authors a ON a.id = wa.author_id
          WHERE wa.role = 'author'",
@@ -131,28 +137,29 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
         authors.entry(work).or_default().push(name);
     }
     let works: Vec<&WorkRow> = works.iter().filter(|w| held.contains_key(&w.id)).collect();
-    let candidates: Vec<Candidate> = works
-        .iter()
-        .map(|w| {
-            let held = &held[&w.id];
-            Candidate::new(&Facts {
-                title: &w.title,
-                subtitle: w.subtitle.as_deref(),
-                authors: authors.get(&w.id).map_or(&[][..], Vec::as_slice),
-                series_id: w.series_id,
-                series_index: w.series_index,
-                volume: w.volume_number,
-                chapter: w.chapter_number,
-                volume_end: w.volume_end,
-                chapter_end: w.chapter_end,
-                language: w.language.as_deref(),
-                comic: held.comic,
-                ebook: held.ebook,
-                audio: held.audio,
-                duration_s: held.duration_s,
-            })
+    let prepared = |w: &WorkRow| {
+        let held = &held[&w.id];
+        Candidate::new(&Facts {
+            title: &w.title,
+            subtitle: w.subtitle.as_deref(),
+            authors: authors.get(&w.id).map_or(&[][..], Vec::as_slice),
+            series_id: w.series_id,
+            series_index: w.series_index,
+            volume: w.volume_number,
+            chapter: w.chapter_number,
+            volume_end: w.volume_end,
+            chapter_end: w.chapter_end,
+            language: w.language.as_deref(),
+            comic: held.comic,
+            ebook: held.ebook,
+            audio: held.audio,
+            duration_s: held.duration_s,
         })
-        .collect();
+    };
+    // Only of the works that are compared with another: most have nothing to be compared with, and
+    // the words of a whole library take tens of MB.
+    let compared: Vec<OnceLock<Candidate>> = vec![OnceLock::new(); works.len()];
+    let candidate = |i: usize| compared[i].get_or_init(|| prepared(works[i]));
     let index: HashMap<i64, usize> = works.iter().enumerate().map(|(i, w)| (w.id, i)).collect();
 
     // The same file: items whose files are the same, all of them. One track in common (a
@@ -197,9 +204,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
         split.contains(&(x.min(y), x.max(y)))
     };
     let may_pair = |a: usize, b: usize| {
-        !apart_by_hand(a, b)
-            && !split_apart(a, b)
-            && !candidates[a].certainly_differs(&candidates[b])
+        !apart_by_hand(a, b) && !split_apart(a, b) && !candidate(a).certainly_differs(candidate(b))
     };
     let mut pairs: Vec<Pair> = same_file_pairs
         .iter()
@@ -214,7 +219,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
     // One ISBN or ASIN (comics are only compared by series and number).
     let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, work) in works.iter().enumerate() {
-        if !candidates[i].is_comic() {
+        if !held[&work.id].comic {
             for id in identifiers(work.isbn.as_deref(), work.asin.as_deref()) {
                 by_id.entry(id).or_default().push(i);
             }
@@ -239,8 +244,8 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
 
     // Nearly the same title: within one author and first letter.
     let mut blocks: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, candidate) in candidates.iter().enumerate() {
-        for key in candidate.block_keys() {
+    for (i, work) in works.iter().enumerate() {
+        for key in prepared(work).block_keys() {
             blocks.entry(key).or_default().push(i);
         }
     }
@@ -248,7 +253,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
     for block in blocks.values() {
         for (i, &a) in block.iter().enumerate() {
             for &b in &block[i + 1..] {
-                if candidates[a].nearly_the_same(&candidates[b]) && may_pair(a, b) {
+                if candidate(a).nearly_the_same(candidate(b)) && may_pair(a, b) {
                     alike.insert((a.min(b), a.max(b)));
                 }
             }
@@ -258,7 +263,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
     // duplicates; those it refused are.
     let across: Vec<(i64, i64)> = alike
         .iter()
-        .filter(|&&(a, b)| candidates[a].formats_differ(&candidates[b]))
+        .filter(|&&(a, b)| candidate(a).formats_differ(candidate(b)))
         .map(|&(a, b)| (works[a].id, works[b].id))
         .collect();
     let joined = link::would_join(db, &across).await?;
@@ -276,7 +281,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
     let apart = |a: usize, b: usize| {
         let sure = same_file_pairs.contains(&(a.min(b), a.max(b)));
         apart_by_hand(a, b)
-            || (!sure && (split_apart(a, b) || candidates[a].certainly_differs(&candidates[b])))
+            || (!sure && (split_apart(a, b) || candidate(a).certainly_differs(candidate(b))))
     };
     let mut groups: Vec<Group> = group(pairs, apart)
         .into_iter()
@@ -285,7 +290,7 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
             formats_differ: members.iter().any(|&a| {
                 members
                     .iter()
-                    .any(|&b| candidates[a].formats_differ(&candidates[b]))
+                    .any(|&b| candidate(a).formats_differ(candidate(b)))
             }),
             works: members.iter().map(|&i| works[i].id).collect(),
         })
