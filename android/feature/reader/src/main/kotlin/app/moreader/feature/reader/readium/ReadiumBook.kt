@@ -273,9 +273,15 @@ class ReadiumBook internal constructor(
             val manifest = this.manifest
             container =
                 TransformingContainer(container) { url: Url, resource: Resource ->
-                    val mediaType = manifest.linkWithHref(url)?.mediaType?.toString()
+                    val link = manifest.linkWithHref(url)
+                    val mediaType = link?.mediaType?.toString()
                     val path = url.path.orEmpty()
-                    val kind = MarkupSanitizer.kindOfMediaType(mediaType) ?: MarkupSanitizer.kindOfPath(path)
+                    // A page of the book is shown in a web view whatever the book says it is.
+                    val page = link != null && link in manifest.readingOrder && mediaType?.startsWith("image/") != true
+                    val kind =
+                        MarkupSanitizer.kindOfMediaType(mediaType)
+                            ?: MarkupSanitizer.kindOfPath(path)
+                            ?: MarkupSanitizer.Kind.Html.takeIf { page }
                     when {
                         kind != null -> sanitizing(resource, kind, note)
                         isScript(mediaType, path) -> emptied(resource)

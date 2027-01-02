@@ -237,8 +237,10 @@ class ReadiumBookTest {
                 )
             // every (X)HTML page, including a chapter whose <html> comes late (a long comment first) and one the
             // manifest types as html
-            for (path in listOf("OEBPS/ch1.xhtml", "OEBPS/ch2.xhtml", "OEBPS/late.xhtml", "OEBPS/page.html")) {
+            val pages = listOf("ch1.xhtml", "ch2.xhtml", "late.xhtml", "page.html", "odd.foo", "odder.foo")
+            for (path in pages.map { "OEBPS/$it" }) {
                 val page = text(path)
+                assertFalse("$path: $page", "<script" in page)
                 assertTrue("$path: $page", "http-equiv=\"Content-Security-Policy\"".lowercase() in page.lowercase())
                 assertTrue("$path: $page", ReadiumBook.PAGE_CSP in page)
                 assertFalse("$path: $page", "tracker.example" in page)
@@ -320,9 +322,11 @@ class ReadiumBookTest {
                     "js" to ("book.js" to "text/javascript"),
                     "css" to ("style.css" to "text/css"),
                     "p" to ("pic.png" to "image/png"),
+                    "o1" to ("odd.foo" to "application/vnd.odd+xml"),
+                    "o2" to ("odder.foo" to "foo/bar"),
                 )
             val manifest = items.joinToString("") { (id, f) -> """<item id="$id" href="${f.first}" media-type="${f.second}"/>""" }
-            val spine = listOf("c1", "c2", "c3", "c4", "c5").joinToString("") { """<itemref idref="$it"/>""" }
+            val spine = listOf("c1", "c2", "c3", "c4", "c5", "o1", "o2").joinToString("") { """<itemref idref="$it"/>""" }
             add(
                 "OEBPS/content.opf",
                 """<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">""" +
@@ -335,6 +339,13 @@ class ReadiumBookTest {
             add("OEBPS/ch1.xhtml", page)
             add("OEBPS/ch2.xhtml", page.replace("<p>text</p>", """<p style="background:url(https://tracker.example/b.png)">two</p>"""))
             // more than 4 KB of comment before <html>: the policy must not depend on where the root element starts
+            // Of a type and a name nobody knows, but pages all the same.
+            for (odd in listOf(
+                "odd.foo",
+                "odder.foo",
+            )) {
+                add("OEBPS/$odd", page.replace("<p>text</p>", "<script>alert(1)</script><p>odd</p>"))
+            }
             add("OEBPS/late.xhtml", page.replace("<html ", "<!-- " + "x".repeat(6000) + " --><html "))
             add("OEBPS/page.html", "<html><head><title>h</title></head><body><img src=\"https://tracker.example/h.gif\"/></body></html>")
             add(
