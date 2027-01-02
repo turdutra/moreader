@@ -29,4 +29,6 @@ workspace = true
 
 [dev-dependencies]
 domain = { version = "0.4.1", path = "../crates/domain" }
+# `testutil`: small test files.
+scanner = { version = "0.4.1", path = "../crates/scanner", features = ["testing"] }
 tempfile = "3.27.0"

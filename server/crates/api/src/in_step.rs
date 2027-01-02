@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use db::in_step::StoredMap;
 use db::{ItemKind, access::Access, in_step, items, libraries};
-use domain::in_step::{Audio, Map, Text, TocEntry, pair};
+use domain::in_step::{Audio, Map, Text, TocEntry};
 use domain::xpointer::Chapter;
 use scanner::epubchapter::EpubZip;
 use serde::{Deserialize, Serialize};
@@ -319,72 +319,25 @@ pub(crate) async fn of_pair(
         return Ok(None);
     };
     let ebook_fingerprint = format!("{VERSION}:{}:{}", file.fingerprint, file.size);
-    let stored = |row: Option<StoredMap>| {
-        row.filter(|r| {
-            r.ebook_fingerprint == ebook_fingerprint && r.audio_fingerprint == heard.fingerprint
-        })
-    };
-    let mut row = stored(in_step::get(&state.db, ebook, audio).await?);
+    let mut row = in_step::get(&state.db, ebook, audio)
+        .await?
+        .filter(|r| r.is_of(&ebook_fingerprint, &heard.fingerprint));
     if row.is_none() {
         let Some(library) = libraries::get(&state.db, file.library_id).await? else {
             return Ok(None);
         };
-        let _turn = state
-            .places
-            .turns
-            .acquire()
+        let pair = Pair {
+            ebook,
+            audio,
+            epub: (library.root, file.path),
+            ebook_fingerprint,
+            heard,
+        };
+        // In its own task: it goes on when the request is given up, so that its turn lasts as long as
+        // the work, and whoever asks next finds the map instead of starting again.
+        row = tokio::spawn(make(state.clone(), pair))
             .await
-            .map_err(ApiError::internal)?;
-        // Made while this one waited.
-        row = stored(in_step::get(&state.db, ebook, audio).await?);
-        if row.is_none() {
-            let tracks = match heard.files {
-                Some((library, paths)) => libraries::get(&state.db, library)
-                    .await?
-                    .map(|library| (library.root, paths)),
-                None => None,
-            };
-            let (root, path) = (library.root, file.path);
-            let chapters = heard.audio;
-            let made = tokio::task::spawn_blocking(move || {
-                let opened = open_in_root_blocking(Path::new(&root), &path).ok()?;
-                Some(read_book(opened).and_then(|text| {
-                    let tagged = tracks.and_then(|(root, paths)| {
-                        let titles = track_titles(Path::new(&root), &paths)?;
-                        let mut audio = chapters.clone();
-                        for (chapter, title) in audio.chapters.iter_mut().zip(titles) {
-                            chapter.0 = title;
-                        }
-                        pair(&text, &audio)
-                    });
-                    tagged.or_else(|| pair(&text, &chapters))
-                }))
-            })
-            .await;
-            let map = match made {
-                // A file that cannot be opened now may open later: nothing is noted.
-                Ok(None) => return Ok(None),
-                Ok(Some(map)) => map,
-                // A panic over a hostile file: no map of this file.
-                Err(e) => {
-                    tracing::warn!(ebook, error = %e, "cannot pair a book with its audiobook");
-                    None
-                }
-            };
-            let map_json = map
-                .map(|m| serde_json::to_string(&Anchors::from(m)))
-                .transpose()
-                .map_err(ApiError::internal)?;
-            let new = StoredMap {
-                ebook_fingerprint: ebook_fingerprint.clone(),
-                audio_fingerprint: heard.fingerprint.clone(),
-                level: LEVEL,
-                map_json,
-                made_at: unix_now(),
-            };
-            in_step::put(&state.db, ebook, audio, &new).await?;
-            row = Some(new);
-        }
+            .map_err(ApiError::internal)??;
     }
     let Some(StoredMap {
         map_json: Some(json),
@@ -405,6 +358,85 @@ pub(crate) async fn of_pair(
         titles: map.titles,
         made_at,
     }))
+}
+
+/// Two items a map is made of.
+struct Pair {
+    ebook: i64,
+    audio: i64,
+    /// The folder of its library, and the path in it.
+    epub: (String, String),
+    ebook_fingerprint: String,
+    heard: Heard,
+}
+
+/// Makes the map of a pair and keeps it, when its turn comes. `None`: the ebook cannot be opened now.
+async fn make(state: AppState, pair: Pair) -> Result<Option<StoredMap>, ApiError> {
+    let Pair {
+        ebook,
+        audio,
+        epub: (root, path),
+        ebook_fingerprint,
+        heard,
+    } = pair;
+    let _turn = state
+        .places
+        .turns
+        .acquire()
+        .await
+        .map_err(ApiError::internal)?;
+    // Made while this one waited.
+    let row = in_step::get(&state.db, ebook, audio)
+        .await?
+        .filter(|r| r.is_of(&ebook_fingerprint, &heard.fingerprint));
+    if row.is_some() {
+        return Ok(row);
+    }
+    let tracks = match heard.files {
+        Some((library, paths)) => libraries::get(&state.db, library)
+            .await?
+            .map(|library| (library.root, paths)),
+        None => None,
+    };
+    let chapters = heard.audio;
+    let made = tokio::task::spawn_blocking(move || {
+        let opened = open_in_root_blocking(Path::new(&root), &path).ok()?;
+        Some(read_book(opened).and_then(|text| {
+            let tagged = tracks.and_then(|(root, paths)| {
+                let titles = track_titles(Path::new(&root), &paths)?;
+                let mut audio = chapters.clone();
+                for (chapter, title) in audio.chapters.iter_mut().zip(titles) {
+                    chapter.0 = title;
+                }
+                domain::in_step::pair(&text, &audio)
+            });
+            tagged.or_else(|| domain::in_step::pair(&text, &chapters))
+        }))
+    })
+    .await;
+    let map = match made {
+        // A file that cannot be opened now may open later: nothing is noted.
+        Ok(None) => return Ok(None),
+        Ok(Some(map)) => map,
+        // A panic over a hostile file: no map of this file.
+        Err(e) => {
+            tracing::warn!(ebook, error = %e, "cannot pair a book with its audiobook");
+            None
+        }
+    };
+    let map_json = map
+        .map(|m| serde_json::to_string(&Anchors::from(m)))
+        .transpose()
+        .map_err(ApiError::internal)?;
+    let new = StoredMap {
+        ebook_fingerprint,
+        audio_fingerprint: heard.fingerprint,
+        level: LEVEL,
+        map_json,
+        made_at: unix_now(),
+    };
+    in_step::put(&state.db, ebook, audio, &new).await?;
+    Ok(Some(new))
 }
 
 pub(crate) struct Heard {
@@ -585,4 +617,66 @@ fn read_book(file: File) -> Option<Text> {
         })
         .collect();
     Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use db::items::{NewItem, NewItemFile};
+
+    use super::*;
+
+    /// Else a client that gives up before a slow book is done has it read again each time.
+    #[tokio::test]
+    async fn a_map_is_kept_when_the_request_is_given_up() {
+        let db = db::Db::open_in_memory().await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("b.epub"), b"no zip, so no map").unwrap();
+        let root = folder.path().to_str().unwrap();
+        let library = libraries::create(&db, "L", root, None).await.unwrap().id;
+        let work = db::works::insert(&db, &db::works::NewWork::default())
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        for (kind, path, duration_s) in [
+            (ItemKind::Epub, "b.epub", None),
+            (ItemKind::Audio, "b.m4b", Some(60.0)),
+        ] {
+            let item = NewItem {
+                library_id: library,
+                work_id: work,
+                kind,
+                root_path: path.into(),
+                duration_s,
+                pages: None,
+                files: vec![NewItemFile {
+                    path: path.into(),
+                    fingerprint: path.into(),
+                    size: 1,
+                    track_no: None,
+                    duration_s,
+                }],
+            };
+            ids.push(items::insert(&db, &item).await.unwrap());
+        }
+        let (ebook, audio) = (ids[0], ids[1]);
+        let state = AppState::new(db);
+
+        let others = state.places.turns.acquire_many(2).await.unwrap();
+        let given_up =
+            tokio::time::timeout(Duration::from_secs(1), of_pair(&state, ebook, audio)).await;
+        assert!(given_up.is_err(), "it has to wait for its turn");
+        drop(others);
+        let kept = async {
+            while in_step::get(&state.db, ebook, audio)
+                .await
+                .unwrap()
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), kept)
+            .await
+            .expect("the answer is noted");
+    }
 }

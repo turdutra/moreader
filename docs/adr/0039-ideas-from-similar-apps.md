@@ -150,6 +150,8 @@ Decided while building it:
 - Nothing that is there is overwritten: an existing rating or review wins, a read with the same finish date is the same read. The same file twice adds
   nothing. An import can be taken back as a whole for 30 days, except what was changed since.
 - The file is read in memory (at most 10 MB, 20,000 lines) and not kept. No provider is asked.
+- Everybody who writes waits for an import, so a file cannot make it long (2027-01-02): at most 200 reads of one book and 100,000 in all, and a title that
+  more than 200 books have is not matched by title and author.
 
 ### 7. The ebook reader
 - **Type:** the web reader gets the four fonts of the app. "Justified" is one switch and hyphenates by the language of the book. A switch "Only for this book" keeps the settings with

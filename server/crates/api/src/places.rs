@@ -15,6 +15,7 @@ use domain::xpointer::{Chapter, XPointer, cfi_spine_index};
 use scanner::epubchapter::{EpubZip, Spine};
 use serde_json::Value;
 use tokio::sync::Semaphore;
+use tokio::task::JoinError;
 
 use crate::error::ApiError;
 use crate::serve::open_in_root_blocking;
@@ -34,7 +35,7 @@ struct Key {
 }
 
 pub(crate) struct Places {
-    pub(crate) turns: Semaphore,
+    pub(crate) turns: Arc<Semaphore>,
     /// The last books first.
     spines: Mutex<VecDeque<(Key, Arc<Spine>)>>,
 }
@@ -42,9 +43,27 @@ pub(crate) struct Places {
 impl Places {
     pub(crate) fn new() -> Self {
         Self {
-            turns: Semaphore::new(AT_ONCE),
+            turns: Arc::new(Semaphore::new(AT_ONCE)),
             spines: Mutex::default(),
         }
+    }
+
+    /// Reads a book on a blocking thread when its turn comes. The turn lasts as long as `work`, not
+    /// as long as the request: one that is given up does not stop what it started, and asking
+    /// again and again would otherwise have dozens of books in memory.
+    pub(crate) async fn read<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<Result<T, JoinError>, ApiError> {
+        let turn = Arc::clone(&self.turns)
+            .acquire_owned()
+            .await
+            .map_err(ApiError::internal)?;
+        let work = move || {
+            let _turn = turn;
+            work()
+        };
+        Ok(tokio::task::spawn_blocking(work).await)
     }
 
     fn spine(&self, key: Key, book: &mut EpubZip) -> Option<Arc<Spine>> {
@@ -211,20 +230,14 @@ pub(crate) async fn survey(
     let Some(library) = libraries::get(&state.db, file.library_id).await? else {
         return Ok(Survey::default());
     };
-    let _turn = state
-        .places
-        .turns
-        .acquire()
-        .await
-        .map_err(ApiError::internal)?;
     let places = Arc::clone(&state.places);
-    let answer = tokio::task::spawn_blocking(move || {
+    let survey = move || {
         let Ok(opened) = open_in_root_blocking(Path::new(&library.root), &file.path) else {
             return Survey::default();
         };
         read(&places, file_id, opened, pushed.as_deref(), stored.as_ref()).unwrap_or_default()
-    })
-    .await;
+    };
+    let answer = state.places.read(survey).await?;
     // A panic over a hostile file is "not sure", like any other file that cannot be read.
     Ok(answer.unwrap_or_else(|e| {
         tracing::warn!(file_id, error = %e, "cannot read a book for KOReader");
@@ -261,4 +274,36 @@ fn read(
         stored,
         stored_pointer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_turn_lasts_as_long_as_the_work_when_the_request_is_given_up() {
+        let places = Places::new();
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let (started, has_started) = tokio::sync::oneshot::channel();
+        let work = places.read(move || {
+            started.send(()).ok();
+            wait.recv().ok();
+        });
+        tokio::select! {
+            _ = work => panic!("the work cannot have ended"),
+            begun = has_started => begun.unwrap(),
+        }
+        assert_eq!(places.turns.available_permits(), AT_ONCE - 1);
+        drop(go_on);
+        let given_back = async {
+            while places.turns.available_permits() < AT_ONCE {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), given_back)
+            .await
+            .expect("the turn is given back when the work ends");
+    }
 }

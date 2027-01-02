@@ -22,10 +22,12 @@ const MAX_TITLE_CHARS: usize = 500;
 /// another length or the list is of no use.
 pub fn on_timeline(list: &ChapterList, duration_s: f64) -> Option<Vec<(String, f64)>> {
     let seconds = |ms: u64| ms as f64 / 1000.0;
-    let runtime = seconds(
-        list.runtime_ms
-            .or_else(|| list.chapters.iter().map(|c| c.start_ms + c.length_ms).max())?,
-    );
+    let runtime = seconds(list.runtime_ms.or_else(|| {
+        list.chapters
+            .iter()
+            .map(|c| c.start_ms.saturating_add(c.length_ms))
+            .max()
+    })?);
     if (duration_s - runtime).abs() > (runtime * AGREE_SHARE).min(AGREE_SECS) {
         return None;
     }
@@ -180,5 +182,13 @@ mod tests {
             ]
         );
         assert!(on_timeline(&list(3600, &[0]), 3600.0).is_none());
+    }
+
+    #[test]
+    fn times_beyond_every_number_are_no_use_and_no_panic() {
+        let mut odd = list(3600, &[0, 900]);
+        odd.runtime_ms = None;
+        odd.chapters[1].start_ms = u64::MAX;
+        assert!(on_timeline(&odd, 3600.0).is_none());
     }
 }

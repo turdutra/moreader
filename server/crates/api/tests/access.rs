@@ -3502,7 +3502,8 @@ async fn an_imported_book_is_its_importers_alone() {
     // The importer reaches it through the Journal's routes.
     let r = get_as(&w, &other, &format!("/api/v1/works/{theirs}/reads")).await;
     assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
-    // Nobody else does, the admin included, by any route about it.
+    // Nobody else does, the admin included, by any route about it (those that change a book are in
+    // tests/metadata.rs, where there is a provider to ask).
     for (token, work) in [(&w.admin, theirs), (&other, admins), (&w.kid, theirs)] {
         for route in ["reads", "review", ""] {
             let uri = format!("/api/v1/works/{work}/{route}");

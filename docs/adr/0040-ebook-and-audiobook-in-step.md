@@ -101,7 +101,8 @@ LibriVox names its MP3 files by number only and says the chapters in their title
 as the map is made (and the file names when the tags give no map).
 
 **No map** therefore also for: a recording whose chapter timings are wrong, an audiobook in a few large parts, and languages written without spaces,
-whose letters per second fall outside the range. Nothing is made of a book whose files pass 64 MB of markup or that takes more than 20 s.
+whose letters per second fall outside the range. Nothing is made of a book whose files pass 64 MB of markup or that takes more than 20 s. Of a
+chapter's name the first 20 words are compared. A map that was begun is finished and kept, also when whoever asked is gone; two books are read at a time.
 
 **Somewhere else** means more than 2 % of the paired audio or the length of the chapter the reader is in, whichever is less, and in any case
 more than 120 s (about a page). Finished is 99 % in either format. "Declined" is kept on the device it was said on (the browser; the app's
@@ -221,6 +222,9 @@ about 400 MB of the container's gigabyte. The environment is not passed on. It g
 plays (at least 30 minutes, at most 12 hours). **After a restart it starts from the beginning** (the aligner
 works on the whole book at once, and an hour takes about a minute); a job that was started three times without
 ending is given up.
+
+**What it may do.** It runs as the server's user, so it could read the config folder and reach the network; only its environment is empty. The
+decoders and `tract` are Rust, and a file that breaks them costs the job, not the server. More than 64 MB of markup is refused.
 
 **Its answer** is read with bounds and not trusted. A recording whose decoded length is more than 5 % (and a
 minute) off the library's is refused, so that no codec gives wrong times in silence. Times are moved from the
