@@ -107,9 +107,14 @@ mod tests {
         assert!(noted(1).is_empty());
         assert!(noted(0).is_empty());
         assert!(!is_noted(20, 20));
-        // One without a checksum keeps its number and is left out.
-        let page = |crc: u32| (crc != 2).then(|| content(crc));
-        let list = noted((0..20).map(page).collect::<Vec<_>>().into_iter());
+    }
+
+    #[test]
+    fn a_page_without_a_checksum_is_not_noted_and_the_others_keep_their_numbers() {
+        let pages: Vec<Option<Content>> = (0..20)
+            .map(|crc| (crc != 2).then(|| content(crc)))
+            .collect();
+        let list = noted(pages.into_iter());
         let numbers: Vec<u32> = list.iter().map(|(index, _)| *index).collect();
         assert_eq!(numbers, [1, 3, 4, 15, 16, 17, 18, 19]);
         assert_eq!(list[1], (3, content(3)));
