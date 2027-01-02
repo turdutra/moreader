@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "align"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "quick-xml",
  "rustfft",
@@ -86,7 +86,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "api"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -699,7 +699,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "db"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "domain",
  "serde_json",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "dictionary"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "serde",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "csv",
  "quick-xml",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "ingest"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "db",
  "domain",
@@ -1992,7 +1992,7 @@ checksum = "3e2e65a1a2e43cfcb47a895c4c8b10d1f4a61097f9f254f183aee60cad9c651d"
 
 [[package]]
 name = "matcher"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "db",
@@ -2060,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "metadata"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "domain",
@@ -2154,7 +2154,7 @@ dependencies = [
 
 [[package]]
 name = "moreader"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "align",
  "anyhow",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "scanner"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -4469,7 +4469,7 @@ dependencies = [
 
 [[package]]
 name = "webui"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "api",
  "axum",
