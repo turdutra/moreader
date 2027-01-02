@@ -102,7 +102,7 @@ def pick(sentences, sel):
     if "href" in sel:
         return [i for i, s in enumerate(sentences) if re.search(sel["href"], s["href"])]
     texts = [s["text"] for s in sentences]
-    first = next(i for i, t in enumerate(texts) if re.search(sel["from"], t))
+    first = [i for i, t in enumerate(texts) if re.search(sel["from"], t)][sel.get("nth", 0)]
     last = next((i for i in range(first + 1, len(texts)) if re.search(sel["to"], texts[i])), len(texts))
     return list(range(first, last + (1 if sel.get("inclusive") else 0)))
 
@@ -118,12 +118,17 @@ def stats(errors, total):
 
 def compare(name, sentences, chosen, ref, ends, offset_index=0):
     errors, quiet, quiet_ref, refs_at_pause = [], [], [], 0
+    ends_off, worst = [], []
     matched = 0
     for k, i in enumerate(chosen):
         s, r = sentences[i], ref[k]
         if s["matched"]:
             matched += 1
             errors.append(s["start"] - r[0])
+            if r[1]:
+                ends_off.append(s["end"] - r[1])
+        if not s["matched"] or abs(s["start"] - r[0]) > 1:
+            worst.append([i, round(r[0], 2), s["start"], round(s["confidence"], 2), s["text"][:70]])
         # Sentences whose reference start is right after a pause: the pause is the truth.
         near = ends[(ends > r[0] - 0.35) & (ends < r[0] + 0.25)] if len(ends) else []
         if len(near):
@@ -134,6 +139,8 @@ def compare(name, sentences, chosen, ref, ends, offset_index=0):
                 quiet.append(s["start"] - true)
     row = {"recording": name, "sentences": len(chosen), "matched": matched}
     row.update(stats(errors, len(chosen)))
+    row["end_median_signed"] = round(float(np.median(ends_off)), 3) if ends_off else None
+    row["misses"] = worst[:12]
     row["at_pause"] = refs_at_pause
     row["pause"] = stats(quiet, refs_at_pause)
     row["ref_vs_pause"] = stats(quiet_ref, refs_at_pause)
@@ -144,7 +151,8 @@ def read(name):
     return json.loads((results / f"{name}.json").read_text())
 
 
-RAVEN = {"from": "Once upon a midnight dreary", "to": "Shall be lifted", "inclusive": True}
+# The edition quotes the poem in its list of illustrations first: the second time is the poem.
+RAVEN = {"from": "Once upon a midnight dreary", "to": "Shall be lifted", "nth": 1, "inclusive": True}
 plan = [
     ("alice_ch1", "alice_book", "alice_01.mp3", {"href": r"h-1\."}, []),
     ("alice_ch2", "alice_book", "alice_02.mp3", {"href": r"h-2\."}, ["alice_01.mp3"]),

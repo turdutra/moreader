@@ -28,4 +28,7 @@ run brad_flac en alice.epub 4 "$a/brad_02.flac"
 run raven en raven.epub 4 "$a/raven.m4b"
 for i in 01 02 03; do run "dom_$i" pt dom.epub 4 "$a/dom_$i.mp3"; done
 run dom_mangled pt dom.epub 4 "$a/dom_mangled.mp3"
+echo "== one chapter under a limit of 700 MB"
+/usr/bin/time -f "limit_700 4 %e %U %M" -a -o "$r/time.txt" "$bin" align --model "$d/en" \
+  --epub "$d/books/alice.epub" --memory-mb 700 --out "$d/limit.json" --audio "$a/alice_01.mp3"
 cat "$r/time.txt"

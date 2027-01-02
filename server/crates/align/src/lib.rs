@@ -105,7 +105,7 @@ const MOST_LETTERS_PER_FRAME: f64 = 0.5;
 /// The largest table of one forced alignment (one byte a cell).
 const MAX_CELLS: usize = 80_000_000;
 /// Where the model puts a letter against where it is heard.
-const START_OFFSET: f64 = 0.0;
+const START_OFFSET: f64 = -0.22;
 const END_OFFSET: f64 = 0.0;
 
 /// The memory of this process, in MB; `None` where there is no `/proc`.
@@ -257,6 +257,8 @@ fn book(sentences: &[Sentence], space: Option<u8>) -> Book {
 #[derive(Debug, PartialEq)]
 struct Segment {
     frames: (usize, usize),
+    /// The audio after the last anchor.
+    open_end: bool,
     letters: Vec<(usize, usize)>,
 }
 
@@ -271,6 +273,7 @@ fn segments(cuts: &[(usize, usize)], frames: usize, letters: usize) -> Vec<Segme
     if first.0 > 0 && first.1 > 0 {
         out.push(Segment {
             frames: (0, first.0),
+            open_end: false,
             letters: vec![(first.1.saturating_sub(room(first.0)), first.1)],
         });
     }
@@ -290,6 +293,7 @@ fn segments(cuts: &[(usize, usize)], frames: usize, letters: usize) -> Vec<Segme
         };
         out.push(Segment {
             frames: (f, to_f),
+            open_end: i == last,
             letters,
         });
     }
@@ -297,20 +301,27 @@ fn segments(cuts: &[(usize, usize)], frames: usize, letters: usize) -> Vec<Segme
     out
 }
 
-/// The labels of a segment, and for each the letter of the book it is.
-fn labels(book: &Book, segment: &Segment, space: Option<u8>) -> (Vec<u16>, Vec<Option<usize>>) {
+/// The labels of a segment, for each the letter of the book it is, and which of them is the gap
+/// (see [`ctc::align`]): where the audio begins or ends, or where it leaves text out.
+fn labels(
+    book: &Book,
+    segment: &Segment,
+    space: Option<u8>,
+) -> (Vec<u16>, Vec<Option<usize>>, Option<usize>) {
     let (mut labels, mut which) = (Vec::new(), Vec::new());
     let mut put = |label: u16, letter: Option<usize>| {
         labels.push(label);
         which.push(letter);
+        labels.len() - 1
     };
+    let mut gap = None;
     // Before the first anchor there may be an introduction.
     if segment.frames.0 == 0 {
-        put(STAR, None);
+        gap = Some(put(STAR, None));
     }
     for (r, &(from, to)) in segment.letters.iter().enumerate() {
         if r > 0 {
-            put(STAR, None);
+            gap = Some(put(STAR, None));
         }
         for i in from..to {
             if i > from && book.new_word[i] {
@@ -324,8 +335,11 @@ fn labels(book: &Book, segment: &Segment, space: Option<u8>) -> (Vec<u16>, Vec<O
             put(book.letters[i].into(), Some(i));
         }
     }
-    put(STAR, None);
-    (labels, which)
+    let end = put(STAR, None);
+    if segment.open_end {
+        gap = Some(end);
+    }
+    (labels, which, gap)
 }
 
 /// Aligns `chapters` with the audio that `feed` hands over in pieces of 16 kHz mono.
@@ -395,16 +409,16 @@ pub fn align_with<M: Acoustic + ?Sized>(
     let mut said: Vec<Option<Said>> = vec![None; book.letters.len()];
     let max_cells = MAX_CELLS.min((options.memory_mb << 20) / 8);
     for segment in segments(&cuts, emissions.frames(), book.letters.len()) {
-        let (labels, which) = labels(&book, &segment, space);
+        let (labels, which, gap) = labels(&book, &segment, space);
         let (from, to) = segment.frames;
         // Too big (hours that are not in the text): these sentences stay unmatched.
-        let Some(found) = ctc::align(&emissions, from, to, &labels, letters.blank, max_cells)
-        else {
+        let blank = letters.blank;
+        let Some(found) = ctc::align(&emissions, from, to, &labels, gap, blank, max_cells) else {
             continue;
         };
         for (letter, place) in which.into_iter().zip(found) {
             if let Some(i) = letter {
-                said[i] = Some(place);
+                said[i] = place;
             }
         }
         if let Some(i) = segment.letters.last().and_then(|r| r.1.checked_sub(1)) {

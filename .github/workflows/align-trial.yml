@@ -46,13 +46,11 @@ jobs:
           cargo fmt --check -p align -p moreader
           cargo test -p align
           cargo clippy -p align -p moreader --all-targets -- -D warnings
-      - name: Release binary, and the one of the base
+      - name: Release binary
         run: |
           (cd server && cargo build --release --locked -p moreader)
           cp server/target/release/moreader "$RUNNER_TEMP/moreader"
-          git worktree add "$RUNNER_TEMP/base" "$(git merge-base HEAD origin/feature/similar-apps)"
-          (cd "$RUNNER_TEMP/base/server" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/server/target" cargo build --release --locked -p moreader)
-          echo "binary bytes: base $(stat -c %s server/target/release/moreader) new $(stat -c %s "$RUNNER_TEMP/moreader")"
+          echo "binary bytes: $(stat -c %s "$RUNNER_TEMP/moreader")"
           ldd "$RUNNER_TEMP/moreader"
           (cd server && cargo build --release --locked -p align --example trialdump)
       - name: Fetch
