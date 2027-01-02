@@ -1961,6 +1961,41 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/voice-models': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The voice models, installed or not. */
+		get: operations['list_voice_models'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/voice-models/{language}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Download and install the model of a language. */
+		post: operations['install_voice_model'];
+		/** Remove an installed model, or stop its install. */
+		delete: operations['remove_voice_model'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works': {
 		parameters: {
 			query?: never;
@@ -2109,6 +2144,42 @@ export interface paths {
 		patch: operations['edit_work'];
 		trace?: never;
 	};
+	'/api/v1/works/{id}/alignment': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Where the alignment of a book stands. */
+		get: operations['alignment'];
+		put?: never;
+		/** Start the alignment of a book, or do it again. */
+		post: operations['start_alignment'];
+		/** Stop the job, or remove its result: the chapters alone keep the two formats in step again. */
+		delete: operations['remove_alignment'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/alignment/accept': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Use a doubtful alignment all the same. */
+		post: operations['accept_alignment'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/{id}/annotations/export.md': {
 		parameters: {
 			query?: never;
@@ -2229,6 +2300,23 @@ export interface paths {
 		 *     used last, else the first one that can be matched.
 		 */
 		get: operations['in_step'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/{id}/in-step/sentences': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The sentences and their times, for following the voice (ADR 0040, level 2). */
+		get: operations['in_step_sentences'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -2466,6 +2554,36 @@ export interface components {
 			 * @description How many were newly added (works that were already in it do not count).
 			 */
 			added: number;
+		};
+		/** @enum {string} */
+		AlignmentState: 'none' | 'queued' | 'running' | 'done' | 'doubtful' | 'failed';
+		/** @description Where "follow the voice" stands for one book. */
+		AlignmentStatus: {
+			/** @description Why the last job failed. */
+			error: string | null;
+			/** @description The language of the book (`en`, `pt`). */
+			language: string | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			made_at: number | null;
+			/**
+			 * Format: double
+			 * @description The share of the sentences that were found in the audio, 0 to 1.
+			 */
+			matched: number | null;
+			model_installed: boolean;
+			/** @description False: nothing can be done for this book, `reason` says why. */
+			possible: boolean;
+			/**
+			 * Format: double
+			 * @description 0 to 1 while running.
+			 */
+			progress: number | null;
+			/** @description `no_pair`, `language` (not possible), or `stale` (a file changed since it was made). */
+			reason: string | null;
+			state: components['schemas']['AlignmentState'];
 		};
 		/** @description A highlight or bookmark in the changes feed. */
 		AnnotationChange: components['schemas']['AnnotationInfo'] & {
@@ -3576,6 +3694,12 @@ export interface components {
 		/** @description Optional features, switched on by the server's configuration. */
 		Features: {
 			/**
+			 * @description Sentences in step: `GET /api/v1/works/{id}/in-step/sentences`, the alignment of a book and
+			 *     the voice models (ADR 0040, level 2). Always sent; optional here because older servers do
+			 *     not have it (absent means false).
+			 */
+			follow_voice?: boolean;
+			/**
 			 * @description `/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because
 			 *     older servers do not have it.
 			 */
@@ -3893,6 +4017,40 @@ export interface components {
 			made_at: number;
 			/** @description The words of the places. */
 			titles: components['schemas']['InStepTitle'][];
+		};
+		/** @description The sentences of one file of the EPUB. */
+		InStepChapter: {
+			/** @description Index into the map's `chapters`. */
+			chapter: number;
+			href: string;
+			/** @description Characters of the chapter's text, what `offset` and `length` count in. */
+			length: number;
+			sentences: components['schemas']['InStepSentence'][];
+		};
+		/** @description A sentence of the ebook and when it is said. */
+		InStepSentence: {
+			/** Format: double */
+			end: number;
+			length: number;
+			/** @description Characters into the chapter's text: the text of its `<body>` with white space collapsed. */
+			offset: number;
+			/**
+			 * Format: double
+			 * @description Seconds on the whole audiobook.
+			 */
+			start: number;
+			/** @description The sentence as it is in the file, white space collapsed to one space. */
+			text: string;
+		};
+		/** @description The sentences that were found in the audiobook, in the order of the book. */
+		InStepSentences: {
+			/** Format: int64 */
+			audio_item_id: number;
+			chapters: components['schemas']['InStepChapter'][];
+			/** Format: int64 */
+			ebook_item_id: number;
+			/** Format: int64 */
+			made_at: number;
 		};
 		/** @description The words of a place, from a moment on. */
 		InStepTitle: {
@@ -5647,6 +5805,30 @@ export interface components {
 		 * @enum {string}
 		 */
 		Visibility: 'private' | 'shared';
+		/** @description A voice model of the catalogue. */
+		VoiceModel: {
+			/** @description Why the last install failed. */
+			error: string | null;
+			installed: boolean;
+			installing: boolean;
+			/** @description The language it hears (`en`, `pt`). */
+			language: string;
+			licence: string;
+			licence_url: string;
+			name: string;
+			/**
+			 * Format: double
+			 * @description 0 to 1 while installing.
+			 */
+			progress: number | null;
+			/**
+			 * Format: int64
+			 * @description Bytes of the download.
+			 */
+			size: number;
+			/** @description Where it comes from; the model card names its authors. */
+			source_url: string;
+		};
 		/** @description A word you looked up. */
 		WordInfo: {
 			/**
@@ -13203,6 +13385,130 @@ export interface operations {
 			};
 		};
 	};
+	list_voice_models: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['VoiceModel'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	install_voice_model: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Language code of a model in the list */
+				language: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Being installed */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such model */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Another install is running (`install_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	remove_voice_model: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Language code of a model in the list */
+				language: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Removed, or the install stopped */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such model */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	list_works: {
 		parameters: {
 			query?: {
@@ -13619,6 +13925,181 @@ export interface operations {
 			};
 			/** @description No such work, or one you cannot see */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	alignment: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['AlignmentStatus'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	start_alignment: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Queued */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The voice model is not installed (`no_model`), or nothing can be done (`no_pair`, `language`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	remove_alignment: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Stopped or removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	accept_alignment: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description In use */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such work */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description There is no doubtful alignment (`not_doubtful`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -14066,6 +14547,66 @@ export interface operations {
 				};
 			};
 			/** @description No map: the book has only one of the two formats, or they cannot be matched */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Unchanged (`If-None-Match`) */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work or item */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	in_step_sentences: {
+		parameters: {
+			query?: {
+				/** @description The ebook or audiobook being opened: only pairs with it are looked at. */
+				item?: number;
+				/** @description Only this chapter (index into the map's `chapters`); without it the whole book. */
+				chapter?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The sentences */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['InStepSentences'];
+				};
+			};
+			/** @description No alignment of sentences for this book */
 			204: {
 				headers: {
 					[name: string]: unknown;
