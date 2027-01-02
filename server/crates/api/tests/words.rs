@@ -167,9 +167,15 @@ async fn a_word_outlives_its_book() {
         json!({"word": "spice", "language": "en", "item_id": f.item, "locator": {"href": "c1"}}),
     )
     .await;
-    db::libraries::delete(f.lib.app.db(), f.lib.library_id)
-        .await
-        .unwrap();
+    // Its file has been gone for a month.
+    let db = f.lib.app.db();
+    assert!(
+        db::items::mark_item_missing(db, f.item, 1_000)
+            .await
+            .unwrap()
+    );
+    let purged = db::items::purge_missing(db, 2_000).await.unwrap();
+    assert_eq!(purged.items, 1);
     let list = f.list(user, "").await;
     let word = &list["items"][0];
     assert_eq!(word["work_title"], "Dune");
