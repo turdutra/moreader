@@ -57,6 +57,11 @@
 	// The pictures of the previews are only for this view.
 	onDestroy(releasePdfPages);
 
+	const PAGE_SIZE = 50;
+	const SEARCH_DELAY_MS = 300;
+
+	const params = $derived(parseJournalUrl(page.url.searchParams));
+
 	/** The Journal's menu: the words (ADR 0039) and the export. */
 	const moreSections = $derived([
 		{
@@ -74,11 +79,6 @@
 			]
 		}
 	]);
-
-	const PAGE_SIZE = 50;
-	const SEARCH_DELAY_MS = 300;
-
-	const params = $derived(parseJournalUrl(page.url.searchParams));
 	// The link alone, so that another change of the address (opening the charts) does not land again.
 	const linkedRead = $derived(params.read);
 	const linkedBook = $derived(params.book);

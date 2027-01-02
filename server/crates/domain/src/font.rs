@@ -94,9 +94,8 @@ fn sfnt(b: &[u8], format: FontFormat) -> Option<FontFile> {
         }
         match tag {
             b"name" => name = b.get(offset..end),
-            b"head" => has_head = true,
             // Apple's bitmap-only fonts have `bhed` instead.
-            b"bhed" => has_head = true,
+            b"head" | b"bhed" => has_head = true,
             _ => {}
         }
     }
