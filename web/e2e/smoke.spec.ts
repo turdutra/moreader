@@ -2272,7 +2272,7 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await merge.getByRole('button', { name: /into this book$/ }).click();
 	await expect(merge).toHaveCount(0);
 	const formats = await openMenu(page, 'Choose a format');
-	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/]);
+	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/, /^Just look/]);
 	// A format of the list opens its reader.
 	await formats.getByRole('menuitem', { name: /^PDF/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/read/${ids.pdfItem}$`));
