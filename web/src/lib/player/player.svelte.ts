@@ -10,6 +10,7 @@ import {
 	addListeningKeepalive,
 	getItem,
 	getProgress,
+	type ProgressInfo,
 	listChapters,
 	type ListeningRequest
 } from '../api/progress';
@@ -27,6 +28,8 @@ import {
 	startVisit,
 	visiting
 } from '../reader/visit.svelte';
+import { loadOther } from '../inStep/load';
+import { decline, declined, listeningOffer, type Offer } from '../inStep/offer';
 import { ListeningTracker, type ListeningChunk } from './listening';
 import {
 	AFTER_MS,
@@ -108,7 +111,9 @@ export const player = $state({
 	/** Go back a little after a pause. */
 	rewindAfterPause: true,
 	/** "Next" and "previous" of a headset or keyboard change chapter instead of skipping. */
-	chapterKeys: false
+	chapterKeys: false,
+	/** Where reading got to, offered until it is answered or the listener moves (ADR 0040). */
+	inStep: null as Offer | null
 });
 
 // ---- module state (not reactive) ----
@@ -194,11 +199,12 @@ export interface Moment {
  * Load an audiobook into the player (resuming where the server says) and, with `autoplay`, start it.
  * Opening the one that is already loaded just plays it, from the saved position if a moment of it
  * was being visited. With `moment` it is visited instead: that stretch plays and stops, and the
- * saved position does not move (visit.svelte.ts).
+ * saved position does not move (visit.svelte.ts). With `from` ("Listen from where you stopped
+ * reading") it starts there instead of where listening stopped.
  */
 export async function openAudio(
 	itemId: number,
-	options: { autoplay?: boolean; moment?: Moment; look?: boolean } = {}
+	options: { autoplay?: boolean; moment?: Moment; look?: boolean; from?: number } = {}
 ): Promise<void> {
 	el();
 	const moment = options.moment;
@@ -210,6 +216,8 @@ export async function openAudio(
 			startLook(itemId);
 		} else if (moment) visitMoment(itemId, moment);
 		else if (visiting(itemId)) goBack(itemId);
+		if (options.from !== undefined) seek(options.from);
+		else if (!moment && !player.playing) void offerAgain(itemId);
 		if (options.autoplay) await play();
 		return;
 	}
@@ -254,7 +262,9 @@ export async function openAudio(
 			saved ? { position_s: saved.position_s, percent: saved.percent } : null
 		);
 		// A clipping's moment wins over where listening stopped, without replacing it.
-		const start = moment ? Math.min(Math.max(0, moment.at), timeline.total || moment.at) : resume;
+		const asked = moment?.at ?? options.from;
+		const start =
+			asked !== undefined ? Math.min(Math.max(0, asked), timeline.total || asked) : resume;
 		if (moment) {
 			startVisit(itemId, () => returnTo(resume, false));
 			momentEnd = start + moment.span;
@@ -276,6 +286,7 @@ export async function openAudio(
 		player.status = 'ready';
 		setupMediaSession();
 		updateMediaPosition(true);
+		if (!moment && options.from === undefined) void offerReading(itemId, start, saved, token);
 		if (options.autoplay) await play();
 	} catch (e) {
 		if (token !== openToken) return;
@@ -285,6 +296,39 @@ export async function openAudio(
 }
 
 let clientSeq = 0;
+
+/** "You read on, to about here", when the ebook was used after this audiobook was. */
+async function offerReading(
+	itemId: number,
+	here: number,
+	saved: ProgressInfo | null,
+	token: number
+): Promise<void> {
+	if (player.workId === null) return;
+	const other = await loadOther(player.workId, itemId);
+	if (token !== openToken || !other || other.map.audio_item_id !== itemId) return;
+	if (visiting(itemId)) return;
+	const offer = listeningOffer(other.map, here, other.progress, saved);
+	player.inStep = offer && !declined(itemId, offer) ? offer : null;
+}
+
+/** The loaded, paused book is opened again: reading may have gone on since. */
+async function offerAgain(itemId: number): Promise<void> {
+	const token = openToken;
+	const saved = await getProgress(itemId).catch(() => null);
+	await offerReading(itemId, player.position, saved, token);
+}
+
+export function goInStep(): void {
+	const offer = player.inStep;
+	if (offer) seek(offer.seconds);
+}
+
+export function stayInStep(): void {
+	const offer = player.inStep;
+	if (offer && player.itemId !== null) decline(player.itemId, offer);
+	player.inStep = null;
+}
 
 /** Play a moment of the book that is loaded; what was being heard is saved first. */
 function visitMoment(itemId: number, moment: Moment): void {
@@ -380,6 +424,7 @@ async function closeCurrent(): Promise<void> {
 	player.trackCount = 0;
 	player.undo = null;
 	player.marks = [];
+	player.inStep = null;
 	pauseMark = null;
 	wasPlaying = false;
 	heldUntil = null;
@@ -451,8 +496,10 @@ export async function togglePlay(): Promise<void> {
  * While a moment of it is being listened to, "Listen" means from where I was.
  */
 export function listenTo(itemId: number): void {
-	if (player.itemId === itemId && player.status === 'ready' && !visiting(itemId)) void togglePlay();
-	else void openAudio(itemId, { autoplay: true });
+	if (player.itemId === itemId && player.status === 'ready' && !visiting(itemId)) {
+		if (!player.playing) void offerAgain(itemId);
+		void togglePlay();
+	} else void openAudio(itemId, { autoplay: true });
 }
 
 /**
@@ -460,6 +507,8 @@ export function listenTo(itemId: number): void {
  * chapter, a bookmark or along the bar, which can be undone however short.
  */
 export function seek(position: number, explicit = true): void {
+	// Moved by hand: the offer of another place is answered.
+	if (explicit) player.inStep = null;
 	if (!audio || player.status !== 'ready') return;
 	const from = positionNow();
 	const to = clampPosition(timeline, position);

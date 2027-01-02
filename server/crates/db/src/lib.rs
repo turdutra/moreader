@@ -45,6 +45,7 @@ pub mod hidden;
 pub mod hidden_libraries;
 pub mod history;
 pub mod imports;
+pub mod in_step;
 pub mod invites;
 pub mod items;
 pub mod journal;

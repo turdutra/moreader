@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import app.moreader.R
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.download.DownloadState
+import app.moreader.data.instep.InStepEntry
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.WorkDetail
 import app.moreader.data.model.WorkItem
@@ -97,6 +98,8 @@ internal fun BookActions(
     onJournal: ((edit: Boolean) -> Unit)? = null,
     onClippings: () -> Unit = {},
     onLook: ((WorkItem) -> Unit)? = null,
+    inStep: InStepEntry? = null,
+    onAskInStep: (Long) -> Unit = {},
 ) {
     var dialog by openDialog
     // The rating just tapped (the stored one arrives a moment later), and whether clearing it was asked.
@@ -118,7 +121,7 @@ internal fun BookActions(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            ReadButton(formats, work, onListen, onRead, onLook)
+            ReadButton(formats, work, onListen, onRead, onLook, inStep, onAskInStep)
             if (mine != null && actions != null) {
                 DownloadMenu(formats, files, mine.downloads, actions.onDownload)
                 if (onJournal ==
@@ -385,6 +388,8 @@ private fun ReadButton(
     onListen: (Long) -> Unit,
     onRead: ((WorkItem) -> Unit)?,
     onLook: ((WorkItem) -> Unit)?,
+    inStep: InStepEntry?,
+    onAskInStep: (Long) -> Unit,
 ) {
     fun open(format: Format) {
         if (format.audio) onListen(format.item.id) else onRead?.invoke(format.item)
@@ -433,6 +438,28 @@ private fun ReadButton(
                                 open(format)
                             },
                             modifier = Modifier.testTag(DetailTags.format(format.item.id)),
+                        )
+                    }
+                    val target = usable.firstOrNull { it.item.id == inStep?.itemId }
+                    if (inStep != null && target != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (inStep.read) {
+                                            R.string.in_step_read_from_listening
+                                        } else {
+                                            R.string.in_step_listen_from_reading
+                                        },
+                                    ),
+                                )
+                            },
+                            onClick = {
+                                menu = false
+                                onAskInStep(inStep.itemId)
+                                open(target)
+                            },
+                            modifier = Modifier.testTag(DetailTags.IN_STEP),
                         )
                     }
                     for (format in lookable) {

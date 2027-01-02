@@ -427,6 +427,12 @@ impl Chapter {
         }
     }
 
+    /// Where the element with this `id` starts.
+    pub fn offset_of_id(&self, id: &str) -> Option<usize> {
+        let element = self.elements.iter().find(|e| e.id.as_deref() == Some(id))?;
+        Some(element.start)
+    }
+
     /// Code points of the chapter's text.
     pub fn len(&self) -> usize {
         self.chars.len()

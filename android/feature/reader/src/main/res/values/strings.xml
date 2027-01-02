@@ -131,6 +131,8 @@
     <string name="reader_footnote">Footnote</string>
     <string name="reader_go_to_note">Go to the note</string>
     <string name="reader_show_time_left">Show time left</string>
+    <string name="reader_in_step_listened">You listened on, to about here: %1$s.</string>
+    <string name="reader_in_step_listened_plain">You listened on, to about here.</string>
     <string name="reader_only_this_book">Only for this book</string>
     <string name="reader_justified">Justified</string>
     <string name="reader_justified_needs_own_styles">Turn off the book\'s own styles to justify the text.</string>

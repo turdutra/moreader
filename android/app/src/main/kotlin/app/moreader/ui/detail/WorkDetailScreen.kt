@@ -74,6 +74,7 @@ object DetailTags {
     const val TITLE = "detail-title"
     const val COVER = "detail-cover"
     const val DESCRIPTION = "detail-description"
+    const val IN_STEP = "detail-in-step"
     const val SERIES = "detail-series"
     const val VOLUME = "detail-volume"
     const val ABOUT = "detail-about"
@@ -114,6 +115,8 @@ fun WorkDetailScreen(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onListen: (itemId: Long) -> Unit = {},
+    /** The other format's place was chosen in the Read button's menu: said before the item is opened. */
+    onAskInStep: (itemId: Long) -> Unit = {},
     /** Opens a comic or an ebook in its reader; null hides the Read buttons. */
     onRead: ((WorkItem) -> Unit)? = null,
     /** "Just look" in the menu of the Read button; null: not offered. */
@@ -248,6 +251,8 @@ fun WorkDetailScreen(
                                     onListen = onListen,
                                     onRead = onRead,
                                     onLook = onLook,
+                                    inStep = state.inStep,
+                                    onAskInStep = onAskInStep,
                                     openDialog = dialog,
                                     admin = onOpenInBrowser != null,
                                     onOpenFolder = onOpenFolder,

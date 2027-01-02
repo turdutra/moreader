@@ -1610,6 +1610,7 @@ fun SignedInRoot(
                                             reading = deps.readingTimer(itemId, if (kind == ItemKind.Pdf) "pdf" else "epub"),
                                             aloud = deps.readAloud?.state,
                                             look = look,
+                                            inStep = deps.account?.inStep,
                                         )
                                     }
                                 },
@@ -2448,6 +2449,8 @@ private fun playerActions(
     onRewindAfterPause = playback::setRewindAfterPause,
     onChapterButtons = playback::setChapterButtons,
     onUndoJump = playback::undoJump,
+    onAcceptInStep = playback::acceptInStep,
+    onDismissInStep = playback::dismissInStep,
     onRetry = {
         playback.state.value.itemId
             ?.let { playback.open(it, play = true) }
@@ -2499,6 +2502,8 @@ private fun WorkDetailRoute(
             factory = viewModelFactory { initializer { WorkDetailViewModel(library.repository, workId, account) } },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Again each time the page is shown: a book was read or listened to meanwhile.
+    LaunchedEffect(viewModel, state.work?.items) { viewModel.checkInStep() }
     val export = exportViewModel(session, account, null)
     val exporting by export.state.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
@@ -2547,6 +2552,7 @@ private fun WorkDetailRoute(
         onOpenSimilar = onOpenSimilar,
         onRetry = viewModel::retry,
         onBack = onBack,
+        onAskInStep = viewModel::askInStep,
         onListen = onListen,
         onRead = { item ->
             onRead(

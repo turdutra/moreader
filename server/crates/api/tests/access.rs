@@ -991,6 +991,13 @@ const PROBES: &[Probe] = &[
             absent: &[],
         },
     },
+    direct(
+        "GET",
+        "/api/v1/works/{id}/in-step",
+        "/api/v1/works/{work}/in-step",
+        None,
+        &[200],
+    ),
     // --- progress, reading data ------------------------------------------------------------
     direct(
         "GET",
@@ -1929,6 +1936,46 @@ fn text(r: &Res) -> String {
 }
 
 /// Run one probe in a fresh world: the allowed set first, then the forbidden ones.
+/// Put a readable EPUB where the item's file is, and add an audiobook of it in the same library.
+async fn make_pair(w: &World, work: i64, ebook: i64) -> i64 {
+    let db = w.app.db();
+    let file = items::files(db, ebook).await.unwrap().remove(0);
+    let library = libraries::get(db, file.library_id).await.unwrap().unwrap();
+    common::write_epub(&std::path::Path::new(&library.root).join(&file.path));
+    common::add_audiobook(db, file.library_id, work, &format!("audio-{ebook}")).await
+}
+
+/// The map of a book needs both its formats to be visible (ADR 0040).
+#[tokio::test]
+async fn a_map_needs_both_formats_to_be_visible() {
+    let w = World::new().await;
+    let vars = w.vars(&w.allowed);
+    let (work, ebook): (i64, i64) = (vars["work"].parse().unwrap(), vars["item"].parse().unwrap());
+    let other: i64 = vars["library_two"].parse().unwrap();
+    let uri = format!("/api/v1/works/{work}/in-step");
+    let file = items::files(w.app.db(), ebook).await.unwrap().remove(0);
+    let library = libraries::get(w.app.db(), file.library_id)
+        .await
+        .unwrap()
+        .unwrap();
+    common::write_epub(&std::path::Path::new(&library.root).join(&file.path));
+    // The audiobook is in the library the kid may not use.
+    let audio = common::add_audiobook(w.app.db(), other, work, "elsewhere").await;
+    for asked in [uri.clone(), format!("{uri}?item={ebook}")] {
+        let r = w.app.send(Req::get(&asked).bearer(&w.kid)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{asked}: {}", text(&r));
+        assert_eq!(r.error_code(), "no_map", "{asked}");
+    }
+    // Nor may its id be asked about.
+    let r = w
+        .app
+        .send(Req::get(&format!("{uri}?item={audio}")).bearer(&w.kid))
+        .await;
+    assert_eq!(r.error_code(), "not_found", "{}", text(&r));
+    let r = w.app.send(Req::get(&uri).bearer(&w.admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
+}
+
 async fn run(probe: &Probe) {
     run_with(probe, Opts::default()).await;
 }
@@ -1951,6 +1998,17 @@ async fn run_with(probe: &Probe, opts: Opts) {
             hidden::hide(w.app.db(), &Access::unrestricted(kid_id), &[work], 1)
                 .await
                 .unwrap();
+        }
+    }
+    if probe.route.ends_with("/in-step") {
+        // The three books get an EPUB that can be read and an audiobook of it.
+        for vars in [&allowed, &f_lib, &f_age] {
+            make_pair(
+                &w,
+                vars["work"].parse().unwrap(),
+                vars["item"].parse().unwrap(),
+            )
+            .await;
         }
     }
     match &probe.kind {

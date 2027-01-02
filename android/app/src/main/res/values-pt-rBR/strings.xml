@@ -1074,6 +1074,10 @@
     <string name="time_left_chapter_book">Restam %1$s no capítulo · %2$s no livro</string>
     <string name="time_left_chapter">Tempo restante no capítulo: %1$s</string>
     <string name="time_left_book">Tempo restante no livro: %1$s</string>
+    <string name="in_step_read">Você continuou lendo até mais ou menos aqui: %1$s.</string>
+    <string name="in_step_read_plain">Você continuou lendo até mais ou menos aqui.</string>
+    <string name="in_step_listen_from_reading">Ouvir de onde você parou de ler</string>
+    <string name="in_step_read_from_listening">Ler de onde você parou de ouvir</string>
     <string name="import_menu">Importar…</string>
     <string name="import_title">Importar histórico de leitura</string>
     <string name="import_intro">Escolha o arquivo CSV que o Goodreads ou o StoryGraph entrega quando você exporta sua biblioteca.</string>

@@ -11496,6 +11496,80 @@
         ]
       }
     },
+    "/api/v1/works/{id}/in-step": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user\nused last, else the first one that can be matched.",
+        "operationId": "in_step",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "description": "The ebook or audiobook being opened: only pairs with it are looked at.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InStep"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged (`If-None-Match`)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work or item, or the two cannot be matched (`no_map`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/{id}/journal-review": {
       "post": {
         "tags": [
@@ -15296,6 +15370,10 @@
           "import": {
             "type": "boolean",
             "description": "`/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).\nAlways sent; optional here because older servers do not have it."
+          },
+          "in_step": {
+            "type": "boolean",
+            "description": "`GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because\nolder servers do not have it (absent means false)."
           }
         }
       },
@@ -15606,6 +15684,80 @@
             "type": "integer",
             "format": "int64",
             "description": "How many match in all."
+          }
+        }
+      },
+      "InStep": {
+        "type": "object",
+        "description": "An ebook and its audiobook in step.",
+        "required": [
+          "level",
+          "ebook_item_id",
+          "audio_item_id",
+          "anchors",
+          "chapters",
+          "titles",
+          "made_at"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "`[seconds on the whole audiobook, index into chapters, progression in that file]`, in\norder. Between two anchors a place is estimated in proportion; before the first and after\nthe last the two formats are not in step."
+          },
+          "audio_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `href` of every file of the EPUB's spine."
+          },
+          "ebook_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1: an anchor for each chapter. 2: for each sentence."
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InStepTitle"
+            },
+            "description": "The words of the places."
+          }
+        }
+      },
+      "InStepTitle": {
+        "type": "object",
+        "description": "The words of a place, from a moment on.",
+        "required": [
+          "seconds",
+          "title"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

@@ -2166,6 +2166,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/{id}/in-step': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user
+		 *     used last, else the first one that can be matched.
+		 */
+		get: operations['in_step'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/{id}/journal-review': {
 		parameters: {
 			query?: never;
@@ -3534,6 +3554,11 @@ export interface components {
 			 *     Always sent; optional here because older servers do not have it.
 			 */
 			import?: boolean;
+			/**
+			 * @description `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
+			 *     older servers do not have it (absent means false).
+			 */
+			in_step?: boolean;
 		};
 		/** @description One file of an item. */
 		FileInfo: {
@@ -3670,6 +3695,36 @@ export interface components {
 			 * @description How many match in all.
 			 */
 			total: number;
+		};
+		/** @description An ebook and its audiobook in step. */
+		InStep: {
+			/**
+			 * @description `[seconds on the whole audiobook, index into chapters, progression in that file]`, in
+			 *     order. Between two anchors a place is estimated in proportion; before the first and after
+			 *     the last the two formats are not in step.
+			 */
+			anchors: number[][];
+			/** Format: int64 */
+			audio_item_id: number;
+			/** @description The `href` of every file of the EPUB's spine. */
+			chapters: string[];
+			/** Format: int64 */
+			ebook_item_id: number;
+			/**
+			 * Format: int64
+			 * @description 1: an anchor for each chapter. 2: for each sentence.
+			 */
+			level: number;
+			/** Format: int64 */
+			made_at: number;
+			/** @description The words of the places. */
+			titles: components['schemas']['InStepTitle'][];
+		};
+		/** @description The words of a place, from a moment on. */
+		InStepTitle: {
+			/** Format: double */
+			seconds: number;
+			title: string;
 		};
 		ImportCounts: {
 			/** Format: int64 */
@@ -13694,6 +13749,57 @@ export interface operations {
 			};
 			/** @description Not a JPEG, PNG, WebP or GIF image (`unsupported_image`) */
 			415: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	in_step: {
+		parameters: {
+			query?: {
+				/** @description The ebook or audiobook being opened: only pairs with it are looked at. */
+				item?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The map */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['InStep'];
+				};
+			};
+			/** @description Unchanged (`If-None-Match`) */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work or item, or the two cannot be matched (`no_map`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

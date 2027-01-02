@@ -141,7 +141,17 @@ data class NewerPosition(
     val deviceName: String?,
 )
 
+/** "You listened on, to about here" (ADR 0040). */
+data class InStepQuestion(
+    val position: BookPosition,
+    /** The words of the place; empty when there are none. */
+    val title: String,
+    /** "Read from where you stopped listening" was chosen: gone to without asking. */
+    val asked: Boolean = false,
+)
+
 object ReaderTags {
+    const val IN_STEP_DIALOG = "reader-in-step-dialog"
     const val ROOT = "reader-root"
     const val TOP_BAR = "reader-top-bar"
     const val BOTTOM_BAR = "reader-bottom-bar"
@@ -223,6 +233,11 @@ fun BookReader(
     onOnlyThisBook: (Boolean) -> Unit = {},
     /** "Just look": nothing of this sitting is kept, until this is called. Null: it is a normal reading. */
     onKeepPlace: (() -> Unit)? = null,
+    /** The audiobook of this book was used later and is somewhere else. */
+    inStep: InStepQuestion? = null,
+    onInStepAnswer: (accept: Boolean) -> Unit = {},
+    /** Waved away: no answer. */
+    onInStepDismiss: () -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
@@ -725,6 +740,38 @@ fun BookReader(
             )
         }
         picture?.let { PictureViewer(it, onClose = { picture = null }) }
+        // One question at a time: another device comes first, and a visit is not interrupted.
+        inStep?.takeIf { newer == null && returnTo == null && session.commands != null && !session.loading }?.let { question ->
+            val go = {
+                session.jump()
+                session.commands?.goTo(question.position)
+                onInStepAnswer(true)
+            }
+            if (question.asked) {
+                LaunchedEffect(question) {
+                    delay(SPOT_SETTLE_MS)
+                    go()
+                }
+            } else {
+                AlertDialog(
+                    modifier = Modifier.testTag(ReaderTags.IN_STEP_DIALOG),
+                    onDismissRequest = onInStepDismiss,
+                    text = {
+                        Text(
+                            if (question.title.isEmpty()) {
+                                stringResource(R.string.reader_in_step_listened_plain)
+                            } else {
+                                stringResource(R.string.reader_in_step_listened, question.title)
+                            },
+                        )
+                    },
+                    confirmButton = { TextButton(onClick = { go() }) { Text(stringResource(R.string.reader_newer_jump)) } },
+                    dismissButton = {
+                        TextButton(onClick = { onInStepAnswer(false) }) { Text(stringResource(R.string.reader_newer_keep)) }
+                    },
+                )
+            }
+        }
         newer?.let { offer ->
             val percent = offer.position.percent.toInt()
             AlertDialog(

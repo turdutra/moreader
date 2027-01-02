@@ -366,3 +366,92 @@ impl Library {
         self.app.send(Req::get(uri).bearer(&self.user)).await
     }
 }
+
+/// The characters of each chapter of [`write_epub`]'s book, read at 15 a second.
+pub const EPUB_CHAPTERS: [usize; 6] = [9000, 12000, 15000, 10500, 13500, 7500];
+
+/// A small EPUB with six chapters, a file each, and a table of contents.
+pub fn write_epub(path: &std::path::Path) {
+    let page = |body: &str| {
+        format!(
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\" \
+             xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>{body}</body></html>"
+        )
+    };
+    let mut manifest = String::from(
+        "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>",
+    );
+    let (mut spine, mut toc) = (String::new(), String::new());
+    let mut files = vec![(
+        "META-INF/container.xml".to_owned(),
+        "<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>"
+            .to_owned(),
+    )];
+    for (i, letters) in EPUB_CHAPTERS.iter().enumerate() {
+        let n = i + 1;
+        manifest += &format!(
+            "<item id=\"c{n}\" href=\"c{n}.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        );
+        spine += &format!("<itemref idref=\"c{n}\"/>");
+        toc += &format!("<li><a href=\"c{n}.xhtml\">Chapter {n}</a></li>");
+        let text = "word ".repeat(letters / 5);
+        files.push((format!("c{n}.xhtml"), page(&format!("<p>{text}</p>"))));
+    }
+    files.push((
+        "content.opf".into(),
+        format!("<package><manifest>{manifest}</manifest><spine>{spine}</spine></package>"),
+    ));
+    files.push((
+        "nav.xhtml".into(),
+        page(&format!("<nav epub:type=\"toc\"><ol>{toc}</ol></nav>")),
+    ));
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_bytes()))
+        .collect();
+    scanner::testutil::write_zip(path, &entries);
+}
+
+/// The chapters of the audiobook of [`write_epub`]'s book, and its length.
+pub fn audio_chapters() -> (Vec<(String, f64)>, f64) {
+    let mut at = 0.0;
+    let chapters = EPUB_CHAPTERS
+        .iter()
+        .enumerate()
+        .map(|(i, letters)| {
+            let chapter = (format!("Chapter {}", i + 1), at);
+            at += *letters as f64 / 15.0;
+            chapter
+        })
+        .collect();
+    (chapters, at)
+}
+
+/// An audiobook of the same chapters as a new item of `work_id` in `library_id`.
+pub async fn add_audiobook(db: &db::Db, library_id: i64, work_id: i64, name: &str) -> i64 {
+    let (chapters, seconds) = audio_chapters();
+    let item = db::items::insert(
+        db,
+        &NewItem {
+            library_id,
+            work_id,
+            kind: ItemKind::Audio,
+            root_path: format!("{name}.m4b"),
+            duration_s: Some(seconds),
+            pages: None,
+            files: vec![NewItemFile {
+                path: format!("{name}.m4b"),
+                fingerprint: format!("fp-audio-{name}"),
+                size: 100,
+                track_no: None,
+                duration_s: Some(seconds),
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    db::items::insert_chapters(db, item, &chapters)
+        .await
+        .unwrap();
+    item
+}

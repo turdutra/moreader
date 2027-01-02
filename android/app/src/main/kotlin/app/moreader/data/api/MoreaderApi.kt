@@ -325,6 +325,19 @@ class MoreaderApi(
     suspend fun emptyTrash(): EmptiedTrashDto =
         execute(request(Endpoints.emptyTrash), client.forTransfers()) { decode(it, EmptiedTrashDto.serializer()) }
 
+    /** The map of a work's ebook and audiobook, of the pair with [itemId] (ADR 0040); null when there is none. */
+    suspend fun inStep(
+        workId: Long,
+        itemId: Long,
+    ): InStepDto? =
+        try {
+            get(Endpoints.inStep, InStepDto.serializer(), idArg(workId), mapOf("item" to itemId.toString()))
+        } catch (e: ApiException) {
+            // No map, and what an older server without the route answers.
+            if (e.status != 404) throw e
+            null
+        }
+
     suspend fun chapters(id: Long): List<ChapterDto> =
         get(Endpoints.listItemChapters, ListSerializer(ChapterDto.serializer()), pathArgs = idArg(id))
 

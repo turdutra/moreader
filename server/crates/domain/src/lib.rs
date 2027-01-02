@@ -8,6 +8,7 @@ pub mod duplicate;
 pub mod font;
 pub mod genre;
 pub mod import;
+pub mod in_step;
 pub mod link;
 pub mod manga;
 pub mod similar;

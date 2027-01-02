@@ -45,6 +45,8 @@ import app.moreader.data.download.follow
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.export.PhoneNotes
 import app.moreader.data.fonts.FontRepository
+import app.moreader.data.instep.InStepOffers
+import app.moreader.data.instep.InStepStore
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.lang.DictionaryFiles
@@ -256,7 +258,7 @@ class AppContainer(
     private fun currentPlaybackSession(): PlaybackSession? =
         (sessions.state.value as? SessionState.SignedIn)?.session?.let {
             val account = account(it)
-            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.local)
+            PlaybackSession(account.api, it.serverId, it.user.id, it.generation, account.progress, account.local, account.inStep)
         }
 
     /** What a repository does on a 401: end the session, unless a newer login has replaced [session] meanwhile. */
@@ -419,6 +421,7 @@ class AppContainer(
             }
         val onUnauthorized = unauthorizedHandler(session)
         val mappers = Mappers(session.serverId, api, app.moreader.data.api.ApiJson)
+        val inStepStore = InStepStore(api, database.journal(), session.serverId)
         val downloads =
             DownloadManager(
                 filesDir = context.filesDir,
@@ -434,6 +437,10 @@ class AppContainer(
                 otherBytes = { phoneBooks.usedBytes() },
                 deletedCopies = DownloadKeeper(phoneBooks, database, session.serverId, session.user.id),
                 copiesDir = BookCache.dirFor(context.cacheDir, session.serverId),
+                onComplete = { itemId ->
+                    // For reading and listening without a connection. A download without its map is a download.
+                    runCatching { inStepStore.refresh(itemId) }.onFailure { if (it is CancellationException) throw it }
+                },
             )
         val finished =
             FinishedDownloads(
@@ -512,6 +519,7 @@ class AppContainer(
             db = database,
             writer = writer,
             progress = progress,
+            inStep = InStepOffers(inStepStore, progress::get),
             recentFiles = recentFiles,
             ahead = continueAhead(session, api, progress, downloads, recentFiles),
             nextVolume =
