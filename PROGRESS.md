@@ -28,7 +28,9 @@ anything with sound (shake, headset, Android Auto), downloads, TalkBack, own fon
 
 The phone was tried again after #98: the place stays through three sizes up and down, halves and panel are right.
 
-Then, asked by the owner on 2027-01-02: an efficiency audit and, after its fixes, a security and stability audit, both with a real phone.
+**Efficiency audit (2027-01-02, asked by the owner):** app #104, website #103, server #105 (migration 0035), merged. What weighs most: "Listen" froze the page of a long
+chapter for up to 2 s a sentence; a long import made other people's saves fail; the website loads a third less script than before the audit, and less than 0.4.1. The runs to make
+on the phone are in #104. **Security and stability audit:** running (server security, server stability and data, website, app).
 
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
