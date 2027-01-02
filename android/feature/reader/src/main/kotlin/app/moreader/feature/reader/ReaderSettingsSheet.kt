@@ -38,6 +38,7 @@ object ReaderSettingsTags {
     const val PUBLISHER_STYLES = "reader-publisher-styles"
     const val TIME_LEFT = "reader-settings-time-left"
     const val KEEP_SCREEN_ON = "reader-keep-screen-on"
+    const val NEW_PDF = "reader-new-pdf"
 
     fun theme(theme: ReaderTheme) = "reader-theme-$theme"
 
@@ -59,6 +60,9 @@ internal fun ReaderSettingsContent(
     fixedLayout: Boolean,
     onChange: (ReaderPrefs) -> Unit,
     modifier: Modifier = Modifier,
+    /** For a PDF on a phone that can run the new view: whether it is used. Null: there is no choice. */
+    newPdf: Boolean? = null,
+    onNewPdf: (Boolean) -> Unit = {},
 ) {
     val typography = format.isReflowable && !fixedLayout
     Column(
@@ -66,7 +70,7 @@ internal fun ReaderSettingsContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (format == BookFormat.Pdf) {
-            Note(stringResource(R.string.reader_pdf_note))
+            Note(stringResource(if (newPdf == true) R.string.reader_pdf_new_note else R.string.reader_pdf_note))
         } else if (fixedLayout) {
             Note(stringResource(R.string.reader_fixed_layout_note))
         }
@@ -132,10 +136,13 @@ internal fun ReaderSettingsContent(
                 }
             }
         }
-        Section(stringResource(R.string.reader_flow)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ReadingFlow.entries.forEach { flow ->
-                    Choice(prefs.flow == flow, ReaderSettingsTags.flow(flow), flowLabel(flow)) { onChange(prefs.copy(flow = flow)) }
+        // The new PDF view only scrolls.
+        if (newPdf != true) {
+            Section(stringResource(R.string.reader_flow)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReadingFlow.entries.forEach { flow ->
+                        Choice(prefs.flow == flow, ReaderSettingsTags.flow(flow), flowLabel(flow)) { onChange(prefs.copy(flow = flow)) }
+                    }
                 }
             }
         }
@@ -145,6 +152,12 @@ internal fun ReaderSettingsContent(
                 prefs.publisherStyles,
                 ReaderSettingsTags.PUBLISHER_STYLES,
             ) { onChange(prefs.copy(publisherStyles = it)) }
+        }
+        if (newPdf != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SwitchRow(stringResource(R.string.reader_pdf_new), newPdf, ReaderSettingsTags.NEW_PDF, onNewPdf)
+                Note(stringResource(R.string.reader_pdf_new_gives))
+            }
         }
         SwitchRow(stringResource(R.string.reader_keep_screen_on), prefs.keepScreenOn, ReaderSettingsTags.KEEP_SCREEN_ON) {
             onChange(prefs.copy(keepScreenOn = it))

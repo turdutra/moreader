@@ -649,7 +649,9 @@ async fn audnexus_chapters() {
         .expect(1)
         .mount(&server)
         .await;
-    let ch = an(&server).chapters("B00FQRCM9O").await.unwrap().unwrap();
+    let list = an(&server).chapters("B00FQRCM9O").await.unwrap().unwrap();
+    assert!(list.runtime_ms.is_some_and(|ms| ms > 0));
+    let ch = list.chapters;
     assert_eq!(ch.len(), 6);
     assert_eq!(ch[0].title, "Opening Credits");
     assert_eq!((ch[0].start_ms, ch[0].length_ms), (0, 25920));

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- androidx.pdf's view uses Material components (its scroll thumb, a message when a page fails). -->
+    <style name="Theme.Moreader.PdfView" parent="Theme.Material3.DayNight.NoActionBar" />
+</resources>

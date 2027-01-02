@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- The new PDF view (androidx.pdf) asks for API 28; the app runs from 26. Its classes are only loaded where
+         PdfSupport allows it. Its service, which parses the file, comes with the library's manifest: an isolated process,
+         not exported. -->
+    <uses-sdk tools:overrideLibrary="androidx.pdf, androidx.pdf.core, androidx.pdf.document.service" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Audiobooks keep playing with the screen off: a foreground service of type mediaPlayback (Media3). -->
