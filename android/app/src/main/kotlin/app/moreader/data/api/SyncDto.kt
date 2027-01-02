@@ -392,7 +392,7 @@ object PatchFields {
     val bookmark = setOf("color", "note")
     val annotation = setOf("color", "note")
     val clipping = setOf("note", "rect", "position_s", "span_s")
-    val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done")
+    val settings = setOf("ui_language", "appearance", "translation_target", "dictionaries", "setup_done", "keep_words")
     val work = setOf("genres", "tags", "unlock")
 }
 
@@ -439,7 +439,7 @@ data class UpdateWordRequestDto(
 /** A font of the user's own (ADR 0039). */
 @Serializable
 data class FontDto(
-    val id: String,
+    val id: Long,
     val name: String,
     val format: String,
     val size: Long,

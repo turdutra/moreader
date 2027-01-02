@@ -58,7 +58,7 @@ class FontRepository(
 
     /** Those of [list] whose file is here, as the reader takes them. */
     private fun onDisk(list: List<FontDto>): List<OwnFont> =
-        list.map { OwnFont(it.id, it.name, file(it)) }.filter { OwnFont.isSafe(it) && it.file.isFile }
+        list.map { OwnFont(it.id.toString(), it.name, file(it)) }.filter { OwnFont.isSafe(it) && it.file.isFile }
 
     /** What the account has: new ones are downloaded, deleted ones removed. Quiet: what is here stays when it fails. */
     suspend fun refresh() {
@@ -71,7 +71,7 @@ class FontRepository(
                     dir.mkdirs()
                     for (font in server) {
                         val target = file(font)
-                        if (!OwnFont.isSafe(OwnFont(font.id, font.name, target)) || target.isFile) continue
+                        if (!OwnFont.isSafe(OwnFont(font.id.toString(), font.name, target)) || target.isFile) continue
                         api.downloadFont(font.id, target, MAX_FONT_BYTES)
                     }
                     write(server)
@@ -122,7 +122,12 @@ class FontRepository(
                     FontProblem.Refused
                 } catch (e: ApiException) {
                     if (e.isUnauthorized) onUnauthorized()
-                    FontProblem.Refused
+                    when (e.status) {
+                        409 -> FontProblem.TooMany
+                        413 -> FontProblem.TooLarge
+                        415 -> FontProblem.NotAFont
+                        else -> FontProblem.Refused
+                    }
                 } finally {
                     picked.delete()
                 }
@@ -130,8 +135,9 @@ class FontRepository(
         }
 
     /** Deletes it from the account, and then from this phone. Null: done. */
-    suspend fun delete(id: String): FontProblem? =
+    suspend fun delete(ownId: String): FontProblem? =
         mutex.withLock {
+            val id = ownId.toLongOrNull() ?: return@withLock FontProblem.Refused
             loadLocked()
             try {
                 try {

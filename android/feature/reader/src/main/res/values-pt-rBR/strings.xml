@@ -131,12 +131,12 @@
     <string name="reader_justified">Justificado</string>
     <string name="reader_justified_needs_own_styles">Desative os estilos do próprio livro para justificar o texto.</string>
     <string name="reader_volume_keys">Virar páginas com os botões de volume</string>
-    <string name="reader_font_add">Adicionar fonte</string>
-    <string name="reader_font_delete">Excluir %1$s</string>
+    <string name="reader_font_add">Adicionar fonte…</string>
+    <string name="reader_font_delete">Excluir a fonte %1$s</string>
     <string name="reader_font_delete_body">Ela é removida da sua conta, em todos os aparelhos.</string>
     <string name="reader_delete">Excluir</string>
-    <string name="reader_just_looking">Só olhando: nada é guardado.</string>
-    <string name="reader_keep_place">Guardar este ponto</string>
+    <string name="reader_just_looking">Nada é guardado: sua posição, o tempo e o status ficam como estavam.</string>
+    <string name="reader_keep_place">Guardar esta posição</string>
     <string name="reader_picture">Imagem</string>
     <string name="reader_picture_failed">Não é possível mostrar esta imagem.</string>
     <string name="reader_picture_close">Fechar a imagem</string>

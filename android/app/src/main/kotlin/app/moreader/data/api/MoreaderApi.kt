@@ -633,14 +633,14 @@ class MoreaderApi(
         return execute(request, client.forTransfers()) { decode(it, FontDto.serializer()) }
     }
 
-    suspend fun deleteFont(id: String) = sendNoContent(Endpoints.deleteMyFont, pathArgs = idArg(id))
+    suspend fun deleteFont(id: Long) = sendNoContent(Endpoints.deleteMyFont, pathArgs = idArg(id))
 
     suspend fun downloadFont(
-        id: String,
+        id: Long,
         destination: File,
         maxBytes: Long,
     ) {
-        download(Endpoints.getMyFontFile.path.replace("{id}", id), destination, null, maxBytes) { _, _ -> }
+        download(Endpoints.getMyFontFile.path.replace("{id}", id.toString()), destination, null, maxBytes) { _, _ -> }
     }
 
     // ---- the user's own data (what the outbox sends) ----

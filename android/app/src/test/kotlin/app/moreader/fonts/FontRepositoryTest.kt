@@ -28,7 +28,7 @@ class FontRepositoryTest {
     private lateinit var a: AccountFixture
 
     private val otf = "OTTO".toByteArray() + ByteArray(100)
-    private val made = """{"id":"f1","name":"Mine","format":"otf","size":104,"created_at":1}"""
+    private val made = """{"id":1,"name":"Mine","format":"otf","size":104,"created_at":1}"""
 
     @Before fun setUp() {
         fake.start()
@@ -44,7 +44,7 @@ class FontRepositoryTest {
     @Test fun `fonts are downloaded once, are there offline and go when the account has them no more`() =
         runBlocking {
             fake.json("GET", "/api/v1/me/fonts", "[$made]")
-            fake.on("GET", "/api/v1/me/fonts/f1/file") {
+            fake.on("GET", "/api/v1/me/fonts/1/file") {
                 MockResponse
                     .Builder()
                     .code(200)
@@ -90,7 +90,7 @@ class FontRepositoryTest {
                     .utf8(),
             )
             assertEquals(
-                listOf("f1"),
+                listOf("1"),
                 a.fonts.fonts.value!!
                     .map { it.id },
             )
@@ -100,8 +100,8 @@ class FontRepositoryTest {
         runBlocking {
             fake.json("POST", "/api/v1/me/fonts", made, 201)
             a.fonts.add("a.otf") { ByteArrayInputStream(otf) }
-            fake.json("DELETE", "/api/v1/me/fonts/f1", "", 204)
-            assertNull(a.fonts.delete("f1"))
+            fake.json("DELETE", "/api/v1/me/fonts/1", "", 204)
+            assertNull(a.fonts.delete("1"))
             assertTrue(
                 a.fonts.fonts.value!!
                     .isEmpty(),

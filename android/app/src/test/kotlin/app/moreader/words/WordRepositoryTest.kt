@@ -49,7 +49,7 @@ class WordRepositoryTest {
     @Test fun `the same word waits once, and a book of the phone gives no item`() =
         runBlocking {
             serverHasWords()
-            a.words.looked("Farol", "pt-BR", "Um farol.", -1, null)
+            a.words.looked("“Farol,”", "pt-BR", "Um farol.", -1, null)
             a.words.looked("farol", "pt", "Outro farol.", -1, null)
             assertEquals(1, a.db.outbox().countAll())
             fake.json("POST", "/api/v1/me/words", stored("w1"), 201)

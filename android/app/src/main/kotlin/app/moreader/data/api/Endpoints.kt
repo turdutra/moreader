@@ -109,7 +109,7 @@ object Endpoints {
 
     // ---- the words that were looked up, and the user's own fonts (ADR 0039) ----
     val listMyWords = Endpoint("list_my_words", "GET", "/api/v1/me/words", setOf("q", "known", "limit", "offset"))
-    val createMyWord = Endpoint("create_my_word", "POST", "/api/v1/me/words")
+    val createMyWord = Endpoint("save_my_word", "POST", "/api/v1/me/words")
     val updateMyWord = Endpoint("update_my_word", "PATCH", "/api/v1/me/words/{id}")
     val deleteMyWord = Endpoint("delete_my_word", "DELETE", "/api/v1/me/words/{id}")
     val exportMyWords = Endpoint("export_my_words", "GET", "/api/v1/me/words/export", setOf("format"))
@@ -243,11 +243,11 @@ object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
-            "Word" to WordDto.serializer().descriptor,
+            "WordInfo" to WordDto.serializer().descriptor,
             "WordPage" to WordPageDto.serializer().descriptor,
             "CreateWordRequest" to CreateWordRequestDto.serializer().descriptor,
             "UpdateWordRequest" to UpdateWordRequestDto.serializer().descriptor,
-            "Font" to FontDto.serializer().descriptor,
+            "FontInfo" to FontDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
             "LanguageCount" to LanguageCountDto.serializer().descriptor,

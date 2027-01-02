@@ -69,13 +69,11 @@ data class ReaderPrefs(
     /** These settings with the typography of [other]: what "Only for this book" keeps with a book. */
     fun withTypography(other: ReaderPrefs): ReaderPrefs =
         copy(
-            theme = other.theme,
             fontPercent = other.fontPercent,
             font = other.font,
             ownFont = other.ownFont,
             lineHeight = other.lineHeight,
             margins = other.margins,
-            flow = other.flow,
             publisherStyles = other.publisherStyles,
             justified = other.justified,
         )

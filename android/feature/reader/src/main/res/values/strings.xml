@@ -130,11 +130,11 @@
     <string name="reader_justified">Justified</string>
     <string name="reader_justified_needs_own_styles">Turn off the book\'s own styles to justify the text.</string>
     <string name="reader_volume_keys">Turn pages with the volume keys</string>
-    <string name="reader_font_add">Add a font</string>
-    <string name="reader_font_delete">Delete %1$s</string>
+    <string name="reader_font_add">Add a font…</string>
+    <string name="reader_font_delete">Delete the font %1$s</string>
     <string name="reader_font_delete_body">It is removed from your account, on every device.</string>
     <string name="reader_delete">Delete</string>
-    <string name="reader_just_looking">Just looking: nothing is kept.</string>
+    <string name="reader_just_looking">Nothing is kept: your place, time and status stay as they were.</string>
     <string name="reader_keep_place">Keep this place</string>
     <string name="reader_picture">Picture</string>
     <string name="reader_picture_failed">This picture cannot be shown.</string>

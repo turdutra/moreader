@@ -8,6 +8,7 @@ import app.moreader.data.api.WordDto
 import app.moreader.data.api.WordPageDto
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.MoreaderDatabase
+import app.moreader.data.lang.LookupQuery
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.sync.OutboxKinds
 import app.moreader.data.sync.SyncWriter
@@ -62,9 +63,10 @@ class WordRepository(
         locator: JsonObject?,
     ) {
         if (journal.cache(serverId, FEATURE_KEY)?.json != "true" || !wanted()) return
-        val clean = word.trim().replace(Regex("\\s+"), " ")
-        if (clean.isEmpty() || clean.length > MAX_WORD) return
-        val tongue = language?.substringBefore('-')?.lowercase()?.takeIf { it.isNotBlank() } ?: "und"
+        // Without the punctuation around it, as it is looked up.
+        val clean = LookupQuery.parse(word)?.shown ?: return
+        if (clean.length > MAX_WORD) return
+        val tongue = language?.replace('_', '-')?.takeIf { LANGUAGE_TAG.matches(it) } ?: "und"
         val known = itemId.takeIf { it > 0 && !PhoneIds.isPhone(it) }
         val op =
             WordCreateOp(
@@ -75,7 +77,12 @@ class WordRepository(
                 itemId = known,
                 locator = locator.takeIf { known != null },
             )
-        writer.queue(OutboxKinds.WORD_CREATE, WordCreateOp.serializer(), op, dedupeKey = "word:$tongue:${clean.lowercase()}")
+        writer.queue(
+            OutboxKinds.WORD_CREATE,
+            WordCreateOp.serializer(),
+            op,
+            dedupeKey = "word:${tongue.substringBefore('-').lowercase()}:${clean.lowercase()}",
+        )
     }
 
     /** @throws IOException when there is no server and nothing was kept. @throws ApiException */
@@ -153,6 +160,9 @@ class WordRepository(
         const val KEY = "words"
         const val FEATURE_KEY = "feature_words"
         const val PAGE = 50
-        const val MAX_WORD = 100
+        const val MAX_WORD = 200
+
+        /** What the server takes for a language. */
+        private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*")
     }
 }

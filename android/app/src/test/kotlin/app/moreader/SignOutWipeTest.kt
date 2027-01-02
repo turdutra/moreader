@@ -60,7 +60,7 @@ class SignOutWipeTest {
 
     @Test fun `clearing the local data removes the account's fonts`() =
         runBlocking {
-            val font = File(FontRepository.dir(context.filesDir, 1, 7), "f1.ttf").apply {
+            val font = File(FontRepository.dir(context.filesDir, 1, 7), "1.ttf").apply {
                 parentFile!!.mkdirs()
                 writeText("font")
             }
