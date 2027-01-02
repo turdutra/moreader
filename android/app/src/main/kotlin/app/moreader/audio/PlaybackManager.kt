@@ -455,6 +455,9 @@ class PlaybackManager(
     /** Where the loaded book opened; see [currentBody]. */
     private var openedAtS = 0.0
     private var movedFromOpening = false
+
+    /** The place that was given to be stored last. A player that only stands there says it once: each time it says when, too. */
+    private var toldS: Double? = null
     private var watching: Job? = null
 
     /** Another device's row the listener is being asked about. */
@@ -497,6 +500,7 @@ class PlaybackManager(
         val resume = loaded.timeline.resumePosition(loaded.saved)
         openedAtS = resume
         movedFromOpening = false
+        toldS = null
         offered = null
         if (progressStore != null) watchServer(loaded, progressStore, resume)
         // A chapter chosen in the car is a choice of place, as one in the app.
@@ -1054,6 +1058,8 @@ class PlaybackManager(
         if (theirs != null && store != null) {
             main.launch {
                 store.answer(theirs, jump = false)
+                // The same place, after theirs.
+                toldS = null
                 saveNow()
             }
         }
@@ -1173,7 +1179,10 @@ class PlaybackManager(
         }
         // Opening is not listening: the place it opened at is not saved back over what another device may have.
         if (!movedFromOpening && kotlin.math.abs(position - openedAtS) < 1.0) return null
+        // Closed days after it was paused: that is not where the listener is now, they may have read on.
+        if (exo?.isPlaying != true && toldS?.let { kotlin.math.abs(position - it) < 0.5 } == true) return null
         movedFromOpening = true
+        toldS = position
         val at = b.timeline.locate(position)
         return ProgressBodies.audio(
             fileId = b.tracks

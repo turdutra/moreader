@@ -251,4 +251,31 @@ class PositionQuestionTest {
             assertNull(vm.newer.value)
             assertTrue(puts() == 0)
         }
+
+    @Test fun `a place the server was too busy to tell is not taken for none`() =
+        runBlocking {
+            fake.json("GET", "/api/v1/items/$item/progress", """{"error":"busy","message":"later"}""", 503)
+            val vm = open()
+            turn(vm, 1)
+            until { a.progress.unsent(item) }
+            assertEquals(0, puts())
+            server = at(7, updatedAt = 2_000)
+            fake.on("GET", "/api/v1/items/$item/progress") { FakeServer.jsonResponse(server!!) }
+            assertEquals("the page turned here waits for the answer", 1, a.drain().waiting)
+            assertEquals(0, puts())
+        }
+
+    @Test fun `a reader that was left open has nothing to say when it is closed`() =
+        runBlocking {
+            readToTwo()
+            val vm = open()
+            turn(vm, 3)
+            until { puts() == 1 && !a.progress.unsent(item) }
+            // Another device reads on meanwhile.
+            server = at(7, updatedAt = 9_000)
+            a.seconds = 20_000
+            vm.flush()
+            assertNull(a.progress.settle(item))
+            assertEquals(1, puts())
+        }
 }
