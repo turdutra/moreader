@@ -1088,7 +1088,7 @@
     <string name="repeated_show">Mostrar</string>
     <string name="hide_page_ok">Fechar</string>
     <plurals name="hide_page_in">
-        <item quantity="one">Está só neste quadrinho.</item>
+        <item quantity="one">Está em %1$d quadrinho: só neste.</item>
         <item quantity="many">Está em %1$d quadrinhos desta série.</item>
         <item quantity="other">Está em %1$d quadrinhos desta série.</item>
     </plurals>

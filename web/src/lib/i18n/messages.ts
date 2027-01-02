@@ -1825,7 +1825,7 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.showPageAgain': 'Voltar a mostrar esta página',
 	'common.showPageAgainN': 'Voltar a mostrar a página {page}',
 	'common.hidePageQuestion': 'Ocultar esta página?',
-	'common.hidePageIn': '{count, plural, one {Está só neste quadrinho.} other {Está em # quadrinhos desta série.}}',
+	'common.hidePageIn': '{count, plural, one {Está em # quadrinho: só neste.} other {Está em # quadrinhos desta série.}}',
 	'common.hidePageMore': 'Se a mesma imagem aparecer em outros pontos da série, ela também será ocultada.',
 	'common.hidePageOnly': 'Só esta página deste arquivo será ocultada.',
 	'common.hideButton': 'Ocultar',

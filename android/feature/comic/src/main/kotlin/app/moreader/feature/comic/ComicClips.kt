@@ -96,7 +96,7 @@ internal fun ClipButton(
                     },
                     onClick = {
                         open = false
-                        hide?.invoke(page)
+                        hide(page)
                     },
                     modifier = Modifier.testTag(TAG_HIDE_PAGE),
                 )

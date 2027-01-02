@@ -315,10 +315,13 @@ pub struct Decision {
     pub sample_index: u32,
 }
 
+/// `crc32`, `size`, whether it is series-wide, and the sample.
+type DecisionRow = (Option<i64>, Option<i64>, bool, Option<i64>, u32);
+
 /// The decisions that apply to the comics of `scope`: the picture ones of the series or book, and
 /// the single pages among `items`.
 pub async fn decisions(db: &Db, scope: Scope, items: &[i64]) -> Result<Vec<Decision>> {
-    let rows: Vec<(Option<i64>, Option<i64>, bool, Option<i64>, u32)> = sqlx::query_as(
+    let rows: Vec<DecisionRow> = sqlx::query_as(
         "SELECT crc32, size, series_id IS NOT NULL OR (?1 IS NULL AND work_id IS ?2),
              sample_item_id, sample_index FROM hidden_pages
          WHERE series_id = ?1

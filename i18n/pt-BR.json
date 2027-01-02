@@ -493,7 +493,7 @@
 		"showPageAgain": "Voltar a mostrar esta página",
 		"showPageAgainN": "Voltar a mostrar a página {page}",
 		"hidePageQuestion": "Ocultar esta página?",
-		"hidePageIn": "{count, plural, one {Está só neste quadrinho.} other {Está em # quadrinhos desta série.}}",
+		"hidePageIn": "{count, plural, one {Está em # quadrinho: só neste.} other {Está em # quadrinhos desta série.}}",
 		"hidePageMore": "Se a mesma imagem aparecer em outros pontos da série, ela também será ocultada.",
 		"hidePageOnly": "Só esta página deste arquivo será ocultada.",
 		"hideButton": "Ocultar",
@@ -2406,7 +2406,7 @@
 			"repeated_hidden": "@common.hiddenPage",
 			"repeated_show": "@common.showButton",
 			"hide_page_ok": "@common.close",
-			"hide_page_in": "{count, plural, one {Está só neste quadrinho.} other {Está em # quadrinhos desta série.}}",
+			"hide_page_in": "{count, plural, one {Está em # quadrinho: só neste.} other {Está em # quadrinhos desta série.}}",
 			"repeated_in": "{count, plural, one {Em # quadrinho} other {Em # quadrinhos}}"
 		},
 		"reader": {
