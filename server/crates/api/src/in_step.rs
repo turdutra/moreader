@@ -586,3 +586,65 @@ fn read_book(file: File) -> Option<Text> {
         .collect();
     Some(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use db::items::{NewItem, NewItemFile};
+
+    use super::*;
+
+    /// Else a client that gives up before a slow book is done has it read again each time.
+    #[tokio::test]
+    async fn a_map_is_kept_when_the_request_is_given_up() {
+        let db = db::Db::open_in_memory().await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("b.epub"), b"no zip, so no map").unwrap();
+        let root = folder.path().to_str().unwrap();
+        let library = libraries::create(&db, "L", root, None).await.unwrap().id;
+        let work = db::works::insert(&db, &db::works::NewWork::default())
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        for (kind, path, duration_s) in [
+            (ItemKind::Epub, "b.epub", None),
+            (ItemKind::Audio, "b.m4b", Some(60.0)),
+        ] {
+            let item = NewItem {
+                library_id: library,
+                work_id: work,
+                kind,
+                root_path: path.into(),
+                duration_s,
+                pages: None,
+                files: vec![NewItemFile {
+                    path: path.into(),
+                    fingerprint: path.into(),
+                    size: 1,
+                    track_no: None,
+                    duration_s,
+                }],
+            };
+            ids.push(items::insert(&db, &item).await.unwrap());
+        }
+        let (ebook, audio) = (ids[0], ids[1]);
+        let state = AppState::new(db);
+
+        let others = state.places.turns.acquire_many(2).await.unwrap();
+        let given_up =
+            tokio::time::timeout(Duration::from_secs(1), of_pair(&state, ebook, audio)).await;
+        assert!(given_up.is_err(), "it has to wait for its turn");
+        drop(others);
+        let kept = async {
+            while in_step::get(&state.db, ebook, audio)
+                .await
+                .unwrap()
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), kept)
+            .await
+            .expect("the answer is noted");
+    }
+}

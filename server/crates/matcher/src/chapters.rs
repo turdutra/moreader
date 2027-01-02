@@ -181,4 +181,12 @@ mod tests {
         );
         assert!(on_timeline(&list(3600, &[0]), 3600.0).is_none());
     }
+
+    #[test]
+    fn times_beyond_every_number_are_no_use_and_no_panic() {
+        let mut odd = list(3600, &[0, 900]);
+        odd.runtime_ms = None;
+        odd.chapters[1].start_ms = u64::MAX;
+        assert!(on_timeline(&odd, 3600.0).is_none());
+    }
 }

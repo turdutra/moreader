@@ -858,4 +858,15 @@ mod tests {
         many.push_str("T,A,1\n");
         assert_eq!(parse(many.as_bytes()), Err(FileError::TooManyLines));
     }
+
+    /// Each of a million `<` was followed to the end of the text: 10 MB took 25 minutes.
+    #[test]
+    fn a_review_made_to_be_slow_is_not() {
+        let started = std::time::Instant::now();
+        let text = plain_text(&"<a".repeat(1_500_000));
+        assert!(text.starts_with("<a<a"));
+        assert_eq!(plain_text("a <b>c</b> < d & e <f"), "a c < d & e <f");
+        let taken = started.elapsed();
+        assert!(taken < std::time::Duration::from_secs(20), "{taken:?}");
+    }
 }

@@ -3519,6 +3519,32 @@ async fn an_imported_book_is_its_importers_alone() {
             .await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", text(&r));
     }
+    // Nor may the admin change it, have it looked up at the providers, or make it everybody's by
+    // merging it with a book of the library.
+    let book: i64 = w.allowed["work"].parse().unwrap();
+    let refused = [
+        Req::patch(&format!("/api/v1/works/{theirs}")).json(json!({"title": "Mine now"})),
+        Req::patch(&format!("/api/v1/works/{theirs}")).json(json!({"reading_direction": "rtl"})),
+        Req::post(&format!("/api/v1/works/{theirs}/match")),
+        Req::post("/api/v1/works/merge").json(json!({"into": theirs, "from": [book]})),
+        Req::post("/api/v1/works/merge").json(json!({"into": book, "from": [theirs]})),
+        Req::post(&format!("/api/v1/works/{theirs}/cover"))
+            .raw_body("multipart/form-data; boundary=x", "--x--\r\n"),
+    ];
+    for request in refused {
+        let r = w.app.send(request.bearer(&w.admin)).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", text(&r));
+    }
+    let kept: (String, i64, i64) = sqlx::query_as(
+        "SELECT title, imported_by, (SELECT COUNT(*) FROM reads WHERE work_id = works.id)
+         FROM works WHERE id = ?",
+    )
+    .bind(theirs)
+    .fetch_one(w.app.db().pool())
+    .await
+    .unwrap();
+    assert_eq!(kept, ("Only imported books".to_owned(), other_id, 1));
+
     // Not in the catalogue, nor by search, nor as an author.
     for uri in [
         "/api/v1/works?q=imported",
