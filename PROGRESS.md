@@ -12,14 +12,16 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 | 3 Time spent reading, time left, streak, "Your year" | merged (#86; nothing seen in a browser or on a phone) |
 | 4 KOReader places | merged (#82; 1,507 places compared with the real engine, not tried on a device) |
 | 5 Audiobook matching, chapters, watching folders | merged (#89; not tried on the NAS, ZFS or a network share, nor against the real Audnexus) |
-| 6 Import from Goodreads and StoryGraph | #92 (no real export was read yet) |
-| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | #88 (server, web), #93 (app) |
+| 6 Import from Goodreads and StoryGraph | merged (#92 in #96; no real export was read yet) |
+| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | merged (#88, and the app's half #93 in #96; not tried on a phone) |
 | 8 Comic readers: margins, wide pages, colours, tall pages, next volume | merged (#85; decoding times and seams of tall pages, and borders of real scans, not seen on a phone) |
 | 9 PDF in the app (androidx.pdf), a switch, off by default (the owner, 2027-01-02) | merged (#87; the new view was never seen on a phone) |
 | 10 Voices from one's own speech server | left out (the owner, 2027-01-02; built in #91, closed) |
-| 11 Ebook and audiobook in step (ADR 0040), in the one container | chapters in #95; trial of the aligner for sentences running |
+| 11 Ebook and audiobook in step (ADR 0040), in the one container | chapters merged (#95 in #96; *Dom Casmurro* 148 of 148 chapters, *Brás Cubas* 155 of 160); the trial of the aligner for sentences met its goals in Rust, its write-up is being finished |
 | 12 Finding duplicates (the owner, later the same day) | merged (#90; not timed with 20,000 books) |
-| 13 Repeated pages in comics (the same) | #94 |
+| 13 Repeated pages in comics (the same) | merged (#94 in #96; counting the pages of a library of RAR comics may take hours once, in the background) |
+
+Then, asked by the owner on 2027-01-02: an efficiency audit and, after its fixes, a security and stability audit, both with a real phone.
 
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
