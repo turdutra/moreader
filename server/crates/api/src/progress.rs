@@ -521,6 +521,24 @@ pub struct ContinueEntry {
     pub updated_at: i64,
     /// You hid the work (only listed with `include_hidden=true`).
     pub hidden: bool,
+    /// The volume before this one was finished, and this one is to be opened at its beginning, also
+    /// when there is a place in it of an earlier reading. `percent` is 0, and `updated_at` is when
+    /// the volume before it was read.
+    pub next: bool,
+    /// The other format of the book, when you used it in the last 14 days too.
+    pub other: Option<ContinueOther>,
+}
+
+/// The ebook of a book you listen to, or the audiobook of one you read.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ContinueOther {
+    pub item_id: i64,
+    pub kind: ItemKind,
+    /// 0 to 100.
+    pub percent: f64,
+    /// Audio: seconds from the start.
+    pub position_s: Option<f64>,
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -532,8 +550,9 @@ pub struct ContinueQuery {
     include_hidden: Option<bool>,
 }
 
-/// Items the signed-in user has started and not finished, most recently read first: those read in
-/// the last 14 days, and always the 3 latest.
+/// What the signed-in user goes on with, most recently read first: one entry for each series and for
+/// each book of none, of the last 14 days, and always the 3 latest. Of a series it is the volume read
+/// last; when that one is finished, the volume after it (`next`).
 #[utoipa::path(
     get, path = "/api/v1/continue", operation_id = "list_continue", tag = "progress",
     security(("bearer" = []), ("cookie" = [])),
@@ -567,7 +586,7 @@ pub(crate) async fn continue_list(
     Ok(Json(
         rows.into_iter()
             .map(|e| ContinueEntry {
-                item_id: e.progress.item_id,
+                item_id: e.item_id,
                 work_id: e.work_id,
                 kind: e.kind.into(),
                 title: e.title,
@@ -576,11 +595,19 @@ pub(crate) async fn continue_list(
                 cover_url: e
                     .has_cover
                     .then(|| format!("/api/v1/works/{}/cover", e.work_id)),
-                percent: e.progress.percent,
-                position_s: e.progress.position_s,
+                percent: e.percent,
+                position_s: e.position_s,
                 duration_s: e.item_duration_s,
-                updated_at: e.progress.updated_at,
+                updated_at: e.updated_at,
                 hidden: e.hidden,
+                next: e.next,
+                other: e.other.map(|o| ContinueOther {
+                    item_id: o.item_id,
+                    kind: o.kind.into(),
+                    percent: o.percent,
+                    position_s: o.position_s,
+                    updated_at: o.updated_at,
+                }),
             })
             .collect(),
     ))

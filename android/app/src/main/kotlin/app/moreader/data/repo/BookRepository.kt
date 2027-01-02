@@ -322,11 +322,17 @@ class BookRepository(
             BookCache.changed()
         }
 
-    /** The position stored on this device, at once. */
+    /** The position stored on this device, at once. One up to [since] does not count: it is of an earlier reading. */
     suspend fun localPosition(
         itemId: Long,
         format: BookFormat,
-    ): BookPosition? = progress?.local(itemId)?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+        since: Long = 0,
+    ): BookPosition? = progress?.local(itemId)?.usable(format, since)
+
+    private fun ProgressInfoDto.usable(
+        format: BookFormat,
+        since: Long,
+    ): BookPosition? = if (since > 0 && updatedAt <= since) null else BookPosition.fromJson(locator)?.takeIf { it.isFor(format) }
 
     /** Reading begins from the stored row (see [ProgressStore.startReading]). */
     suspend fun startReading(itemId: Long): ProgressInfoDto? = progress?.startReading(itemId)
@@ -354,11 +360,12 @@ class BookRepository(
         progress?.answer(theirs, jump)
     }
 
-    /** The saved position, if it is one this kind of book can use. @throws IOException @throws ApiException */
+    /** The saved position, if it is one this kind of book can use, and of after [since]. @throws IOException @throws ApiException */
     suspend fun position(
         itemId: Long,
         format: BookFormat,
-    ): BookPosition? = progressOf(itemId)?.let { BookPosition.fromJson(it.locator) }?.takeIf { it.isFor(format) }
+        since: Long = 0,
+    ): BookPosition? = progressOf(itemId)?.usable(format, since)
 
     private suspend fun progressOf(itemId: Long): ProgressInfoDto? = guarded {
         if (progress !=

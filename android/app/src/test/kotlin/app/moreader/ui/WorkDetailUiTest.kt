@@ -104,7 +104,7 @@ class WorkDetailUiTest {
         rule.onNodeWithTag(DetailTags.GEAR).assertIsDisplayed()
     }
 
-    @Test fun `the main button continues the format used last, and the menu lists all of them with their progress`() {
+    @Test fun `the buttons go on where each was left, and the menu lists all of them with their progress`() {
         val reading = WorkItem(10, 1, ItemKind.Epub, 1, false, 0, null, 612)
         val finished = WorkItem(12, 1, ItemKind.Pdf, 1, false, 0, null, 40)
         val missing = WorkItem(14, 1, ItemKind.Fb2, 1, true, 0, null, null)
@@ -131,7 +131,8 @@ class WorkDetailUiTest {
                 )
             }
         }
-        rule.onNodeWithText(string(R.string.read_continue, 42)).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.read_at, "42%")).assertIsDisplayed()
+        rule.onNodeWithText(string(R.string.action_listen_at, "1:02:05")).assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.read(10)).performClick()
         rule.onNodeWithTag(DetailTags.CHOOSE).performClick()
         rule.onNodeWithText(string(R.string.progress_finished)).assertIsDisplayed()
@@ -274,6 +275,25 @@ class WorkDetailUiTest {
         rule.onNodeWithText(string(R.string.action_listen_continue, "1:02:05")).performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(DetailTags.listen(11)).performScrollTo().performClick()
         assertEquals(listOf(11L, 11L), listened)
+    }
+
+    @Test fun `a book with both has a button to read and one to listen, each with its own place`() {
+        val listened = mutableListOf<Long>()
+        val read = mutableListOf<Long>()
+        val ebook = WorkItem(10, 1, ItemKind.Epub, 1, false, 0, null, null)
+        val state =
+            WorkDetailState(
+                detail(book, items = listOf(ebook, audioItem)),
+                false,
+                progress = mapOf(10L to ItemProgress(29.0, null, null, 5), 11L to ItemProgress(50.4, 3_725.0, null, 9)),
+            )
+        rule.setContent {
+            MoreaderTheme { WorkDetailScreen(state, {}, onBack = {}, onListen = { listened += it }, onRead = { read += it.id }) }
+        }
+        rule.onNodeWithText("Read · 29%").performScrollTo().performClick()
+        rule.onNodeWithText("Listen · 1:02:05").performScrollTo().performClick()
+        assertEquals(listOf(10L), read)
+        assertEquals(listOf(11L), listened)
     }
 
     @Test fun `a finished audiobook starts again with Listen`() {

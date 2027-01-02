@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -24,6 +25,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import app.moreader.R
 import app.moreader.data.library.LibrarySort
 import app.moreader.data.library.SortKey
+import app.moreader.data.model.ContinueOther
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.WorkSummary
 import app.moreader.support.continueItem
@@ -99,6 +101,7 @@ class LibraryUiTest {
                     onRefresh = {},
                     onOpenWork = { opened += it },
                     onContinue = { continued += it.itemId },
+                    onContinueOther = { _, other -> continued += other.itemId },
                     selection = selection,
                     heading =
                         if (views.isEmpty()) {
@@ -173,6 +176,25 @@ class LibraryUiTest {
         rule.onNodeWithTag(LibraryTags.continueItem(90)).performClick()
         assertEquals(listOf(90L), continued)
         assertEquals(emptyList<Long>(), opened)
+    }
+
+    @Test fun `the other format of a book in the continue row is one tap too`() {
+        val both = continueItem(9, "Half read", 41.0).copy(other = ContinueOther(91, ItemKind.Audio))
+        rule.setContent { Library(loaded(summary(1, "Dune")), continueItems = listOf(both)) }
+        val listen = rule.onNodeWithTag(LibraryTags.continueOther(91))
+        listen.assertContentDescriptionEquals(string(R.string.continue_listen_to, "Half read"))
+        assertTouchTarget(listen)
+        listen.performClick()
+        rule.onNodeWithTag(LibraryTags.continueItem(90)).performClick()
+        assertEquals(listOf(91L, 90L), continued)
+    }
+
+    @Test fun `the next volume in the continue row says so instead of how far it is`() {
+        rule.setContent {
+            Library(loaded(summary(1, "Dune")), continueItems = listOf(continueItem(9, "Vol. 5", 0.0).copy(next = true)))
+        }
+        rule.onNodeWithText(string(R.string.continue_next)).assertIsDisplayed()
+        rule.onNodeWithText("0%", substring = true).assertDoesNotExist()
     }
 
     @Test fun `while selecting, a tap in the continue row selects the book`() {

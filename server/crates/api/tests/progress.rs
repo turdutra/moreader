@@ -413,7 +413,7 @@ async fn a_retried_chunk_with_the_same_client_id_is_counted_once() {
 }
 
 #[tokio::test]
-async fn continue_lists_unfinished_items_with_their_work() {
+async fn continue_lists_what_is_read_with_its_other_format() {
     let f = fx().await;
     let t = now() - 100;
     f.put(
@@ -433,18 +433,21 @@ async fn continue_lists_unfinished_items_with_their_work() {
     let r = f.get(&f.lib.user, "/api/v1/continue").await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
     let list = r.json.as_array().unwrap();
-    assert_eq!(list.len(), 2);
-    assert_eq!(list[0]["item_id"], f.audio, "most recent first");
-    assert_eq!(list[0]["kind"], "audio");
+    assert_eq!(list.len(), 1, "one entry for a book");
+    // Both were saved within a minute, as "Listen" on the page does: it is the ebook's.
+    assert_eq!(list[0]["item_id"], f.epub);
+    assert_eq!(list[0]["kind"], "epub");
     assert_eq!(list[0]["title"], "Dune");
     assert_eq!(list[0]["authors"][0]["name"], "Frank Herbert");
-    assert_eq!(list[0]["position_s"], 600.0);
-    assert_eq!(list[0]["percent"], 8.0);
+    assert_eq!(list[0]["percent"], 30.0);
+    assert_eq!(list[0]["next"], false);
     assert!(list[0]["cover_url"].is_null());
-    assert_eq!(list[1]["kind"], "epub");
+    let other = &list[0]["other"];
+    assert_eq!(other["item_id"], f.audio);
+    assert_eq!(other["kind"], "audio");
+    assert_eq!(other["position_s"], 600.0);
+    assert_eq!(other["percent"], 8.0);
 
-    let r = f.get(&f.lib.user, "/api/v1/continue?limit=1").await;
-    assert_eq!(r.json.as_array().unwrap().len(), 1);
     let r = f.get(&f.lib.user, "/api/v1/continue?limit=0").await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
@@ -456,9 +459,7 @@ async fn continue_lists_unfinished_items_with_their_work() {
     )
     .await;
     let r = f.get(&f.lib.user, "/api/v1/continue").await;
-    let list = r.json.as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["item_id"], f.audio);
+    assert!(r.json.as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

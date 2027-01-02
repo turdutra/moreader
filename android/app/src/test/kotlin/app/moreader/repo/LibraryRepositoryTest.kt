@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.api.ApiJson
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.library.LibraryFilter
+import app.moreader.data.model.ContinueOther
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
@@ -257,14 +258,21 @@ class LibraryRepositoryTest {
             fake.json(
                 "GET",
                 "/api/v1/continue",
-                """[{"item_id":2,"work_id":2,"kind":"audio","title":"B","authors":[],"percent":10.0,"updated_at":9},""" +
-                    """{"item_id":1,"work_id":1,"kind":"epub","title":"A","authors":[],"percent":50.0,"updated_at":8,"cover_url":"/api/v1/works/1/cover"}]""",
+                """[{"item_id":2,"work_id":2,"kind":"audio","title":"B","authors":[],"percent":10.0,"updated_at":9,""" +
+                    """"other":{"item_id":3,"kind":"epub","percent":12.0,"updated_at":8}},""" +
+                    """{"item_id":1,"work_id":1,"kind":"epub","title":"A","authors":[],"percent":50.0,"updated_at":8,"cover_url":"/api/v1/works/1/cover","next":true}]""",
             )
             start()
             repo.refreshContinue()
             val entries = repo.continueReading().first()
             assertEquals(listOf("B", "A"), entries.map { it.title })
             assertNotNull(entries[1].coverUrl)
+            assertEquals(ContinueOther(3, ItemKind.Epub), entries[0].other)
+            assertEquals(0L, entries[0].since)
+            // The next volume begins anew, whatever was read of it until the one before it was finished.
+            assertTrue(entries[1].next)
+            assertNull(entries[1].other)
+            assertEquals(8L, entries[1].since)
             // A shorter answer replaces the row, it does not merge with it.
             fake.json("GET", "/api/v1/continue", "[]")
             repo.refreshContinue()

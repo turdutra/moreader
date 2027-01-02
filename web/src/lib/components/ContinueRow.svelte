@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
-	import { listContinue, type ContinueEntry } from '../api/progress';
-	import { formatClock, joinNames } from '../format';
+	import { listContinue, type ContinueEntry, type ContinueOther } from '../api/progress';
+	import { cardLine, isAudio, readQuery, type Opens } from '../continueRow';
+	import { joinNames } from '../format';
 	import { t } from '../i18n/index.svelte';
 	import { openAudio, player } from '../player/player.svelte';
+	import BookIcon from './BookIcon.svelte';
 	import Cover from './Cover.svelte';
+	import HeadphonesIcon from './HeadphonesIcon.svelte';
 
 	let entries = $state<ContinueEntry[]>([]);
 
@@ -22,12 +25,37 @@
 		};
 	});
 
-	const KIND = {
-		epub: 'web.continue.reading',
-		pdf: 'web.continue.reading',
-		audio: 'web.continue.listening'
-	} as const;
+	const href = (itemId: number) => resolve('/read/[itemId]', { itemId: String(itemId) });
+	const playing = (what: Opens) => player.itemId === what.item_id && player.playing;
+	/** The volume after the one that was finished is listened to from its beginning. */
+	const listen = (itemId: number, next = false) =>
+		openAudio(itemId, next ? { autoplay: true, from: 0 } : { autoplay: true });
 </script>
+
+<!-- The book's other format, used lately too: one click as well. -->
+{#snippet otherFormat(other: ContinueOther, title: string)}
+	{#if isAudio(other)}
+		<button
+			class="other"
+			type="button"
+			aria-label={t('web.continue.listenTo', { title })}
+			title={t('common.listen')}
+			aria-pressed={playing(other)}
+			onclick={() => listen(other.item_id)}
+		>
+			<HeadphonesIcon />
+		</button>
+	{:else}
+		<a
+			class="other"
+			href={href(other.item_id)}
+			aria-label={t('web.continue.read', { title })}
+			title={t('common.read')}
+		>
+			<BookIcon />
+		</a>
+	{/if}
+{/snippet}
 
 {#if entries.length > 0}
 	<section class="continue" aria-labelledby="continue-heading" data-testid="continue-row">
@@ -44,11 +72,10 @@
 						/>
 						<span class="title">{entry.title}</span>
 						<span class="muted by">
-							{t(KIND[entry.kind] ?? 'web.continue.reading')} · {Math.round(entry.percent)}%
-							{#if entry.kind === 'audio' && entry.position_s}· {formatClock(entry.position_s)}{/if}
+							{#if entry.next}<strong>{cardLine(entry)}</strong>{:else}{cardLine(entry)}{/if}
 						</span>
 						<span
-							class="meter"
+							class={['meter', { unused: entry.next }]}
 							role="progressbar"
 							aria-label={t('web.continue.progress')}
 							aria-valuemin="0"
@@ -58,24 +85,27 @@
 							<span style:width="{Math.min(100, Math.max(0, entry.percent))}%"></span>
 						</span>
 					{/snippet}
-					{#if entry.kind === 'audio'}
+					{#if isAudio(entry)}
 						<button
 							class="card-link"
 							aria-label={t('web.continue.listenTo', { title: entry.title })}
-							aria-pressed={player.itemId === entry.item_id && player.playing}
-							onclick={() => openAudio(entry.item_id, { autoplay: true })}
+							aria-pressed={playing(entry)}
+							onclick={() => listen(entry.item_id, entry.next)}
 						>
 							{@render body()}
 						</button>
 					{:else}
+						<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved, with a query -->
 						<a
 							class="card-link"
-							href={resolve('/read/[itemId]', { itemId: String(entry.item_id) })}
+							href={href(entry.item_id) + readQuery(entry)}
 							aria-label={t('web.continue.read', { title: entry.title })}
 						>
 							{@render body()}
 						</a>
+						<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					{/if}
+					{#if entry.other}{@render otherFormat(entry.other, entry.title)}{/if}
 				</li>
 			{/each}
 		</ul>
@@ -98,8 +128,38 @@
 	}
 
 	li {
-		flex: 0 0 8.5rem;
+		--card: 8.5rem;
+		position: relative;
+		flex: 0 0 var(--card);
 		scroll-snap-align: start;
+	}
+
+	/* On the cover (2:3), in its lower corner. */
+	.other {
+		position: absolute;
+		top: calc(var(--card) * 1.5 - 3.4rem);
+		right: 0.4rem;
+		display: grid;
+		place-items: center;
+		width: 3rem;
+		height: 3rem;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: 50%;
+		background: var(--surface);
+		color: var(--accent);
+		font-size: 1.15rem;
+
+		cursor: pointer;
+	}
+
+	.other:hover {
+		background: var(--accent);
+		color: var(--accent-text);
+	}
+
+	.by strong {
+		color: var(--accent);
 	}
 
 	.card-link {
@@ -147,6 +207,11 @@
 		border-radius: 2px;
 		background: var(--border);
 		overflow: hidden;
+	}
+
+	/* Keeps the cards of one height. */
+	.meter.unused {
+		visibility: hidden;
 	}
 
 	.meter span {

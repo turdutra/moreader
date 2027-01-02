@@ -26,6 +26,7 @@
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { lazy } from '../../../lib/lazy';
 	import { openAudio } from '../../../lib/player/player.svelte';
+	import { sinceOf } from '../../../lib/continueRow';
 	import { openPages } from '../../../lib/reader/pageList';
 	import { bookFileHint, readerFor } from '../../../lib/reader/route';
 	import { entryLabel, nextWork } from '../../../lib/series';
@@ -80,6 +81,8 @@
 		const clip = page.url.searchParams.get('clipping');
 		// `?at=<locator>`: the place of a looked-up word (ADR 0039).
 		const at = spotAt(page.url.searchParams.get('at'));
+		// `?since=<seconds>`: a place from before that is of an earlier reading (the "Next" of Continue).
+		const since = sinceOf(page.url.searchParams.get('since'));
 		let current = true;
 		item = null;
 		file = null;
@@ -151,7 +154,7 @@
 				code = loaded;
 				item = detail;
 				file = files.find((f) => !f.missing) ?? null;
-				initial = progress;
+				initial = since > 0 && progress && progress.updated_at <= since ? null : progress;
 				spot = linked && linked.item_id === id ? spotOf(linked) : at;
 				if (reader === 'audio' && spot?.position != null)
 					void openAudio(id, { autoplay: true, moment: { at: spot.position, span: spot.span } });

@@ -182,6 +182,9 @@
     <string name="filter_audio">Audiolivros</string>
     <string name="continue_title">Continuar</string>
     <string name="continue_item_percent">%1$d%%</string>
+    <string name="continue_next">Próximo</string>
+    <string name="continue_listen_to">Continuar ouvindo %1$s</string>
+    <string name="continue_read_on">Continuar lendo %1$s</string>
     <string name="library_offline">Sem conexão: mostrando os livros salvos neste aparelho.</string>
     <string name="library_offline_show_on_phone">Mostrar só os livros deste celular</string>
     <string name="server_certificate_untrusted">O certificado do servidor não é confiável.</string>
@@ -289,6 +292,7 @@
     <string name="detail_age_rating">Classificação etária: %1$s</string>
     <string name="comic_open_failed">Não foi possível abrir o quadrinho</string>
     <string name="action_listen">Ouvir</string>
+    <string name="action_listen_at">Ouvir · %1$s</string>
     <string name="action_listen_continue">Continuar em %1$s</string>
     <string name="player_loading">Carregando…</string>
     <string name="loading">Carregando…</string>
@@ -320,6 +324,7 @@
     <string name="player_jump">Ir para lá</string>
     <string name="player_stay">Ficar aqui</string>
     <string name="read_start">Ler</string>
+    <string name="read_at">Ler · %1$s</string>
     <string name="read_continue">Continuar em %1$d%%</string>
     <string name="reader_preparing">Baixando o livro…</string>
     <string name="reader_open_failed">O livro não abriu</string>

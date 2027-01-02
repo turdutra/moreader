@@ -119,6 +119,7 @@ import app.moreader.data.lang.canLookUp
 import app.moreader.data.library.LibraryFilter
 import app.moreader.data.library.ShelfLibrary
 import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.ContinueOther
 import app.moreader.data.model.ItemKind
 import app.moreader.data.model.Role
 import app.moreader.data.model.SeriesVolume
@@ -618,8 +619,15 @@ private const val ROUTE_PLAYER = "player"
 private const val ROUTE_WORDS = "journal-words"
 private const val ROUTE_LANGUAGES = "languages"
 private const val ROUTE_LIBRARIES = "settings/libraries"
-private const val ROUTE_READER = "reader/{itemId}?clip={clip}&look={look}"
-private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}&clip={clip}&look={look}&at={at}"
+
+/** A place up to this second is of an earlier reading and does not count (the "Next" of the Continue row). */
+private val sinceArgument =
+    navArgument("since") {
+        type = NavType.LongType
+        defaultValue = 0L
+    }
+private const val ROUTE_READER = "reader/{itemId}?clip={clip}&look={look}&since={since}"
+private const val ROUTE_READ_BOOK = "read-book/{itemId}/{kind}?title={title}&clip={clip}&look={look}&at={at}&since={since}"
 
 private fun readBookRoute(
     item: WorkItem,
@@ -910,18 +918,22 @@ fun SignedInRoot(
     /** A book of a "Similar books" or "For you" row, on its own page over the one it was tapped on. */
     fun openSimilar(id: Long) = ifHere(id) { navController.navigate("book/$id") }
 
-    fun listen(itemId: Long) {
+    fun listen(
+        itemId: Long,
+        fromStart: Boolean = false,
+    ) {
         askNotifications()
-        deps.playback.open(itemId, play = true)
+        if (fromStart) deps.playback.playFrom(itemId, 0.0) else deps.playback.open(itemId, play = true)
         navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
     }
 
     fun readComic(
         itemId: Long,
         look: Boolean = false,
+        since: Long = 0,
     ) {
         mark { "open.tap item=$itemId kind=comic" }
-        navController.navigate("reader/$itemId?look=$look") { launchSingleTop = true }
+        navController.navigate("reader/$itemId?look=$look&since=$since") { launchSingleTop = true }
     }
 
     /** "Just look" (ADR 0039): the reader opens and nothing is kept. */
@@ -1003,19 +1015,21 @@ fun SignedInRoot(
         itemId: Long,
         itemKind: ItemKind,
         title: String,
+        /** A place up to this second is of an earlier reading: the book is opened at its beginning. */
+        since: Long = 0,
     ): Boolean {
         when {
             itemKind == ItemKind.Audio -> {
-                listen(itemId)
+                listen(itemId, fromStart = since > 0)
             }
 
             itemKind == ItemKind.Comic -> {
-                readComic(itemId)
+                readComic(itemId, since = since)
             }
 
             itemKind.toBookFormat() != null -> {
                 mark { "open.tap item=$itemId kind=${itemKind.wire}" }
-                navController.navigate("read-book/$itemId/${itemKind.wire}?title=${android.net.Uri.encode(title)}") {
+                navController.navigate("read-book/$itemId/${itemKind.wire}?title=${android.net.Uri.encode(title)}&since=$since") {
                     launchSingleTop = true
                 }
             }
@@ -1060,10 +1074,16 @@ fun SignedInRoot(
     fun continueReading(entry: ContinueItem) {
         if (missingHere(onPhoneOnly, entry.workId)) {
             notHere = { showWork(entry.workId) }
-        } else if (!openItem(entry.itemId, entry.kind, entry.title)) {
+        } else if (!openItem(entry.itemId, entry.kind, entry.title, entry.since)) {
             showWork(entry.workId)
         }
     }
+
+    /** The round button of its card: the other format of the same book. */
+    fun continueOther(
+        entry: ContinueItem,
+        other: ContinueOther,
+    ) = continueReading(entry.copy(itemId = other.itemId, kind = other.kind, next = false))
 
     // "… is in the trash": said after the page of the book is gone.
     val notices = remember { Channel<String>(Channel.BUFFERED) }
@@ -1141,6 +1161,7 @@ fun SignedInRoot(
                             twoPane = twoPane,
                             onOpenWork = ::openWork,
                             onContinue = ::continueReading,
+                            onContinueOther = ::continueOther,
                             onOpenSeries = { navController.navigate("series/$it?filtered=true") },
                             seriesView = { modifier, selection ->
                                 SeriesLibraryView(
@@ -1590,6 +1611,7 @@ fun SignedInRoot(
                                     type = NavType.StringType
                                     defaultValue = ""
                                 },
+                                sinceArgument,
                             ),
                     ) { entry ->
                         val itemId = entry.arguments?.getLong("itemId") ?: return@composable
@@ -1597,6 +1619,7 @@ fun SignedInRoot(
                         val title = entry.arguments?.getString("title").orEmpty()
                         val clip = entry.arguments?.getString("clip").orEmpty()
                         val look = entry.arguments?.getBoolean("look") == true
+                        val since = entry.arguments?.getLong("since") ?: 0L
                         val at = entry.arguments?.getString("at").orEmpty()
                         val visit: (suspend () -> BookPosition?)? =
                             deps.account?.takeIf { clip.isNotEmpty() }?.let { account ->
@@ -1604,7 +1627,7 @@ fun SignedInRoot(
                             } ?: at.takeIf { it.isNotEmpty() }?.let { suspend { placeOf(it) } }
                         val viewModel: ReaderViewModel =
                             viewModel(
-                                key = "book-${session.serverId}-${session.signedInAt}-$itemId-$clip-$look-${at.hashCode()}",
+                                key = "book-${session.serverId}-${session.signedInAt}-$itemId-$clip-$look-${at.hashCode()}-$since",
                                 factory = viewModelFactory {
                                     initializer {
                                         ReaderViewModel(
@@ -1619,6 +1642,7 @@ fun SignedInRoot(
                                             reading = deps.readingTimer(itemId, if (kind == ItemKind.Pdf) "pdf" else "epub"),
                                             aloud = deps.readAloud?.state,
                                             look = look,
+                                            since = since,
                                             inStep = deps.account?.inStep,
                                             voiceSource = deps.account?.voice,
                                             player = deps.playback,
@@ -1652,11 +1676,13 @@ fun SignedInRoot(
                                     type = NavType.BoolType
                                     defaultValue = false
                                 },
+                                sinceArgument,
                             ),
                     ) { entry ->
                         val itemId = entry.arguments?.getLong("itemId") ?: return@composable
                         val clip = entry.arguments?.getString("clip").orEmpty()
                         val look = entry.arguments?.getBoolean("look") == true
+                        val since = entry.arguments?.getLong("since") ?: 0L
                         val visit: (suspend () -> Int?)? =
                             deps.account?.takeIf { clip.isNotEmpty() }?.let { account ->
                                 {
@@ -1668,7 +1694,7 @@ fun SignedInRoot(
                             }
                         val viewModel: ComicViewModel =
                             viewModel(
-                                key = "comic-${session.serverId}-${session.signedInAt}-$itemId-$clip-$look",
+                                key = "comic-${session.serverId}-${session.signedInAt}-$itemId-$clip-$look-$since",
                                 factory =
                                     viewModelFactory {
                                         initializer {
@@ -1687,6 +1713,7 @@ fun SignedInRoot(
                                                 prefsStore = deps.readerPrefs,
                                                 nextVolume = deps.account?.nextVolume,
                                                 look = look,
+                                                since = since,
                                                 handle = createSavedStateHandle(),
                                             )
                                         }
@@ -2718,6 +2745,7 @@ private fun LibraryScaffold(
     twoPane: Boolean,
     onOpenWork: (Long) -> Unit,
     onContinue: (ContinueItem) -> Unit,
+    onContinueOther: (ContinueItem, ContinueOther) -> Unit,
     /** A tap on a series card (ADR 0034). */
     onOpenSeries: (Long) -> Unit,
     seriesView: @Composable (Modifier, CardSelection?) -> Unit,
@@ -2901,6 +2929,7 @@ private fun LibraryScaffold(
                                 },
                                 onOpenWork = onOpenWork,
                                 onContinue = onContinue,
+                                onContinueOther = onContinueOther,
                                 onRetry = viewModel::retryNow,
                                 minCellWidth = if (twoPane) 120 else 128,
                                 hiddenIds = hiddenIds,

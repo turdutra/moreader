@@ -119,6 +119,8 @@ class ReaderViewModel(
      * [keepPlace] makes it a normal reading.
      */
     look: Boolean = false,
+    /** A place up to this second is of an earlier reading (the "Next" of Continue): the book opens at its beginning. */
+    private val since: Long = 0,
     /** "Listen" (ADR 0040, level 2): the sentences, and the audiobook's player. Null where there is neither. */
     voiceSource: VoiceSource? = null,
     player: PlaybackPort? = null,
@@ -314,7 +316,7 @@ class ReaderViewModel(
                 val (book, asked) = if (here != null) here to null else fetch(format, spot)
                 val row = if (_looking.value) null else timed({ "book.begin" }) { repository.startReading(itemId) }
                 val saved =
-                    if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
+                    if (here != null || asked == null) repository.localPosition(itemId, book.format, since) else asked
                 opened = saved
                 if (visiting) _returnTo.value = saved
                 mark { "book.ready item=$itemId local=${here != null} bytes=${book.file.length()}" }
@@ -348,7 +350,7 @@ class ReaderViewModel(
                 async {
                     // A position that cannot be read is no reason not to open the book.
                     try {
-                        timed({ "book.position" }) { repository.position(itemId, format) }
+                        timed({ "book.position" }) { repository.position(itemId, format, since) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -456,7 +458,7 @@ class ReaderViewModel(
     ) {
         format = book.format
         viewModelScope.launch {
-            val theirs = repository.movedElsewhere(itemId, row) ?: return@launch
+            val theirs = repository.movedElsewhere(itemId, row)?.takeIf { it.updatedAt > since } ?: return@launch
             val position = usable(theirs) ?: return@launch
             val current = shown ?: start
             if (current != null && sameSpot(position, current)) return@launch

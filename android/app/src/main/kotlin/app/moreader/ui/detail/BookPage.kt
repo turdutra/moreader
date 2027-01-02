@@ -60,7 +60,24 @@ fun formatToOpen(
     canRead: Boolean,
 ): Format? = primaryFormat(if (canRead) formats else formats.filter { it.audio })
 
-/** "Read", "Listen", "Continue at 42%" or "Continue at 1:02:05". */
+/** The buttons of the book page: one to read and one to listen, each when the book has that and the app can open it. */
+fun mainFormats(
+    formats: List<Format>,
+    canRead: Boolean,
+): List<Format> = listOfNotNull(
+    if (canRead) {
+        primaryFormat(
+            formats.filterNot {
+                it.audio
+            },
+        )
+    } else {
+        null
+    },
+    primaryFormat(formats.filter { it.audio }),
+)
+
+/** "Read", "Listen", "Continue at 42%" or "Continue at 1:02:05"; of two buttons "Read · 42%" and "Listen · 1:02:05". */
 sealed interface PrimaryLabel {
     data object Read : PrimaryLabel
 

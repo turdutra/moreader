@@ -13,6 +13,7 @@ import app.moreader.data.db.WorkEntity
 import app.moreader.data.library.SortValues
 import app.moreader.data.library.authorSort
 import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.ContinueOther
 import app.moreader.data.model.Contributor
 import app.moreader.data.model.ContributorRole
 import app.moreader.data.model.ItemKind
@@ -158,6 +159,9 @@ class Mappers(
         durationSeconds = dto.durationS,
         updatedAt = dto.updatedAt,
         ord = ord,
+        isNext = dto.next,
+        otherItemId = dto.other?.itemId,
+        otherKind = dto.other?.kind?.wire,
     )
 
     fun toModel(e: WorkEntity): WorkSummary {
@@ -243,6 +247,8 @@ class Mappers(
             positionSeconds = e.positionSeconds,
             durationSeconds = e.durationSeconds,
             updatedAt = e.updatedAt,
+            next = e.isNext,
+            other = e.otherItemId?.let { ContinueOther(it, kindOf(e.otherKind.orEmpty())) },
         )
 
     private fun contributors(raw: String): List<Contributor> =

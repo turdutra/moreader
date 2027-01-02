@@ -1,5 +1,6 @@
 package app.moreader.ui.library
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -32,7 +34,9 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -72,11 +76,14 @@ import app.moreader.data.library.SortValues
 import app.moreader.data.library.asEntry
 import app.moreader.data.library.entryOrder
 import app.moreader.data.model.ContinueItem
+import app.moreader.data.model.ContinueOther
+import app.moreader.data.model.ItemKind
 import app.moreader.data.model.LibraryCard
 import app.moreader.data.model.SeriesEntry
 import app.moreader.data.model.WorkSummary
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.repo.toLoadError
+import app.moreader.ui.FormatIcons
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.CoverAspect
 import app.moreader.ui.common.CoverImage
@@ -97,6 +104,9 @@ object LibraryTags {
     const val CONTINUE_ROW = "continue-row"
 
     fun continueItem(itemId: Long) = "continue-$itemId"
+
+    /** The round button of a card, by the item it opens. */
+    fun continueOther(itemId: Long) = "continue-other-$itemId"
 
     const val FILTER = "library-filter"
     const val ON_PHONE_GRID = "library-on-phone-grid"
@@ -239,6 +249,8 @@ fun <T : LibraryCard> LibraryContent(
     onOpenWork: (Long) -> Unit,
     /** A tap in the Continue row: straight to the reader or the player. */
     onContinue: (ContinueItem) -> Unit,
+    /** Its round button: the book's other format. */
+    onContinueOther: (ContinueItem, ContinueOther) -> Unit,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
     minCellWidth: Int = 128,
@@ -277,6 +289,7 @@ fun <T : LibraryCard> LibraryContent(
                     selectedWorkId,
                     onOpenWork,
                     onContinue,
+                    onContinueOther,
                     gridState,
                     minCellWidth,
                     hiddenIds,
@@ -324,6 +337,7 @@ fun <T : LibraryCard> LibraryContent(
                     selectedWorkId,
                     onOpenWork,
                     onContinue,
+                    onContinueOther,
                     gridState,
                     minCellWidth,
                     hiddenIds,
@@ -393,6 +407,7 @@ private fun <T : LibraryCard> WorkGrid(
     selectedWorkId: Long?,
     onOpenWork: (Long) -> Unit,
     onContinue: (ContinueItem) -> Unit,
+    onContinueOther: (ContinueItem, ContinueOther) -> Unit,
     gridState: LazyGridState,
     minCellWidth: Int,
     hiddenIds: Set<Long>,
@@ -448,7 +463,12 @@ private fun <T : LibraryCard> WorkGrid(
         if (continueItems.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "continue", contentType = "continue") {
                 // While selecting, a tap here selects too.
-                ContinueRow(continueItems) { if (selection?.active == true) selection.onToggle(it.workId) else onContinue(it) }
+                val choosing = selection?.active == true
+                ContinueRow(
+                    continueItems,
+                    onTap = { if (choosing) selection.onToggle(it.workId) else onContinue(it) },
+                    onOther = onContinueOther.takeUnless { choosing },
+                )
             }
         }
         if (heading != null) {
@@ -510,6 +530,8 @@ private fun <T : LibraryCard> WorkGrid(
 private fun ContinueRow(
     items: List<ContinueItem>,
     onTap: (ContinueItem) -> Unit,
+    /** The book's other format; null while books are being selected. */
+    onOther: ((ContinueItem, ContinueOther) -> Unit)?,
 ) {
     Column(Modifier.testTag(LibraryTags.CONTINUE_ROW), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.continue_title), style = MaterialTheme.typography.titleMedium)
@@ -535,10 +557,16 @@ private fun ContinueRow(
                     Box {
                         CoverImage(entry.coverUrl, entry.title, Modifier.fillMaxWidth().aspectRatio(CoverAspect))
                         CopyBadge(entry.workId, Modifier.align(Alignment.TopEnd).padding(4.dp))
-                        androidx.compose.material3.LinearProgressIndicator(
-                            progress = { (entry.percent / 100.0).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp),
-                        )
+                        if (!entry.next) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { (entry.percent / 100.0).toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp),
+                            )
+                        }
+                        val other = entry.other
+                        if (other != null && onOther != null) {
+                            OtherFormatButton(entry, other, Modifier.align(Alignment.BottomEnd)) { onOther(entry, other) }
+                        }
                     }
                     Text(
                         entry.title,
@@ -547,13 +575,43 @@ private fun ContinueRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${entry.kind.cardLabel()} · " + stringResource(R.string.continue_item_percent, entry.percent.toInt()),
+                        if (entry.next) {
+                            stringResource(R.string.continue_next)
+                        } else {
+                            "${entry.kind.cardLabel()} · " + stringResource(R.string.continue_item_percent, entry.percent.toInt())
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (entry.next) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
+    }
+}
+
+/** The ebook of a book that is listened to, or the audiobook of one that is read: one tap as well (ADR 0023). */
+@Composable
+private fun OtherFormatButton(
+    entry: ContinueItem,
+    other: ContinueOther,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val audio = other.kind == ItemKind.Audio
+    val spoken = stringResource(if (audio) R.string.continue_listen_to else R.string.continue_read_on, entry.title)
+    OutlinedIconButton(
+        onClick = onClick,
+        colors =
+            IconButtonDefaults.outlinedIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.primary,
+            ),
+        // Covers are of any colour.
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        // Above the line that says how far the book is.
+        modifier = modifier.padding(end = 4.dp, bottom = 14.dp).size(48.dp).testTag(LibraryTags.continueOther(other.itemId)),
+    ) {
+        Icon(if (audio) FormatIcons.Headphones else FormatIcons.Book, contentDescription = spoken, modifier = Modifier.size(28.dp))
     }
 }
 

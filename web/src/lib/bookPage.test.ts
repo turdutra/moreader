@@ -10,6 +10,7 @@ import {
 	deleteChoices,
 	downloadSections,
 	formatSections,
+	mainFormats,
 	formatsOf,
 	gearSections,
 	isLongReview,
@@ -101,6 +102,33 @@ describe('the Read button', () => {
 		expect(primaryOf(items, { itemId: 6, ready: true, playing: true }).label).toBe(
 			'Continue at 1:00'
 		);
+	});
+
+	it('has one to read and one to listen when the book has both', () => {
+		const labels = (items: LoadedItem[], player = idle) => {
+			const buttons = mainFormats(formatsOf(items));
+			return buttons.map((f) => [f.item.id, primaryLabel(f, player, buttons.length > 1)]);
+		};
+		const items = [
+			loaded(1, 'audio', { progress: progress(30, 200, 3725) }),
+			loaded(2, 'pdf'),
+			loaded(3, 'epub', { progress: progress(42.4, 100) })
+		];
+		expect(labels(items)).toEqual([
+			[3, 'Read · 42%'],
+			[1, 'Listen · 1:02:05']
+		]);
+		expect(labels(items, { itemId: 1, ready: true, playing: true })[1]).toEqual([1, 'Pause']);
+		expect(labels([loaded(1, 'audio'), loaded(2, 'epub')])).toEqual([
+			[2, 'Read'],
+			[1, 'Listen']
+		]);
+		expect(labels([items[0]])).toEqual([[1, 'Continue at 1:02:05']]);
+		// An audiobook whose files are gone has no button.
+		expect(labels([loaded(1, 'audio', { missing: true }), loaded(2, 'epub')])).toEqual([
+			[2, 'Read']
+		]);
+		expect(labels([])).toEqual([]);
 	});
 
 	it('lists every format with its progress; only readable ones are links', () => {

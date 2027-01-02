@@ -142,6 +142,9 @@ data class ContinueEntity(
     val updatedAt: Long,
     /** Position in the server's answer (most recently read first). */
     val ord: Int,
+    @ColumnInfo(defaultValue = "0") val isNext: Boolean = false,
+    val otherItemId: Long? = null,
+    val otherKind: String? = null,
 )
 
 /**

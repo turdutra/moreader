@@ -353,8 +353,9 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * Items the signed-in user has started and not finished, most recently read first: those read in
-		 *     the last 14 days, and always the 3 latest.
+		 * What the signed-in user goes on with, most recently read first: one entry for each series and for
+		 *     each book of none, of the last 14 days, and always the 3 latest. Of a series it is the volume read
+		 *     last; when that one is finished, the volume after it (`next`).
 		 */
 		get: operations['list_continue'];
 		put?: never;
@@ -3135,6 +3136,13 @@ export interface components {
 			item_id: number;
 			kind: components['schemas']['ItemKind'];
 			/**
+			 * @description The volume before this one was finished, and this one is to be opened at its beginning, also
+			 *     when there is a place in it of an earlier reading. `percent` is 0, and `updated_at` is when
+			 *     the volume before it was read.
+			 */
+			next: boolean;
+			other?: components['schemas']['ContinueOther'] | null;
+			/**
 			 * Format: double
 			 * @description 0 to 100.
 			 */
@@ -3153,6 +3161,24 @@ export interface components {
 			updated_at: number;
 			/** Format: int64 */
 			work_id: number;
+		};
+		/** @description The ebook of a book you listen to, or the audiobook of one you read. */
+		ContinueOther: {
+			/** Format: int64 */
+			item_id: number;
+			kind: components['schemas']['ItemKind'];
+			/**
+			 * Format: double
+			 * @description 0 to 100.
+			 */
+			percent: number;
+			/**
+			 * Format: double
+			 * @description Audio: seconds from the start.
+			 */
+			position_s?: number | null;
+			/** Format: int64 */
+			updated_at: number;
 		};
 		/** @description A person credited on a work. */
 		ContributorInfo: {

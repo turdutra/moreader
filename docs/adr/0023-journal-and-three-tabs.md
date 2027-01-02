@@ -329,3 +329,19 @@ The Continue row listed up to 12 books that were begun, however long ago. Books 
 those read in the last 14 days, and always the 3 latest, so that it is not empty after a holiday. The server decides
 (`GET /api/v1/continue`), so every client shows the same. The others are found with the Filter: Status, Reading. Their places
 are kept as before.
+
+## Amendment (2027-01-02): one card for a series and for a book in Continue
+Every started file had a card: volumes that were left at the credits (97%) stayed for two weeks, and an ebook and its audiobook were two
+(Arthur). The server still decides (`GET /api/v1/continue`); the 14 days and the 3 latest stay as they are.
+- **A series has one card: the volume read last.** So reading it again from the start is followed too. When that volume is finished
+  (99%, or "Finished" chosen after it was last read) the card is the volume after it, `next`: "Next" in place of a percentage. Without one
+  the series leaves the row. Two volumes read side by side show only the later; the other is on the series page, and "Just look" opens an
+  old volume without taking the card.
+- **"Next" opens at the beginning** when the place in it is of an earlier reading, that is when other volumes were read since; else where they
+  were. The clients give the reader the moment the volume before was finished (`since`): a place up to then does not count. A reload, or an app
+  that Android ended, so finds what was read after it.
+- **A book has one card**, of the format used last; a round button on the cover opens the other, shown when that was used in the last 14
+  days too (`other`). When both were saved within a minute ("Listen" on the page) the card is the ebook's.
+- "Did not finish" takes a book out of the row, also without a next volume.
+- **The book page has a button to read and one to listen**, each with its own place, when the book has both. The one used last stands out.
+  The other formats, "Just look" and the offers of ADR 0040 stay behind the ▾ of the first.
