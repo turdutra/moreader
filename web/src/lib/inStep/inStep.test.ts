@@ -126,13 +126,13 @@ describe('declined', () => {
 
 describe('asking the server', () => {
 	const answers = (status: number, body: string | null) =>
-		createApi({ fetch: async () => new Response(body, { status }) });
+		createApi({ baseUrl: 'http://server.test', fetch: async () => new Response(body, { status }) });
 
 	it('a book without a map has an empty answer, not an error', async () => {
 		expect(await getInStep(7, 1, answers(204, null))).toBeNull();
 	});
 
 	it('a failure is a failure', async () => {
-		await expect(getInStep(7, 1, answers(500, '{}'))).rejects.toThrow();
+		await expect(getInStep(7, 1, answers(500, '{}'))).rejects.toMatchObject({ status: 500 });
 	});
 });
