@@ -156,11 +156,8 @@ fn blocks(xhtml: &str) -> Result<Vec<String>, Fail> {
         }
         current.clear();
     };
-    loop {
-        // A broken file: what was read counts.
-        let Ok(event) = reader.read_event() else {
-            break;
-        };
+    // A broken file: what was read before the error counts.
+    while let Ok(event) = reader.read_event() {
         match event {
             Event::Start(e) => {
                 let name = e.local_name();

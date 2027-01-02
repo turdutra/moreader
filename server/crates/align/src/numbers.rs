@@ -87,7 +87,7 @@ fn english(n: u64, out: &mut String) {
             english(n / size, out);
             space(out);
             out.push_str(name);
-            if n % size != 0 {
+            if !n.is_multiple_of(size) {
                 english(n % size, out);
             }
             return;

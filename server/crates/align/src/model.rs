@@ -162,10 +162,8 @@ impl Acoustic for QuartzNet {
         }
         // Zero is the mean of each band.
         let mut input = vec![0.0f32; MELS * INPUT_FRAMES];
-        for (to, from) in input
-            .chunks_exact_mut(INPUT_FRAMES)
-            .zip(features.chunks_exact(frames))
-        {
+        let (bands, _) = input.as_chunks_mut::<INPUT_FRAMES>();
+        for (to, from) in bands.iter_mut().zip(features.chunks_exact(frames)) {
             to[..frames].copy_from_slice(from);
         }
         let output = guard(|| {
