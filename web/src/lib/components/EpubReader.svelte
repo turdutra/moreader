@@ -431,6 +431,7 @@
 		note = null;
 		inStep = null;
 		aloud = false;
+		uncover();
 		tracking = true;
 		attached = true;
 		follower = made;
