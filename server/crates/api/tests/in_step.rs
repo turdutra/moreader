@@ -117,3 +117,32 @@ async fn an_ebook_that_is_no_epub_and_a_file_that_is_not_there() {
     assert_eq!(found.json["ebook_item_id"], missing, "{:?}", found.json);
     assert_ne!(found.json["ebook_item_id"], ebook);
 }
+
+#[tokio::test]
+async fn files_are_known_by_their_title_tags() {
+    let lib = Library::new().await;
+    let work = lib.work("The Book", "Somebody").await;
+    write_epub(&lib.dir.path().join("b.epub"));
+    lib.item(work, ItemKind::Epub, "b.epub", &[("b.epub", 1)])
+        .await;
+    // Names that say nothing, tags that name the chapter.
+    let names = ["a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3", "f.mp3"];
+    for (i, name) in names.iter().enumerate() {
+        let title = format!("Chapter {}", i + 1);
+        scanner::testutil::write_mp3(&lib.dir.path().join(name), None, None, Some(&title), None);
+    }
+    let files: Vec<(&str, i64)> = names.iter().map(|n| (*n, 1)).collect();
+    let (audio, _) = lib.item(work, ItemKind::Audio, "a", &files).await;
+    // The lengths of the chapters, as the scan would have them.
+    for (name, letters) in names.iter().zip(EPUB_CHAPTERS) {
+        sqlx::query("UPDATE item_files SET duration_s = ? WHERE path = ?")
+            .bind(letters as f64 / 15.0)
+            .bind(name)
+            .execute(lib.app.db().pool())
+            .await
+            .unwrap();
+    }
+    let found = lib.get(&format!("/api/v1/works/{work}/in-step")).await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.json);
+    assert_eq!(found.json["audio_item_id"], audio);
+}

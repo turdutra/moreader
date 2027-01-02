@@ -76,15 +76,31 @@ them, and a client needs no lengths. `titles: [{seconds, title}]` gives the word
 **The pairing.** Numbers in digits, Roman numerals and words (English, Portuguese), "Part", "Letter", prologue, epilogue, and the words of the
 name, weighed against the letters per second of each pair, in order (dynamic programming). One audio chapter may hold several of the text when
 its title names them ("Chapters 1-3", "Capítulos I a V", "01 … - 02 …"); "Chapter 24, Part 1" and "Part 2" are one. A multi-file audiobook
-without a chapter list is read a chapter a file, by the file names, as the players show it. The contents are taken with and without their
+without a chapter list is read a chapter a file. The contents are taken with and without their
 sections, and the map that covers most wins. Project Gutenberg's licence (`id="pg-footer"`) is not counted as the book.
 
 **Steady** means: the middle pace of the pairs is 8 to 24 letters a second (people read aloud at 10 to 19; an abridged recording against the
 whole text is far above), a pair reading more than 1.4 times faster or slower than that is dropped (2 times under three minutes, where a
 heading weighs), and at most one pair in seven may be dropped. Audio cut into equal pieces (four in five within 1 %) has no chapters.
 
-**No map** therefore also for: a recording whose chapter timings are wrong, contents with names alone against audio with numbers alone
-(Machado de Assis' *Dom Casmurro* as Project Gutenberg has it), an audiobook in a few large parts, and languages written without spaces,
+**Names against numbers** (2027-01-02, the owner reads in Portuguese). When nine in ten entries of one side are names alone and of the
+other numbers alone, as Machado de Assis' contents ("Olhos de ressaca") against LibriVox ("Capítulos XXXI a XXXV"), the titles say nothing
+against each other: the n-th chapter of the named side is chapter n, and the lengths alone show where the counting starts (after up to 29
+entries of front matter). It needs at least 12 chapters and 6 pieces to compare; a correlation of letters with seconds, piece by piece, of
+at least 0.90; a mean distance of a piece's pace from the book's (a logarithm) of at most 0.10; and both neighbouring countings, one chapter
+off, at least 1.4 times more uneven. *Dom Casmurro* gives 0.95 and 0.076 (neighbours 0.18 and 0.13), *Brás Cubas* 0.99 and 0.039 (0.12 and
+0.14). Chapters of nearly one length prove nothing and give no map.
+
+A chapter missing from the contents puts all that follows one off. A run at either end that reads better one off (by 0.22, summed: twelve
+readers' paces give runs of 0.16, a real gap 0.29) is cut away, and no map is made when that is more than a tenth. Project Gutenberg's
+*Brás Cubas* lacks chapter CLVI in its contents: 155 of 160 chapters are mapped, the last five are not. This is not a proof. Removing each
+entry of the two books in turn, most removals give no map or a right one; in 9 of 153 (*Dom Casmurro*) and 20 of 167 (*Brás Cubas*) some
+places are one chapter off, at most 9 % and 14 % of them.
+
+LibriVox names its MP3 files by number only and says the chapters in their title tags, so when the files are the chapters, the tags are read
+as the map is made (and the file names when the tags give no map).
+
+**No map** therefore also for: a recording whose chapter timings are wrong, an audiobook in a few large parts, and languages written without spaces,
 whose letters per second fall outside the range. Nothing is made of a book whose files pass 64 MB of markup or that takes more than 20 s.
 
 **Somewhere else** means more than 2 % of the paired audio or the length of the chapter the reader is in, whichever is less, and in any case

@@ -2,6 +2,7 @@
 //! same. The map is made when it is first asked for and kept; the pairing is `domain::in_step`'s
 //! business, the zip `scanner::epubchapter`'s, this reads both and stores the result.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -212,11 +213,27 @@ async fn of_pair(state: &AppState, ebook: i64, audio: i64) -> Result<Option<InSt
         // Made while this one waited.
         row = stored(in_step::get(&state.db, ebook, audio).await?);
         if row.is_none() {
+            let tracks = match heard.files {
+                Some((library, paths)) => libraries::get(&state.db, library)
+                    .await?
+                    .map(|library| (library.root, paths)),
+                None => None,
+            };
             let (root, path) = (library.root, file.path);
             let chapters = heard.audio;
             let made = tokio::task::spawn_blocking(move || {
                 let opened = open_in_root_blocking(Path::new(&root), &path).ok()?;
-                Some(read_book(opened).and_then(|text| pair(&text, &chapters)))
+                Some(read_book(opened).and_then(|text| {
+                    let tagged = tracks.and_then(|(root, paths)| {
+                        let titles = track_titles(Path::new(&root), &paths)?;
+                        let mut audio = chapters.clone();
+                        for (chapter, title) in audio.chapters.iter_mut().zip(titles) {
+                            chapter.0 = title;
+                        }
+                        pair(&text, &audio)
+                    });
+                    tagged.or_else(|| pair(&text, &chapters))
+                }))
             })
             .await;
             let map = match made {
@@ -268,10 +285,13 @@ async fn of_pair(state: &AppState, ebook: i64, audio: i64) -> Result<Option<InSt
 struct Heard {
     audio: Audio,
     fingerprint: String,
+    /// When the chapters are the files: their library and paths, whose title tags say more than
+    /// the names when the map is made.
+    files: Option<(i64, Vec<String>)>,
 }
 
-/// An audiobook's chapters: its chapter list, else (a file a chapter) its files by their names,
-/// as the players show them.
+/// An audiobook's chapters: its chapter list, else (a file a chapter) its files, by their names
+/// until the map is made.
 async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard>, ApiError> {
     let Some(item) = items::get(&state.db, item_id).await? else {
         return Ok(None);
@@ -290,7 +310,8 @@ async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard>, ApiError
     let Some(duration_s) = summed.filter(|d| *d > 0.0).or(item.duration_s) else {
         return Ok(None);
     };
-    if chapters.len() < 2 && files.len() > 1 && summed.is_some() {
+    let by_files = chapters.len() < 2 && files.len() > 1 && summed.is_some();
+    if by_files {
         let mut at = 0.0;
         chapters = files
             .iter()
@@ -324,7 +345,31 @@ async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard>, ApiError
             duration_s,
         },
         fingerprint,
+        files: by_files
+            .then(|| files.first().map(|f| f.library_id))
+            .flatten()
+            .map(|library| (library, files.iter().map(|f| f.path.clone()).collect())),
     }))
+}
+
+/// The title tag of every file, when each has one and they tell the files apart. LibriVox names
+/// its files by their number alone, and says in the tag which chapters they hold.
+fn track_titles(root: &Path, paths: &[String]) -> Option<Vec<String>> {
+    let started = Instant::now();
+    let titles = paths
+        .iter()
+        .map(|path| {
+            if started.elapsed() > MAX_TIME {
+                return None;
+            }
+            // The check that the file is inside the library.
+            open_in_root_blocking(root, path).ok()?;
+            let info = scanner::audio::read_with(&root.join(path), false).ok()?;
+            info.track_title.filter(|t| !t.trim().is_empty())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let different: HashSet<&String> = titles.iter().collect();
+    (different.len() * 2 > titles.len()).then_some(titles)
 }
 
 /// The characters of a document that is not well-formed XHTML: what is outside its tags.

@@ -71,6 +71,50 @@ fn real_books_are_paired_or_left_alone() {
     }
 }
 
+/// The case of [`BOOKS`] whose name starts so, with its contents and audio read into the two
+/// lists that are laid beside each other.
+fn lists(name: &str) -> (Vec<align::Passage>, Vec<align::Part>) {
+    let cases: Vec<Value> = serde_json::from_str(BOOKS).unwrap();
+    let case = cases
+        .iter()
+        .find(|c| c["name"].as_str().unwrap().starts_with(name))
+        .unwrap();
+    let (text, audio) = book(case);
+    let mut starts = vec![0];
+    for length in &text.lengths {
+        starts.push(starts[starts.len() - 1] + length);
+    }
+    let at = |file: usize, offset: usize| Some(starts[file] + offset);
+    let (file, offset) = text.end.unwrap();
+    let end = starts[file] + offset;
+    (
+        passages(&text, &at, end, 9),
+        align::parts(&audio.chapters, audio.duration_s),
+    )
+}
+
+#[test]
+fn names_against_numbers_one_chapter_off_either_way_is_refused() {
+    // Where chapter 1 stands in the contents: after the title pages.
+    for (name, first) in [("Dom Casmurro:", 2), ("Memórias", 6)] {
+        let (passages, parts) = lists(name);
+        let named = align::names_against_numbers(&passages, &parts);
+        assert_eq!(named, Some(align::Named::Text), "{name}");
+        let counting = |offset| align::counting(&passages, &parts, align::Named::Text, offset);
+        let right = counting(first).unwrap();
+        assert!(right.is_clear(), "{name}: {right:?}");
+        assert!(right.beside.iter().all(|b| *b > 0.11), "{name}: {right:?}");
+        for offset in [first - 1, first + 1] {
+            // Off the end of the book, or read unevenly.
+            assert!(
+                counting(offset).is_none_or(|c| !c.is_clear()),
+                "{name}: one off at {offset}: {:?}",
+                counting(offset)
+            );
+        }
+    }
+}
+
 #[test]
 fn titles_are_read() {
     let read = |t: &str| title::read(t);
