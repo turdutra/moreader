@@ -14065,6 +14065,13 @@ export interface operations {
 					'application/json': components['schemas']['InStep'];
 				};
 			};
+			/** @description No map: the book has only one of the two formats, or they cannot be matched */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
 			/** @description Unchanged (`If-None-Match`) */
 			304: {
 				headers: {
@@ -14081,7 +14088,7 @@ export interface operations {
 					'application/json': components['schemas']['ErrorBody'];
 				};
 			};
-			/** @description No such work or item, or the two cannot be matched (`no_map`) */
+			/** @description No such work or item */
 			404: {
 				headers: {
 					[name: string]: unknown;

@@ -83,8 +83,7 @@ async fn what_cannot_be_matched_has_no_map_and_is_not_worked_out_again() {
         .await
         .unwrap();
     let r = lib.get(&uri).await;
-    assert_eq!(r.status, StatusCode::NOT_FOUND);
-    assert_eq!(r.error_code(), "no_map");
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
     let stored = db::in_step::get(lib.app.db(), ebook, audio)
         .await
         .unwrap()
@@ -101,13 +100,13 @@ async fn an_ebook_that_is_no_epub_and_a_file_that_is_not_there() {
         .await;
     let audio = add_audiobook(lib.app.db(), lib.library_id, work, "b").await;
     let uri = format!("/api/v1/works/{work}/in-step");
-    assert_eq!(lib.get(&uri).await.error_code(), "no_map");
+    assert_eq!(lib.get(&uri).await.status, StatusCode::NO_CONTENT);
 
     // A second ebook, an EPUB whose file cannot be opened yet: nothing is noted of it.
     let (missing, _) = lib
         .item(work, ItemKind::Epub, "c.epub", &[("c.epub", 1)])
         .await;
-    assert_eq!(lib.get(&uri).await.error_code(), "no_map");
+    assert_eq!(lib.get(&uri).await.status, StatusCode::NO_CONTENT);
     let stored = db::in_step::get(lib.app.db(), missing, audio)
         .await
         .unwrap();

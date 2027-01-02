@@ -11777,6 +11777,9 @@
               }
             }
           },
+          "204": {
+            "description": "No map: the book has only one of the two formats, or they cannot be matched"
+          },
           "304": {
             "description": "Unchanged (`If-None-Match`)"
           },
@@ -11791,7 +11794,7 @@
             }
           },
           "404": {
-            "description": "No such work or item, or the two cannot be matched (`no_map`)",
+            "description": "No such work or item",
             "content": {
               "application/json": {
                 "schema": {

@@ -82,4 +82,14 @@ class InStepOffersTest {
             listened = 2000.0
             assertNotNull(offers().forReading(1, null))
         }
+
+    @Test fun `a book without a map is no failure, and a map that is gone is forgotten`() =
+        runBlocking {
+            assertNotNull(offers().forReading(1, null))
+            server.json("GET", "/api/v1/works/7/in-step", "", 204)
+            assertNull(offers().forReading(1, null))
+            // Without the server nothing of the old one is left.
+            server.broken = Broken.BadGateway
+            assertNull(offers().forReading(1, null))
+        }
 }

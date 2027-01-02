@@ -16,11 +16,13 @@ export async function getInStep(
 	client: Api = api
 ): Promise<InStep | null> {
 	try {
-		return await call(
+		// Most books have no map: the answer is then empty (204).
+		const map = await call(
 			client.GET('/api/v1/works/{id}/in-step', {
 				params: { path: { id: workId }, query: { item: itemId } }
 			})
 		);
+		return map ?? null;
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 404) return null;
 		throw e;

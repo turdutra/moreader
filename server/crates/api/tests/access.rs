@@ -1984,8 +1984,7 @@ async fn a_map_needs_both_formats_to_be_visible() {
     let audio = common::add_audiobook(w.app.db(), other, work, "elsewhere").await;
     for asked in [uri.clone(), format!("{uri}?item={ebook}")] {
         let r = w.app.send(Req::get(&asked).bearer(&w.kid)).await;
-        assert_eq!(r.status, StatusCode::NOT_FOUND, "{asked}: {}", text(&r));
-        assert_eq!(r.error_code(), "no_map", "{asked}");
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{asked}: {}", text(&r));
     }
     // Nor may its id be asked about.
     let r = w

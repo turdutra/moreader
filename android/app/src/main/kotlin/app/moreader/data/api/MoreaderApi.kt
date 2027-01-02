@@ -330,12 +330,19 @@ class MoreaderApi(
         workId: Long,
         itemId: Long,
     ): InStepDto? =
-        try {
-            get(Endpoints.inStep, InStepDto.serializer(), idArg(workId), mapOf("item" to itemId.toString()))
-        } catch (e: ApiException) {
-            // No map, and what an older server without the route answers.
-            if (e.status != 404) throw e
-            null
+        if (reachability?.failsFast() == true) {
+            throw ServerUnreachableException("The server could not be reached just now")
+        } else {
+            try {
+                // Most books have no map: the answer is then empty (204).
+                execute(request(Endpoints.inStep, idArg(workId), mapOf("item" to itemId.toString()))) {
+                    if (it.code == 204) null else decode(it, InStepDto.serializer())
+                }
+            } catch (e: ApiException) {
+                // No such book any more, and what an older server without the route answers.
+                if (e.status != 404) throw e
+                null
+            }
         }
 
     suspend fun chapters(id: Long): List<ChapterDto> =

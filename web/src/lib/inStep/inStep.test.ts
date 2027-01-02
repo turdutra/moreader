@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import shared from '../../../../fixtures/in-step.json';
+import { createApi } from '../api/client';
+import { getInStep } from '../api/inStep';
 import type { ProgressInfo } from '../api/progress';
 import type { LoadedItem } from '../bookPage';
 import { inStepSection } from './menu';
@@ -119,5 +121,18 @@ describe('declined', () => {
 		expect(declined(1, { seconds: 960, title: '' })).toBe(true);
 		expect(declined(1, { seconds: 1200, title: '' })).toBe(false);
 		expect(declined(2, offer)).toBe(false);
+	});
+});
+
+describe('asking the server', () => {
+	const answers = (status: number, body: string | null) =>
+		createApi({ fetch: async () => new Response(body, { status }) });
+
+	it('a book without a map has an empty answer, not an error', async () => {
+		expect(await getInStep(7, 1, answers(204, null))).toBeNull();
+	});
+
+	it('a failure is a failure', async () => {
+		await expect(getInStep(7, 1, answers(500, '{}'))).rejects.toThrow();
 	});
 });

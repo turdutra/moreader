@@ -94,14 +94,6 @@ pub struct InStepQuery {
     pub item: Option<i64>,
 }
 
-fn no_map() -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_FOUND,
-        "no_map",
-        "This book's ebook and audiobook could not be matched.",
-    )
-}
-
 /// Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user
 /// used last, else the first one that can be matched.
 #[utoipa::path(
@@ -110,9 +102,10 @@ fn no_map() -> ApiError {
     params(("id" = i64, Path, description = "Work id"), InStepQuery),
     responses(
         (status = 200, description = "The map", body = InStep),
+        (status = 204, description = "No map: the book has only one of the two formats, or they cannot be matched"),
         (status = 304, description = "Unchanged (`If-None-Match`)"),
         (status = 401, description = "Not signed in", body = ErrorBody),
-        (status = 404, description = "No such work or item, or the two cannot be matched (`no_map`)", body = ErrorBody),
+        (status = 404, description = "No such work or item", body = ErrorBody),
     )
 )]
 pub(crate) async fn get(
@@ -123,7 +116,10 @@ pub(crate) async fn get(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     crate::access::require_work(&state, &user.access, work_id).await?;
-    let found = find(&state, &user.access, work_id, query.item).await?;
+    // Most books have no audiobook: that is an answer, not an error.
+    let Some(found) = find(&state, &user.access, work_id, query.item).await? else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
     let body = serde_json::to_vec(&found).map_err(ApiError::internal)?;
     let hash = Sha256::digest(&body);
     let etag = format!(
@@ -157,7 +153,7 @@ async fn find(
     access: &Access,
     work_id: i64,
     wanted: Option<i64>,
-) -> Result<InStep, ApiError> {
+) -> Result<Option<InStep>, ApiError> {
     let mut ebooks = in_step::candidates(&state.db, access, work_id, ItemKind::Epub).await?;
     let mut audios = in_step::candidates(&state.db, access, work_id, ItemKind::Audio).await?;
     if let Some(item) = wanted {
@@ -172,11 +168,11 @@ async fn find(
     for ebook in ebooks.iter().take(TRIED) {
         for audio in audios.iter().take(TRIED) {
             if let Some(found) = of_pair(state, ebook.item_id, audio.item_id).await? {
-                return Ok(found);
+                return Ok(Some(found));
             }
         }
     }
-    Err(no_map())
+    Ok(None)
 }
 
 /// The map of one pair, from the table or made now. The caller has checked that the user may see

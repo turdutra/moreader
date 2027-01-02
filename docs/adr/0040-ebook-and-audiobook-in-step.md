@@ -52,7 +52,7 @@ In the ebook reader, "Listen" plays the audiobook of the book from the page on s
 hand lets go of the voice until "Back to the voice". The player is the audiobook's own (speed, sleep timer, headset, notification).
 
 ## API (additions)
-- `GET /api/v1/works/{id}/in-step` -> `{level, ebook_item_id, audio_item_id, anchors: [[seconds, chapter, progression]], chapters: [href], made_at}`, `404 no_map`. `ETag`.
+- `GET /api/v1/works/{id}/in-step` -> `{level, ebook_item_id, audio_item_id, anchors: [[seconds, chapter, progression]], chapters: [href], made_at}`, `204` when there is no map (one format, or no match). `ETag`.
 - Admin: `POST`, `GET`, `DELETE /api/v1/works/{id}/alignment`; the voice models beside the dictionaries (`/api/v1/voice-models…`).
 - `info.features.in_step`.
 
