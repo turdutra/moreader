@@ -192,3 +192,16 @@ fn an_mp3_comes_out_at_16_khz() {
     .unwrap();
     assert!(samples > 1_000, "{samples}");
 }
+
+#[test]
+fn the_memory_the_server_allows_is_enough_for_four_threads() {
+    let with = |threads, memory_mb| {
+        let options = Options { threads, memory_mb };
+        super::threads(&options, crate::model::BYTES_PER_THREAD)
+    };
+    // What the server passes by default (`ALIGN_MEMORY_MB`): a book of 8 hours in 10 minutes, not 40.
+    assert_eq!(with(4, 600), 4);
+    assert_eq!(with(4, 480), 2);
+    assert_eq!(with(4, 200), 1);
+    assert_eq!(with(2, 1500), 2);
+}

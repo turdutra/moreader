@@ -105,6 +105,10 @@ pub trait Acoustic: Sync {
     }
 }
 
+/// Measured on x86-64 (ADR 0040): four threads peak 118 MB above one, 40 MB each. With room to
+/// spare, for their peaks do not always fall together.
+pub(crate) const BYTES_PER_THREAD: usize = 75 << 20;
+
 /// A NeMo QuartzNet 15x5 exported to ONNX, run by `tract`.
 pub struct QuartzNet {
     plan: Arc<TypedRunnableModel>,
@@ -178,9 +182,8 @@ impl Acoustic for QuartzNet {
         Ok(output)
     }
 
-    /// Measured on x86-64: the activations of a 34 s window.
     fn bytes_per_thread(&self) -> usize {
-        200 << 20
+        BYTES_PER_THREAD
     }
 }
 

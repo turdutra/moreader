@@ -111,6 +111,16 @@ const MAX_CELLS: usize = 80_000_000;
 const START_OFFSET: f64 = -0.22;
 const END_OFFSET: f64 = -0.12;
 
+/// As many windows at once as the memory has room for, beside the model, the book and what was heard.
+fn threads(options: &Options, each: usize) -> usize {
+    let room = (options.memory_mb << 20).saturating_sub(300 << 20);
+    match each {
+        0 => options.threads,
+        each => options.threads.min(room / each),
+    }
+    .clamp(1, 64)
+}
+
 /// The memory of this process, in MB; `None` where there is no `/proc`.
 fn resident_mb() -> Option<usize> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -363,13 +373,7 @@ pub fn align_with<M: Acoustic + ?Sized>(
         return Err(Fail::new("the book has no text"));
     }
 
-    // As many windows at once as the memory has room for.
-    let room = (options.memory_mb << 20).saturating_sub(300 << 20);
-    let threads = match model.bytes_per_thread() {
-        0 => options.threads,
-        each => options.threads.min(room / each),
-    }
-    .clamp(1, 64);
+    let threads = threads(&options, model.bytes_per_thread());
     let mut listener = Listener {
         model,
         threads,
