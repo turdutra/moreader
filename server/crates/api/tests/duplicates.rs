@@ -206,6 +206,24 @@ async fn what_a_person_says_is_different_stays_so() {
 }
 
 #[tokio::test]
+async fn books_a_person_split_apart_are_not_suggested_again() {
+    let lib = Library::new().await;
+    let (a, _) = book(&lib, "Circe", ItemKind::Epub, "a.epub").await;
+    let (pdf, _) = lib
+        .item(a, ItemKind::Pdf, "a.pdf", &[("a.pdf", 1000)])
+        .await;
+    let r = send(&lib, Req::post(&format!("/api/v1/items/{pdf}/split"))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json);
+    assert!(groups(&duplicates(&lib).await).is_empty());
+    // A third copy is like both, and brings only one of them with it.
+    let b = r.json["work_id"].as_i64().unwrap();
+    let (c, _) = book(&lib, "Circe", ItemKind::Epub, "c.epub").await;
+    let found = groups(&duplicates(&lib).await);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains(&c) && !(found[0].1.contains(&a) && found[0].1.contains(&b)));
+}
+
+#[tokio::test]
 async fn merging_duplicate_books_leaves_the_different_ones_alone() {
     let lib = Library::new().await;
     let (a, _) = book(&lib, "Circe", ItemKind::Epub, "a.epub").await;

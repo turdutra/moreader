@@ -2572,12 +2572,18 @@ test('admin: duplicate books are found, and can be said to be different', async 
 	const groups = page.getByTestId('duplicate-group');
 	await expect(page.getByTestId('no-duplicates').or(groups.first())).toBeVisible();
 
-	// Two ebooks are given one title and author (this is the last step that looks at them).
+	// Two ebooks are given one title and author (this is the last step that looks at them). Two of
+	// different titles: an earlier step split a PDF off "Alice", and what a person split apart is
+	// never suggested again.
 	const ebooks: number[] = [];
+	const titles = new Set<string>();
 	for (const work of await listTitles(page.request)) {
 		const detail = await (await page.request.get(`/api/v1/works/${work.id}`)).json();
 		const kinds = (detail.items as WorkItem[]).map((i) => i.kind);
-		if (kinds.length > 0 && kinds.every((k) => k === 'epub' || k === 'pdf')) ebooks.push(work.id);
+		if (titles.has(work.title) || kinds.length === 0) continue;
+		if (!kinds.every((k) => k === 'epub' || k === 'pdf')) continue;
+		titles.add(work.title);
+		ebooks.push(work.id);
 	}
 	expect(ebooks.length).toBeGreaterThan(1);
 	const title = 'A story that is here twice';

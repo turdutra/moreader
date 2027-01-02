@@ -707,6 +707,7 @@ mod tests {
     fn nearly_the_same_titles() {
         for (a, b) in [
             ("Dune", "Dune"),
+            ("A story that is here twice", "A story that is here twice"),
             ("Dune", "DUNE."),
             ("It", "It"),
             ("The Hobbit", "Hobbit"),
