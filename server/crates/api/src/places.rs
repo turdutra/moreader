@@ -34,7 +34,7 @@ struct Key {
 }
 
 pub(crate) struct Places {
-    turns: Semaphore,
+    pub(crate) turns: Semaphore,
     /// The last books first.
     spines: Mutex<VecDeque<(Key, Arc<Spine>)>>,
 }

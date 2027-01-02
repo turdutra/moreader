@@ -27,6 +27,7 @@ mod export;
 mod files;
 mod genres;
 mod hidden;
+mod in_step;
 mod invites;
 mod item;
 mod journal;
@@ -202,6 +203,10 @@ pub struct Features {
     /// admin. Always sent; optional here because older servers do not have it.
     #[schema(required = false)]
     pub shelves: bool,
+    /// `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
+    /// older servers do not have it (absent means false).
+    #[schema(required = false)]
+    pub in_step: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -225,6 +230,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             translate: state.translator().is_some(),
             library_entries: true,
             shelves: true,
+            in_step: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -302,6 +308,7 @@ impl Modify for SecurityAddon {
         works::validate_filter,
         genres::list,
         genres::facets,
+        in_step::get,
         similar::similar,
         similar::similar_to_series,
         similar::recommendations,
@@ -589,6 +596,7 @@ pub fn routes() -> Router<AppState> {
                 .patch(clippings::update)
                 .delete(clippings::delete),
         )
+        .route("/api/v1/works/{id}/in-step", get(in_step::get))
         .route("/api/v1/works/{id}/similar", get(similar::similar))
         .route(
             "/api/v1/series/{id}/similar",

@@ -141,7 +141,11 @@ impl Map {
         let i = self.anchors.iter().rposition(behind)?;
         let a = self.anchors[i];
         Some(match self.anchors.get(i + 1) {
-            Some(b) if a.chapter == chapter && b.chapter == chapter && b.progression > a.progression => {
+            Some(b)
+                if a.chapter == chapter
+                    && b.chapter == chapter
+                    && b.progression > a.progression =>
+            {
                 let share = (progression - a.progression) / (b.progression - a.progression);
                 a.seconds + (b.seconds - a.seconds) * share
             }
@@ -317,7 +321,8 @@ fn anchors(
             continue;
         }
         let part = &parts[pair.part];
-        let when = |c: usize| part.from + (part.to - part.from) * (c - from) as f64 / (to - from) as f64;
+        let when =
+            |c: usize| part.from + (part.to - part.from) * (c - from) as f64 / (to - from) as f64;
         let first = file_of(from);
         let last = file_of(to - 1);
         push(part.from, first, from - starts[first]);

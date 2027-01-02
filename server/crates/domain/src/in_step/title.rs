@@ -312,7 +312,9 @@ pub(super) fn read_words(words: &[Word]) -> Title {
                 .or_else(|| {
                     let before = i.checked_sub(1)?;
                     (!used[before])
-                        .then(|| unit(&words[before].folded).or_else(|| teen(&words[before].folded)))
+                        .then(|| {
+                            unit(&words[before].folded).or_else(|| teen(&words[before].folded))
+                        })
                         .flatten()
                         .map(|n| {
                             used[before] = true;

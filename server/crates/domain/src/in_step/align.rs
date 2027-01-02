@@ -100,7 +100,9 @@ fn run_start(passages: &[Passage], part: &Part, last: usize) -> Option<usize> {
     if passages[last].title.number() != Some(to) {
         return None;
     }
-    (last.saturating_sub(30)..last).rev().find(|i| passages[*i].title.number() == Some(from))
+    (last.saturating_sub(30)..last)
+        .rev()
+        .find(|i| passages[*i].title.number() == Some(from))
 }
 
 fn weigh(passages: &[Passage], part: &Part, first: usize, last: usize, pace: f64) -> f64 {
@@ -232,13 +234,14 @@ pub(super) fn pairs(
         .iter()
         .map(|p| passages[p.last].to - passages[p.first].from)
         .sum();
-    let heard: f64 = kept.iter().map(|p| parts[p.part].to - parts[p.part].from).sum();
+    let heard: f64 = kept
+        .iter()
+        .map(|p| parts[p.part].to - parts[p.part].from)
+        .sum();
     let share = covered as f64 / letters as f64;
     // At most one chapter in seven may read at a pace of its own.
-    let sound = kept.len() >= 5
-        && (all - kept.len()) * 7 <= all
-        && share >= 0.7
-        && heard >= 0.7 * seconds;
+    let sound =
+        kept.len() >= 5 && (all - kept.len()) * 7 <= all && share >= 0.7 && heard >= 0.7 * seconds;
     sound.then_some((kept, share))
 }
 

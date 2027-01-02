@@ -97,7 +97,10 @@ fn titles_are_read() {
     let range = read("01 At the Inn - 02 The Dog");
     assert_eq!((range.chapter, range.chapter_end), (Some(1), Some(2)));
     let piece = read("Chapter 24: Part 2");
-    assert_eq!((piece.chapter, piece.piece, piece.part), (Some(24), Some(2), None));
+    assert_eq!(
+        (piece.chapter, piece.piece, piece.part),
+        (Some(24), Some(2), None)
+    );
     assert_eq!(read("PART TWO—The Sea-cook").part, Some(2));
     assert_eq!(read("Primeira Parte").part, Some(1));
     assert_eq!(read("Livro II").part, Some(2));
@@ -112,8 +115,17 @@ fn titles_are_read() {
         Some(1)
     );
     // The book's name in every file name is left out.
-    let names = ["moby_001_melville", "moby_002_melville", "moby_003_melville", "moby_004_melville", "moby_005_melville"];
-    let numbers: Vec<_> = title::read_all(&names).iter().map(title::Title::number).collect();
+    let names = [
+        "moby_001_melville",
+        "moby_002_melville",
+        "moby_003_melville",
+        "moby_004_melville",
+        "moby_005_melville",
+    ];
+    let numbers: Vec<_> = title::read_all(&names)
+        .iter()
+        .map(title::Title::number)
+        .collect();
     assert_eq!(numbers, [Some(1), Some(2), Some(3), Some(4), Some(5)]);
 }
 
@@ -163,7 +175,10 @@ fn the_shared_table_of_conversions() {
                 None => assert_eq!(found, None, "{name}: {seconds}"),
                 Some(chapter) => {
                     let found = found.unwrap_or_else(|| panic!("{name}: {seconds}"));
-                    assert_eq!(found.href, map.chapters[chapter as usize], "{name}: {seconds}");
+                    assert_eq!(
+                        found.href, map.chapters[chapter as usize],
+                        "{name}: {seconds}"
+                    );
                     assert!(
                         near(found.progression, row[2].as_f64().unwrap()),
                         "{name}: {seconds} gave {found:?}"

@@ -1,0 +1,414 @@
+//! `GET /api/v1/works/{id}/in-step` (ADR 0040, level 1): where an ebook and its audiobook are the
+//! same. The map is made when it is first asked for and kept; the pairing is `domain::in_step`'s
+//! business, the zip `scanner::epubchapter`'s, this reads both and stores the result.
+
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use db::in_step::StoredMap;
+use db::{ItemKind, access::Access, in_step, items, libraries};
+use domain::in_step::{Audio, Map, Text, TocEntry, pair};
+use domain::xpointer::Chapter;
+use scanner::epubchapter::EpubZip;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::error::{ApiError, ApiPath, ApiQuery, ErrorBody};
+use crate::serve::open_in_root_blocking;
+use crate::session::AuthUser;
+use crate::state::{AppState, unix_now};
+
+/// Part of both fingerprints: raised when the pairing changes, so that every map is made anew.
+const VERSION: u32 = 1;
+const LEVEL: i64 = 1;
+/// The most of each kind a book with several copies is tried with.
+const TRIED: usize = 3;
+/// Bounds of reading a whole book: its files, their bytes, and the time.
+const MAX_FILES: usize = 3_000;
+const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TIME: Duration = Duration::from_secs(20);
+
+/// The words of a place, from a moment on.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct InStepTitle {
+    pub seconds: f64,
+    pub title: String,
+}
+
+/// The map itself, as it is stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Anchors {
+    anchors: Vec<(f64, usize, f64)>,
+    chapters: Vec<String>,
+    titles: Vec<InStepTitle>,
+}
+
+impl From<Map> for Anchors {
+    fn from(map: Map) -> Self {
+        Self {
+            anchors: map
+                .anchors
+                .iter()
+                .map(|a| (a.seconds, a.chapter, a.progression))
+                .collect(),
+            chapters: map.chapters,
+            titles: map
+                .titles
+                .into_iter()
+                .map(|(seconds, title)| InStepTitle { seconds, title })
+                .collect(),
+        }
+    }
+}
+
+/// An ebook and its audiobook in step.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InStep {
+    /// 1: an anchor for each chapter. 2: for each sentence.
+    pub level: i64,
+    pub ebook_item_id: i64,
+    pub audio_item_id: i64,
+    /// `[seconds on the whole audiobook, index into chapters, progression in that file]`, in
+    /// order. Between two anchors a place is estimated in proportion; before the first and after
+    /// the last the two formats are not in step.
+    #[schema(value_type = Vec<Vec<f64>>)]
+    pub anchors: Vec<(f64, usize, f64)>,
+    /// The `href` of every file of the EPUB's spine.
+    pub chapters: Vec<String>,
+    /// The words of the places.
+    pub titles: Vec<InStepTitle>,
+    pub made_at: i64,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct InStepQuery {
+    /// The ebook or audiobook being opened: only pairs with it are looked at.
+    pub item: Option<i64>,
+}
+
+fn no_map() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "no_map",
+        "This book's ebook and audiobook could not be matched.",
+    )
+}
+
+/// Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user
+/// used last, else the first one that can be matched.
+#[utoipa::path(
+    get, path = "/api/v1/works/{id}/in-step", operation_id = "in_step", tag = "progress",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Work id"), InStepQuery),
+    responses(
+        (status = 200, description = "The map", body = InStep),
+        (status = 304, description = "Unchanged (`If-None-Match`)"),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such work or item, or the two cannot be matched (`no_map`)", body = ErrorBody),
+    )
+)]
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(work_id): ApiPath<i64>,
+    ApiQuery(query): ApiQuery<InStepQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    crate::access::require_work(&state, &user.access, work_id).await?;
+    let found = find(&state, &user.access, work_id, query.item).await?;
+    let body = serde_json::to_vec(&found).map_err(ApiError::internal)?;
+    let hash = Sha256::digest(&body);
+    let etag = format!(
+        "\"{:016x}\"",
+        u64::from_be_bytes(hash[..8].try_into().map_err(ApiError::internal)?)
+    );
+    let mut response = if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|v| v.trim().trim_start_matches("W/") == etag)
+        }) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+    };
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        headers.insert(header::ETAG, value);
+    }
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    Ok(response)
+}
+
+async fn find(
+    state: &AppState,
+    access: &Access,
+    work_id: i64,
+    wanted: Option<i64>,
+) -> Result<InStep, ApiError> {
+    let mut ebooks = in_step::candidates(&state.db, access, work_id, ItemKind::Epub).await?;
+    let mut audios = in_step::candidates(&state.db, access, work_id, ItemKind::Audio).await?;
+    if let Some(item) = wanted {
+        if ebooks.iter().any(|c| c.item_id == item) {
+            ebooks.retain(|c| c.item_id == item);
+        } else if audios.iter().any(|c| c.item_id == item) {
+            audios.retain(|c| c.item_id == item);
+        } else {
+            return Err(crate::access::no_such_item());
+        }
+    }
+    for ebook in ebooks.iter().take(TRIED) {
+        for audio in audios.iter().take(TRIED) {
+            if let Some(found) = of_pair(state, ebook.item_id, audio.item_id).await? {
+                return Ok(found);
+            }
+        }
+    }
+    Err(no_map())
+}
+
+/// The map of one pair, from the table or made now. The caller has checked that the user may see
+/// both items.
+async fn of_pair(state: &AppState, ebook: i64, audio: i64) -> Result<Option<InStep>, ApiError> {
+    // MOBI and FB2 are ebooks too, but only an EPUB has places a map can name.
+    let Some(file) = items::files(&state.db, ebook)
+        .await?
+        .into_iter()
+        .find(|f| f.missing_since.is_none() && f.path.to_ascii_lowercase().ends_with(".epub"))
+    else {
+        return Ok(None);
+    };
+    let Some(heard) = heard(state, audio).await? else {
+        return Ok(None);
+    };
+    let ebook_fingerprint = format!("{VERSION}:{}:{}", file.fingerprint, file.size);
+    let stored = |row: Option<StoredMap>| {
+        row.filter(|r| {
+            r.ebook_fingerprint == ebook_fingerprint && r.audio_fingerprint == heard.fingerprint
+        })
+    };
+    let mut row = stored(in_step::get(&state.db, ebook, audio).await?);
+    if row.is_none() {
+        let Some(library) = libraries::get(&state.db, file.library_id).await? else {
+            return Ok(None);
+        };
+        let _turn = state
+            .places
+            .turns
+            .acquire()
+            .await
+            .map_err(ApiError::internal)?;
+        // Made while this one waited.
+        row = stored(in_step::get(&state.db, ebook, audio).await?);
+        if row.is_none() {
+            let (root, path) = (library.root, file.path);
+            let chapters = heard.audio;
+            let made = tokio::task::spawn_blocking(move || {
+                let opened = open_in_root_blocking(Path::new(&root), &path).ok()?;
+                Some(read_book(opened).and_then(|text| pair(&text, &chapters)))
+            })
+            .await;
+            let map = match made {
+                // A file that cannot be opened now may open later: nothing is noted.
+                Ok(None) => return Ok(None),
+                Ok(Some(map)) => map,
+                // A panic over a hostile file: no map of this file.
+                Err(e) => {
+                    tracing::warn!(ebook, error = %e, "cannot pair a book with its audiobook");
+                    None
+                }
+            };
+            let map_json = map
+                .map(|m| serde_json::to_string(&Anchors::from(m)))
+                .transpose()
+                .map_err(ApiError::internal)?;
+            let new = StoredMap {
+                ebook_fingerprint: ebook_fingerprint.clone(),
+                audio_fingerprint: heard.fingerprint.clone(),
+                level: LEVEL,
+                map_json,
+                made_at: unix_now(),
+            };
+            in_step::put(&state.db, ebook, audio, &new).await?;
+            row = Some(new);
+        }
+    }
+    let Some(StoredMap {
+        map_json: Some(json),
+        level,
+        made_at,
+        ..
+    }) = row
+    else {
+        return Ok(None);
+    };
+    let map: Anchors = serde_json::from_str(&json).map_err(ApiError::internal)?;
+    Ok(Some(InStep {
+        level,
+        ebook_item_id: ebook,
+        audio_item_id: audio,
+        anchors: map.anchors,
+        chapters: map.chapters,
+        titles: map.titles,
+        made_at,
+    }))
+}
+
+struct Heard {
+    audio: Audio,
+    fingerprint: String,
+}
+
+/// An audiobook's chapters: its chapter list, else (a file a chapter) its files by their names,
+/// as the players show them.
+async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard>, ApiError> {
+    let Some(item) = items::get(&state.db, item_id).await? else {
+        return Ok(None);
+    };
+    let files: Vec<_> = items::files(&state.db, item_id)
+        .await?
+        .into_iter()
+        .filter(|f| f.missing_since.is_none())
+        .collect();
+    let mut chapters: Vec<(String, f64)> = items::chapters(&state.db, item_id)
+        .await?
+        .into_iter()
+        .filter_map(|c| Some((c.title, c.start_s?)))
+        .collect();
+    let summed: Option<f64> = files.iter().map(|f| f.duration_s).sum();
+    let Some(duration_s) = summed.filter(|d| *d > 0.0).or(item.duration_s) else {
+        return Ok(None);
+    };
+    if chapters.len() < 2 && files.len() > 1 && summed.is_some() {
+        let mut at = 0.0;
+        chapters = files
+            .iter()
+            .map(|f| {
+                let name = Path::new(&f.path).file_stem().unwrap_or_default();
+                let chapter = (name.to_string_lossy().into_owned(), at);
+                at += f.duration_s.unwrap_or_default();
+                chapter
+            })
+            .collect();
+    }
+    chapters.sort_by(|a, b| a.1.total_cmp(&b.1));
+
+    let mut hash = Sha256::new();
+    hash.update(format!("{VERSION}|{duration_s:.1}"));
+    for file in &files {
+        hash.update(format!("|{}:{}", file.fingerprint, file.size));
+    }
+    for (title, start) in &chapters {
+        hash.update(format!("|{start:.2}\u{1f}{title}"));
+    }
+    let fingerprint = hash
+        .finalize()
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(Some(Heard {
+        audio: Audio {
+            chapters,
+            duration_s,
+        },
+        fingerprint,
+    }))
+}
+
+/// The characters of a document that is not well-formed XHTML: what is outside its tags.
+fn rough_length(markup: &str) -> usize {
+    let (mut inside, mut space, mut length) = (false, true, 0);
+    for c in markup.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            _ if inside => {}
+            _ if c.is_ascii_whitespace() => {
+                length += usize::from(!space);
+                space = true;
+            }
+            _ => {
+                length += 1;
+                space = false;
+            }
+        }
+    }
+    length
+}
+
+/// The files of the spine with the length of their text, and the contents with their places.
+/// `None` for what is no EPUB, has no contents or is beyond the bounds.
+fn read_book(file: File) -> Option<Text> {
+    // A file that is no zip is found out at its first bytes, before the directory is sought.
+    let mut reader = BufReader::new(file.try_clone().ok()?);
+    let mut magic = [0; 2];
+    reader.read_exact(&mut magic).ok()?;
+    if magic != *b"PK" {
+        return None;
+    }
+    let started = Instant::now();
+    let mut zip = EpubZip::open(file)?;
+    let spine = zip.spine()?;
+    let size: u64 = spine.items.iter().map(|i| i.size).sum();
+    if spine.items.len() > MAX_FILES || size > MAX_TEXT_BYTES {
+        return None;
+    }
+    let contents = zip.contents(&spine);
+    if contents.is_empty() {
+        return None;
+    }
+    let mut text = Text::default();
+    let mut offsets = vec![0; contents.len()];
+    for (index, item) in spine.items.iter().enumerate() {
+        if started.elapsed() > MAX_TIME {
+            return None;
+        }
+        text.hrefs.push(item.path.clone());
+        let markup = (item.linear && item.markup)
+            .then(|| zip.chapter(item))
+            .flatten();
+        let Some(markup) = markup else {
+            text.lengths.push(0);
+            continue;
+        };
+        let Some(chapter) = Chapter::parse(&markup) else {
+            text.lengths.push(rough_length(&markup));
+            continue;
+        };
+        text.lengths.push(chapter.len());
+        for (offset, entry) in offsets.iter_mut().zip(&contents) {
+            if entry.file == index
+                && let Some(id) = &entry.fragment
+            {
+                *offset = chapter.offset_of_id(id).unwrap_or(0);
+            }
+        }
+        // Project Gutenberg's licence is not part of the book.
+        if text.end.is_none() {
+            text.end = chapter.offset_of_id("pg-footer").map(|at| (index, at));
+        }
+    }
+    text.entries = contents
+        .into_iter()
+        .zip(offsets)
+        .map(|(entry, offset)| TocEntry {
+            title: entry.title,
+            file: entry.file,
+            offset,
+            depth: entry.depth,
+        })
+        .collect();
+    Some(text)
+}
