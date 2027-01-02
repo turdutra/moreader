@@ -38,6 +38,14 @@ object Endpoints {
     val getItemByFingerprint = Endpoint("get_item_by_fingerprint", "GET", "/api/v1/items/by-fingerprint/{fingerprint}")
     val listItemChapters = Endpoint("list_item_chapters", "GET", "/api/v1/items/{id}/chapters")
     val inStep = Endpoint("in_step", "GET", "/api/v1/works/{id}/in-step", setOf("item"))
+    val inStepSentences = Endpoint("in_step_sentences", "GET", "/api/v1/works/{id}/in-step/sentences", setOf("item", "chapter"))
+    val listVoiceModels = Endpoint("list_voice_models", "GET", "/api/v1/voice-models")
+    val installVoiceModel = Endpoint("install_voice_model", "POST", "/api/v1/voice-models/{language}")
+    val removeVoiceModel = Endpoint("remove_voice_model", "DELETE", "/api/v1/voice-models/{language}")
+    val getAlignment = Endpoint("alignment", "GET", "/api/v1/works/{id}/alignment")
+    val startAlignment = Endpoint("start_alignment", "POST", "/api/v1/works/{id}/alignment")
+    val acceptAlignment = Endpoint("accept_alignment", "POST", "/api/v1/works/{id}/alignment/accept")
+    val removeAlignment = Endpoint("remove_alignment", "DELETE", "/api/v1/works/{id}/alignment")
     val listItemFiles = Endpoint("list_item_files", "GET", "/api/v1/items/{id}/files")
     val getFileContent = Endpoint("get_file_content", "GET", "/api/v1/files/{id}/content")
     val addListening = Endpoint("add_listening", "POST", "/api/v1/items/{id}/listening")
@@ -167,6 +175,14 @@ object Endpoints {
             getItemByFingerprint,
             listItemChapters,
             inStep,
+            inStepSentences,
+            listVoiceModels,
+            installVoiceModel,
+            removeVoiceModel,
+            getAlignment,
+            startAlignment,
+            acceptAlignment,
+            removeAlignment,
             listItemFiles,
             getFileContent,
             addListening,
@@ -267,6 +283,11 @@ object ApiSchemas {
             "FontInfo" to FontDto.serializer().descriptor,
             "InStep" to InStepDto.serializer().descriptor,
             "InStepTitle" to InStepTitleDto.serializer().descriptor,
+            "InStepSentences" to SentencesDto.serializer().descriptor,
+            "InStepChapter" to SentenceChapterDto.serializer().descriptor,
+            "InStepSentence" to SentenceDto.serializer().descriptor,
+            "VoiceModel" to VoiceModelDto.serializer().descriptor,
+            "AlignmentStatus" to AlignmentDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
             "LanguageCount" to LanguageCountDto.serializer().descriptor,

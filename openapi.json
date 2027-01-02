@@ -10461,6 +10461,191 @@
         ]
       }
     },
+    "/api/v1/voice-models": {
+      "get": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "The voice models, installed or not.",
+        "operationId": "list_voice_models",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VoiceModel"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/voice-models/{language}": {
+      "post": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "Download and install the model of a language.",
+        "operationId": "install_voice_model",
+        "parameters": [
+          {
+            "name": "language",
+            "in": "path",
+            "description": "Language code of a model in the list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Being installed (or it is there already)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another install is running (`install_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "Remove an installed model, or stop its install.",
+        "operationId": "remove_voice_model",
+        "parameters": [
+          {
+            "name": "language",
+            "in": "path",
+            "description": "Language code of a model in the list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed, or the install stopped"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works": {
       "get": {
         "tags": [
@@ -11101,6 +11286,284 @@
           },
           "404": {
             "description": "No such work, or one you cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/alignment": {
+      "get": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "Where the alignment of a book stands.",
+        "operationId": "alignment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlignmentStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "Start the alignment of a book, or do it again.",
+        "operationId": "start_alignment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued (or it is queued or running already)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The voice model is not installed (`no_model`), or nothing can be done (`no_pair`, `language`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "Stop the job, or remove its result: the chapters alone keep the two formats in step again.",
+        "operationId": "remove_alignment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Stopped or removed"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/alignment/accept": {
+      "post": {
+        "tags": [
+          "follow-the-voice"
+        ],
+        "summary": "Use a doubtful alignment all the same.",
+        "operationId": "accept_alignment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "In use"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an admin (`admin_required`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is no doubtful alignment (`not_doubtful`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11779,6 +12242,93 @@
           },
           "204": {
             "description": "No map: the book has only one of the two formats, or they cannot be matched"
+          },
+          "304": {
+            "description": "Unchanged (`If-None-Match`)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work or item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/works/{id}/in-step/sentences": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "The sentences and their times, for following the voice (ADR 0040, level 2).",
+        "operationId": "in_step_sentences",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "description": "The ebook or audiobook being opened: only pairs with it are looked at.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "chapter",
+            "in": "query",
+            "description": "Only this chapter (index into the map's `chapters`); without it the whole book.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sentences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InStepSentences"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No alignment of sentences for this book"
           },
           "304": {
             "description": "Unchanged (`If-None-Match`)"
@@ -12806,6 +13356,89 @@
             "format": "int64",
             "description": "How many were newly added (works that were already in it do not count).",
             "minimum": 0
+          }
+        }
+      },
+      "AlignmentState": {
+        "type": "string",
+        "enum": [
+          "none",
+          "queued",
+          "running",
+          "done",
+          "doubtful",
+          "failed"
+        ]
+      },
+      "AlignmentStatus": {
+        "type": "object",
+        "description": "Where \"follow the voice\" stands for one book.",
+        "required": [
+          "state",
+          "progress",
+          "matched",
+          "language",
+          "model_installed",
+          "possible",
+          "reason",
+          "error",
+          "made_at"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last job failed."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the book (`en`, `pt`)."
+          },
+          "made_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "matched": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The share of the sentences that were found in the audio, 0 to 1."
+          },
+          "model_installed": {
+            "type": "boolean"
+          },
+          "possible": {
+            "type": "boolean",
+            "description": "False: nothing can be done for this book, `reason` says why."
+          },
+          "progress": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "0 to 1 while running."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`no_pair`, `language` (not possible), or `stale` (a file changed since it was made)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AlignmentState"
           }
         }
       },
@@ -15592,6 +16225,10 @@
           "send_to_ereader"
         ],
         "properties": {
+          "follow_voice": {
+            "type": "boolean",
+            "description": "Sentences in step: `GET /api/v1/works/{id}/in-step/sentences`, the alignment of a book and\nthe voice models (ADR 0040, level 2). Always sent; optional here because older servers do\nnot have it (absent means false)."
+          },
           "fonts": {
             "type": "boolean",
             "description": "`/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because\nolder servers do not have it."
@@ -16273,6 +16910,102 @@
               "$ref": "#/components/schemas/InStepTitle"
             },
             "description": "The words of the places."
+          }
+        }
+      },
+      "InStepChapter": {
+        "type": "object",
+        "description": "The sentences of one file of the EPUB.",
+        "required": [
+          "chapter",
+          "href",
+          "length",
+          "sentences"
+        ],
+        "properties": {
+          "chapter": {
+            "type": "integer",
+            "description": "Index into the map's `chapters`.",
+            "minimum": 0
+          },
+          "href": {
+            "type": "string"
+          },
+          "length": {
+            "type": "integer",
+            "description": "Characters of the chapter's text, what `offset` and `length` count in.",
+            "minimum": 0
+          },
+          "sentences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InStepSentence"
+            }
+          }
+        }
+      },
+      "InStepSentence": {
+        "type": "object",
+        "description": "A sentence of the ebook and when it is said.",
+        "required": [
+          "start",
+          "end",
+          "offset",
+          "length",
+          "text"
+        ],
+        "properties": {
+          "end": {
+            "type": "number",
+            "format": "double"
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Characters into the chapter's text: the text of its `<body>` with white space collapsed.",
+            "minimum": 0
+          },
+          "start": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds on the whole audiobook."
+          },
+          "text": {
+            "type": "string",
+            "description": "The sentence as it is in the file, white space collapsed to one space."
+          }
+        }
+      },
+      "InStepSentences": {
+        "type": "object",
+        "description": "The sentences that were found in the audiobook, in the order of the book.",
+        "required": [
+          "ebook_item_id",
+          "audio_item_id",
+          "made_at",
+          "chapters"
+        ],
+        "properties": {
+          "audio_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InStepChapter"
+            }
+          },
+          "ebook_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -20250,6 +20983,68 @@
           "shared"
         ]
       },
+      "VoiceModel": {
+        "type": "object",
+        "description": "A voice model of the catalogue.",
+        "required": [
+          "language",
+          "name",
+          "licence",
+          "licence_url",
+          "source_url",
+          "size",
+          "installed",
+          "installing",
+          "progress",
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last install failed."
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "installing": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": "string",
+            "description": "The language it hears (`en`, `pt`)."
+          },
+          "licence": {
+            "type": "string"
+          },
+          "licence_url": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "progress": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "0 to 1 while installing."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of the download.",
+            "minimum": 0
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Where it comes from; the model card names its authors."
+          }
+        }
+      },
       "WordInfo": {
         "type": "object",
         "description": "A word you looked up.",
@@ -21136,6 +21931,10 @@
     {
       "name": "dictionaries",
       "description": "Offline dictionaries, lookups and translation (ADR 0020)"
+    },
+    {
+      "name": "follow-the-voice",
+      "description": "Sentences in step: the alignment of a book and the voice models (ADR 0040)"
     },
     {
       "name": "ereaders",

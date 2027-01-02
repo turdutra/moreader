@@ -1019,6 +1019,45 @@ const PROBES: &[Probe] = &[
         None,
         &[200],
     ),
+    // Following the voice (ADR 0040, level 2).
+    direct(
+        "GET",
+        "/api/v1/works/{id}/in-step/sentences",
+        "/api/v1/works/{work}/in-step/sentences",
+        None,
+        &[204],
+    ),
+    admin(
+        "GET",
+        "/api/v1/works/{id}/alignment",
+        "/api/v1/works/{work}/alignment",
+    ),
+    admin(
+        "POST",
+        "/api/v1/works/{id}/alignment",
+        "/api/v1/works/{work}/alignment",
+    ),
+    admin(
+        "DELETE",
+        "/api/v1/works/{id}/alignment",
+        "/api/v1/works/{work}/alignment",
+    ),
+    admin(
+        "POST",
+        "/api/v1/works/{id}/alignment/accept",
+        "/api/v1/works/{work}/alignment/accept",
+    ),
+    admin("GET", "/api/v1/voice-models", "/api/v1/voice-models"),
+    admin(
+        "POST",
+        "/api/v1/voice-models/{language}",
+        "/api/v1/voice-models/en",
+    ),
+    admin(
+        "DELETE",
+        "/api/v1/voice-models/{language}",
+        "/api/v1/voice-models/en",
+    ),
     // --- progress, reading data ------------------------------------------------------------
     direct(
         "GET",
@@ -1986,6 +2025,16 @@ async fn a_map_needs_both_formats_to_be_visible() {
         let r = w.app.send(Req::get(&asked).bearer(&w.kid)).await;
         assert_eq!(r.status, StatusCode::NO_CONTENT, "{asked}: {}", text(&r));
     }
+    for asked in ["", &format!("?item={ebook}")] {
+        let uri = format!("{uri}/sentences{asked}");
+        let r = w.app.send(Req::get(&uri).bearer(&w.kid)).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{uri}: {}", text(&r));
+    }
+    let r = w
+        .app
+        .send(Req::get(&format!("{uri}/sentences?item={audio}")).bearer(&w.kid))
+        .await;
+    assert_eq!(r.error_code(), "not_found", "{}", text(&r));
     // Nor may its id be asked about.
     let r = w
         .app

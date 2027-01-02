@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+align = { version = "0.4.1", path = "../crates/align" }
 anyhow = "1.0.105"
 api = { version = "0.4.1", path = "../crates/api" }
 axum = "0.8.9"
@@ -15,6 +16,9 @@ ingest = { version = "0.4.1", path = "../crates/ingest" }
 inotify = { version = "0.11.5", default-features = false, features = ["stream"] }
 matcher = { version = "0.4.1", path = "../crates/matcher" }
 metadata = { version = "0.4.1", path = "../crates/metadata" }
+scanner = { version = "0.4.1", path = "../crates/scanner" }
+rustix = { version = "1.1.6", features = ["process"] }
+serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "io-util", "sync", "time"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
@@ -25,5 +29,4 @@ workspace = true
 
 [dev-dependencies]
 domain = { version = "0.4.1", path = "../crates/domain" }
-serde_json = "1.0.157"
 tempfile = "3.27.0"

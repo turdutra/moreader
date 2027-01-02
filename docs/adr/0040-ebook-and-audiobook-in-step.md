@@ -111,3 +111,163 @@ Room cache), and holds until the other place is 60 s away from where it was.
 completes and whenever one is asked for. The question in the reader is a dialog, as "another device is further" is there; in the player a
 line. The menu entry of the book page opens the format as always and the reader
 or player then goes there without asking. Nothing is asked in the car or from a headset.
+
+## The trial (2027-01-02)
+
+**Passed: level 2 is built on this aligner.** Pure Rust (`tract`), in the one binary; no ONNX Runtime, no Node, no fallback.
+
+| Goal | Asked | Measured |
+|---|---|---|
+| Sentences within one second | 90% | 97 to 100% on each of eight recordings (97 to 100% within 0.25 s) |
+| Time for an hour of audio, four cores | 10 min | about 1 min (2 h 43 min in 134 to 170 s) |
+| Peak memory | 1.5 GB | 0.38 GB |
+
+**What there is:** the crate `crates/align` (decode, model, align; no network) and the hidden command `moreader align --model <dir> --epub
+<file> --audio <file>... --out <json> [--language en|pt] [--threads n] [--memory-mb n]`. A model folder is `model.onnx`, `vocab.txt` and
+`voice.json` (`{"language":"en"}`). Nothing is wired into the server, the API or the clients, and level 1's anchors are not used yet.
+
+**How it works.** 30 s windows (2 s of context each side), several at once. The letters the model hears are matched with the text by stretches that
+occur once in the whole book (which finds the chapter, and passes over credits and foreign audio), and between two such places a CTC forced
+alignment lays the text over the frames, with a "star" for audio that is not in the text and a "gap" that leaves text unread at an open end or a skipped
+stretch. A sentence is matched when its letters are heard (confidence 0.4 or more). Because of the gap, a book whose audio covers one chapter
+gives that chapter and nothing else.
+
+### Models
+Both are NeMo QuartzNet 15x5, character CTC, exported to ONNX by OpenVoiceOS; no conversion of ours was needed.
+
+| | English | Portuguese (Brazilian) |
+|---|---|---|
+| Hugging Face (`OpenVoiceOS-Model-Exports/`) | `stt_en_quartznet15x5_onnx` at `7a983936e91e` | `dominguesm-stt_pt_quartznet15x5_ctc_small_onnx` at `f05e27624aa9` |
+| Licence (model card) | CC-BY-4.0 (weights: NVIDIA) | CC-BY-4.0 (weights: dominguesm, 26 h of Common Voice) |
+| `model.onnx` | 75,611,329 bytes | 75,607,229 bytes |
+| SHA-256 | `a8e0a53087cb5deacc90653f186e774906bdee7c54d58f6e0656816f3e571d12` | `fdfa875c79770d7b552cb60a30942848f6ffbcef6ea4586cf9c49ab160e68639` |
+| `vocab.txt` SHA-256 (141 and 136 bytes) | `030853bf8c7ccc1e0673cd8359ccc7c91ea507d2adab6be7c7789e24013a86aa` | `8c5904087fc3543269405843f0c7a16084b7e1148f177f0374e14a4bd08f631d` |
+| Letters | space, a to z, `'`, blank (29) | space, a to z without accents, blank (28) |
+
+Input: **mel features**, not samples: 16 kHz, pre-emphasis 0.97, 20 ms Hann window every 10 ms, 512 point FFT, 64 Slaney mel bands, natural log
+(+2⁻²⁴), each band to mean 0 and deviation 1 over the window. Output: log probabilities every 20 ms. Rust's features differ from torch's by at most
+0.0001, `tract`'s answers from ONNX Runtime's by at most 0.0001, and the decoder and resampler match ffmpeg (no delay; 53 dB for the English MP3,
+30 dB for the Portuguese one, where the two resamplers differ more).
+
+Both cards say CC-BY-4.0, which asks for attribution where the licence is shown. NVIDIA's own page for the English model was not read. The Portuguese
+model is weak as a transcriber (49% of words wrong) and still aligns as well as the English one, since the text is known. Other languages:
+Storyteller's Hugging Face mirror (`storyteller-platform/quartznet15x5-*`) has QuartzNet for about 17 more, mostly CC-BY-4.0 (Maltese is
+non-commercial). No small multilingual model with a usable licence was found; Meta's MMS is CC-BY-NC.
+
+### Exactness
+Reference: torchaudio's `MMS_FA` (another network, on raw samples, and its own aligner), used only to measure. It shares our cut into sentences and
+our spelling, so it says nothing about those. It agrees with where a pause ends to 0.06 s (median), a check that uses no model. Start of each
+sentence; an unmatched sentence counts as wrong.
+
+| Recording (LibriVox), reader | Sentences | within 0.25 s | within 1 s |
+|---|---|---|---|
+| Alice 1, Yearsley (with the whole 2 h 43 min) | 72 | 100% | 100% |
+| Alice 2, the same | 104 | 98.1% | 98.1% |
+| Alice 3, the same | 96 | 97.9% | 97.9% |
+| Alice 2, Bush | 104 | 100% | 100% |
+| The Raven (M4B, AAC) | 109 | 100% | 100% |
+| Dom Casmurro I–V, Leni | 181 | 99.4% | 99.4% |
+| Dom Casmurro VI–X, Moraes | 148 | 97.3% | 97.3% |
+| Dom Casmurro XI–XV, Mayah | 196 | 96.9% | 99.0% |
+| I–V with 3 min of another book put in and 1 min cut out | 169 | 97.6% | 98.2% |
+
+- The misses are mostly chapter headings: LibriVox says "chapter two of ..." before it reads the heading.
+- The starts were 0.22 s late, alike on all recordings, and that is taken off in the code. The amount was measured on the same recordings, so the
+  last percent at 0.25 s is a little flattering; the 1 s figures do not depend on it (they were 94 to 100% before).
+- Matches outside what was read: only title and author, which the introductions do say. None of the nine sentences cut out was matched.
+- Each file was aligned against the whole book (the Dom Casmurro ones against all 4,733 sentences), with no help from chapters.
+- A FLAC copy gave the same times as the MP3.
+- Ends were 0.08 to 0.2 s late; 0.12 s is taken off since, and was not measured again.
+
+### Time, memory, size
+GitHub runner, 4 vCPUs (2 physical cores).
+
+| | time | peak memory |
+|---|---|---|
+| 13 min chapter, 1 thread | 19.9 s | 255 MB |
+| the same, 4 threads | 11.3 s | 373 MB |
+| the same, `--memory-mb 700` (2 threads) | 11.7 s | 301 MB |
+| 16 to 24 min files, 4 threads | 14 to 22 s | 368 to 375 MB |
+| 2 h 43 min, 12 files, 4 threads | 134 s (170 s in an earlier run) | 375 MB |
+
+An **11 hour book**, worked out from these: 9 to 12 minutes and about 0.45 GB. `tract` on one thread is about as fast as ONNX Runtime (0.8 s for
+34 s of audio), so `ort` would gain nothing.
+
+The **release binary grows from 38.1 to 64.0 MB** (+25.8 MB, mostly `tract`, without its transformer operators). It still needs only glibc and
+libgcc, as before. Symphonia is **MPL-2.0** (copyleft per file; moreader stays MIT): an exception in `deny.toml`.
+
+### Not tested, and left for level 2
+- On the NAS, inside the image or under the container's memory limit; an 11 hour book actually run.
+- HE-AAC: symphonia decodes AAC-LC only, and what it makes of the HE-AAC of some M4B files is not known. Nor Opus or Ogg (not enabled).
+- Music under the voice, several readers in one file, abridged or dramatised readings, European Portuguese, EPUBs other than Gutenberg's
+  (footnote marks are left out by rules that no real book has tried).
+- Low priority, stopping and going on after a restart; the memory limit is kept by choosing the number of threads and the size of the tables and
+  by checking the process between windows, not by the system.
+- A changed `tract` or model must be measured again: the trial's workflow and scripts are in commit `8f37aa81` (removed after).
+- The tests of the crate use a made-up model and download nothing.
+
+## Level 2 as built (2027-01-02)
+
+**Models.** The catalogue is `api::voice_catalogue` (addresses at the full commits, sizes, SHA-256; the
+`vocab.txt` sums above were corrected then). Installed as dictionaries are, into `<config>/voice-models/<language>/`;
+a download follows redirects only to Hugging Face's own hosts, and a restart deletes a half one (no resume:
+76 MB).
+
+**The job.** One at a time, in the table `alignments` (migration 0034), not in `in_step_maps`: a change of the
+audiobook's chapter list remakes level 1 and must not drop level 2, which depends on the files alone. The
+server runs its own binary, `moreader align --progress`, with `nice 10` (the disk priority follows it) and the
+highest `oom_score_adj`, half the cores but at most 4 threads, and `--memory-mb 600`, which leaves the server
+about 400 MB of the container's gigabyte. The environment is not passed on. It gets as long as the audiobook
+plays (at least 30 minutes, at most 12 hours). **After a restart it starts from the beginning** (the aligner
+works on the whole book at once, and an hour takes about a minute); a job that was started three times without
+ending is given up.
+
+**Its answer** is read with bounds and not trusted. A recording whose decoded length is more than 5 % (and a
+minute) off the library's is refused, so that no codec gives wrong times in silence. Times are moved from the
+decoded files to the library's length of each, since padding would add up over many files. Every sentence is
+found again in the EPUB as `domain::xpointer::Chapter` counts; one that is not found counts as not matched.
+Sentences whose times go backwards are left out (the longest rising run is kept).
+
+**Kept:** chapter, start, end, offset and length of each matched sentence, and the titles of the places. The
+text is read from the EPUB when it is asked for. The anchors of `in-step` are made from these: each
+sentence's start, and its end where the next one does not follow (another file, a sentence not matched, a
+pause of over 5 s). Level 2 does not use level 1's anchors.
+
+**HE-AAC.** With SBR announced in the file (object type 5 or 29) symphonia refuses it, and the job says that
+the recording cannot be read. With SBR not announced, its AAC-LC core is decoded at the core's own rate, so
+the times are right (`align`, test `he_aac_is_refused_or_read_at_the_rate_of_its_core`). Opus and Ogg are
+not enabled and are said to be unreadable too.
+
+**Not tried:** a real job on the NAS, under the container's limit.
+
+## Level 2 on the website
+
+"Listen" in the ebook reader (`web/src/lib/follow/`, the marking and page turning are the engine's, as for read aloud).
+
+- **Places.** The browser counts a chapter's text as the server does (`follow/text.ts`). A sentence is marked where its offset says its words
+  are; else where they are nearest within 4000 characters (200 for very short ones); else not at all.
+- **Turning.** The voice is taken to move evenly through a sentence. The page turns when that point is no longer on it, so a sentence across
+  two pages turns when the part on the first page has been read. A silence over 2 s marks nothing.
+- **Taps.** The outer quarters still turn pages, and links, highlights, pictures and selections do what they did. A tap in the middle on
+  another sentence goes there; on the spoken one, or on no sentence, it shows and hides the bars as before.
+- **Letting go.** Any move by hand (turn, swipe, contents, slider, search, link) lets go; "Back to the voice" returns. Switching "Listen" off
+  pauses. Leaving the reader leaves the audiobook playing, and opening it while it plays follows again.
+- **Saving.** While the pages follow, the ebook's place is the spoken sentence (not the top of the page), saved as it changes and on a pause.
+- **Time.** While the reader is in "Listen" and the audiobook plays, also after letting go, the time counts as listening only: no reading time,
+  words or pace. Paused, it is reading again. (Read aloud stays reading time: it has no listening time of its own.)
+
+## Level 2 in the app (2027-01-02)
+
+- **Listen** sits in the reader's bar beside "Read aloud" (EPUB, level 2 map). It plays from the first sentence on the page with the
+  audiobook's own player. The sentence is marked and the page turned as read aloud does both (Readium's decorations and `go`).
+- The page moves only when the spoken words are not on it. A sentence across a break turns when the voice, going evenly
+  through it, passes the share of its characters that is on screen (a script over the page's words; the turn is Readium's `go`).
+- **A tap on a sentence does not seek**: every tap already turns a page or opens the bar. A long press selects words, and the panel
+  has **Listen from here**.
+- A turn or jump by hand lets go; **Back to the voice** returns. Stopping pauses the audiobook; leaving the reader leaves it playing.
+- While following, the place in the text is the sentence's start, saved through the reader's saver (the `409` rule and the outbox
+  as always), also with the screen off, when no page is touched. While the audiobook plays this way no reading time is counted.
+- A sentence is looked for by its words, with its neighbours when they are neighbours in the file. A short one without them is not
+  marked, so that no other like it is.
+- For a book with both formats downloaded the whole list is kept in `follow.json` in the ebook download's folder, replaced when the
+  map's `made_at` is another, and removed with either download.

@@ -28,6 +28,15 @@ allow = [
     "Zlib",
 ]
 exceptions = [
+    # MPL-2.0 (copyleft per file, unmodified here): the audio decoders of `crates/align` (ADR 0040).
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-mp3", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-aac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-isomp4", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
     # MPL-2.0 is copyleft per file: fine for an unmodified dependency. Comes with `dirs`.
     { crate = "option-ext", allow = ["MPL-2.0"] },
     # CC0 (public domain dedication): the character tables behind `mobi` -> `encoding`.

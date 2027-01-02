@@ -2,6 +2,7 @@
 	// The one row of buttons of a book page (Read or Listen, Download, the stars and Status), the
 	// gear in the page's top right corner, one line about my review under it (it lives in the Journal, ADR 0023), and the dialogs
 	// they open.
+	import { followsVoice, getAlignment } from '../api/follow';
 	import { getInStep, inStepSupported, type InStep } from '../api/inStep';
 	import { LISTEN_FROM_READING, inStepSection } from '../inStep/menu';
 	import { session } from '../session.svelte';
@@ -54,6 +55,7 @@
 	import DeleteBookDialog from './DeleteBookDialog.svelte';
 	import EditWorkDialog from './EditWorkDialog.svelte';
 	import FileDetailsDialog from './FileDetailsDialog.svelte';
+	import FollowVoiceDialog from './FollowVoiceDialog.svelte';
 	import GearIcon from './GearIcon.svelte';
 	import IdentifyDialog from './IdentifyDialog.svelte';
 	import Menu from './Menu.svelte';
@@ -106,6 +108,7 @@
 		| 'edit'
 		| 'split'
 		| 'merge'
+		| 'follow'
 		| 'delete';
 	let dialog = $state<Dialog | null>(null);
 
@@ -142,7 +145,15 @@
 	/** For the line to the book's clippings (ADR 0023); a failure just leaves it out. */
 	let clippings = $state(0);
 
+	/** The gear offers "Follow the voice…" unless nothing can be done for this book. */
+	let followVoice = $state(false);
+
 	onMount(() => {
+		if (untrack(() => admin && bothFormats && followsVoice(session.info)))
+			getAlignment(untrack(() => work.id)).then(
+				(found) => (followVoice = found?.possible === true),
+				() => {}
+			);
 		listWorkClippings(
 			untrack(() => work.id),
 			{ limit: 1 }
@@ -326,7 +337,8 @@
 			hasReview: (review?.body ?? '') !== '',
 			formats: items.length,
 			deletable: items.some((i) => i.item.deletable),
-			quarantined
+			quarantined,
+			followVoice
 		})
 	);
 
@@ -516,6 +528,8 @@
 		onchanged={reloadReads}
 		onclose={() => (dialog = null)}
 	/>
+{:else if dialog === 'follow'}
+	<FollowVoiceDialog workId={work.id} onclose={() => (dialog = null)} />
 {:else if dialog === 'send'}
 	<SendToEreaderDialog files={sendable} onclose={() => (dialog = null)} />
 {:else if dialog === 'notes'}

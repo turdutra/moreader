@@ -120,6 +120,8 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_PARSE_TIMEOUT_SECS` | `60` | A file whose parser takes longer is set aside. |
 | `MOREADER_LIBRETRANSLATE_URL` | unset | Your own [LibreTranslate](#translation-optional) server, e.g. `http://libretranslate:5000`. Turns on translation in the web reader. |
 | `MOREADER_LIBRETRANSLATE_KEY` | unset | Its API key, if it asks for one. |
+| `MOREADER_ALIGN_THREADS` | half the cores, at most `4` | Threads [Follow the voice](#follow-the-voice) uses while it aligns a book. |
+| `MOREADER_ALIGN_MEMORY_MB` | `600` | The most memory it may take then, beside the server's. |
 | `RUST_LOG` | `info` | Log level |
 
 ## Memory and limits
@@ -358,6 +360,32 @@ say. Titles and authors of your books are sent to those services (no other data,
 - If a provider is down or rate limits us, the book is tried again later (5 minutes, then twice as
   long each time, at most a day) and needs review after 6 failures. What is left to do is in
   the database, so a restart resumes where it stopped.
+
+## Follow the voice
+
+For a book you have both as an EPUB and as an audiobook, in English or Portuguese, an admin can
+lay the text over the recording sentence by sentence: **Follow the voice…** in the book's gear.
+The reader can then play the audiobook from the page on screen and mark what is being read, and
+the two formats know each other's place to the sentence
+([ADR 0040](docs/adr/0040-ebook-and-audiobook-in-step.md)).
+
+- It needs the **voice model** of the language, installed once from the same dialog: 76 MB, from
+  Hugging Face, checked before it is used, kept in `<config>/voice-models/`.
+- One book is aligned at a time, at low priority, in a process of its own: minutes for a long book
+  on four cores, at most 600 MB of memory (`MOREADER_ALIGN_MEMORY_MB`). After a restart it starts
+  that book again.
+- A result with less than 80 % of the sentences found is not used until you say so. When the ebook
+  or the audio file changes, it has to be done again. Removing it costs nothing but that time.
+- Only times are kept, in the database. No book or recording is written to.
+- MP3, FLAC and AAC-LC (M4A, M4B) can be read. HE-AAC announced as such, Opus and Ogg cannot, and
+  the job says so.
+
+The models are **NVIDIA QuartzNet 15x5** (NeMo), exported to ONNX by OpenVoiceOS, both
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/):
+[English](https://huggingface.co/OpenVoiceOS-Model-Exports/stt_en_quartznet15x5_onnx) with weights
+by NVIDIA, and
+[Brazilian Portuguese](https://huggingface.co/OpenVoiceOS-Model-Exports/dominguesm-stt_pt_quartznet15x5_ctc_small_onnx)
+with weights by dominguesm.
 
 ## Highlights, bookmarks and their export
 

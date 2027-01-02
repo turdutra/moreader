@@ -27,6 +27,11 @@
 	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
 	import { loadOther } from '../inStep/load';
 	import { decline, declined, readingOffer, type ReadingOffer } from '../inStep/offer';
+	import { followsVoice, getSentences } from '../api/follow';
+	import { getInStep, inStepSupported, type InStep } from '../api/inStep';
+	import { chapterOf, placeAt } from '../inStep/map';
+	import { Follower, type FollowView } from '../follow/follower';
+	import { openAudio, pause, player, seek } from '../player/player.svelte';
 	import InStepBanner from './InStepBanner.svelte';
 	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
@@ -231,6 +236,7 @@
 		tools.close();
 		note = null;
 		tracking = true;
+		follower?.letGo();
 		await move();
 		aloudBar?.moved();
 	}
@@ -306,6 +312,7 @@
 
 	/** Go back to a saved position without it counting as reading. */
 	async function returnTo(target: RestoreTarget) {
+		follower?.letGo();
 		tools.close();
 		tracking = false;
 		await engine?.restore(target);
@@ -348,6 +355,7 @@
 			aloud = false;
 			return;
 		}
+		stopListening();
 		tools.close();
 		tracking = true;
 		// Listening from here on is reading on: a visit ends and this place counts.
@@ -359,6 +367,150 @@
 		speechSynthesis.speak(new SpeechSynthesisUtterance(''));
 		aloud = true;
 	}
+
+	// --- following the voice (ADR 0040, level 2) ---
+	/** The map, when the book has one with sentences. */
+	let voiceMap = $state.raw<InStep | null>(null);
+	/** Set while "Listen" is on. */
+	let follower = $state.raw<Follower | null>(null);
+	let attached = $state(true);
+	let startingVoice = $state(false);
+	let voiceNote = $state<string | null>(null);
+	const canListen = $derived(voiceMap !== null && phase === 'ready' && !visiting(itemId));
+
+	function voiceChapter(): number | null {
+		const href = engine?.followHref();
+		return voiceMap && href != null ? chapterOf(voiceMap, href) : null;
+	}
+
+	const followView: FollowView = {
+		chapter: voiceChapter,
+		showChapter: async (chapter) => {
+			const href = voiceMap?.chapters[chapter];
+			if (href !== undefined) await engine?.showChapter(href);
+		},
+		page: () => engine?.pageSpan() ?? null,
+		mark: (sentence) => engine?.markSentence(sentence) ?? null,
+		locate: (sentence) => engine?.locateText(sentence) ?? null,
+		reveal: async (offset) => await engine?.revealText(offset)
+	};
+
+	function makeFollower(map: InStep): Follower {
+		const made: Follower = new Follower({
+			view: followView,
+			chapters: map.chapters.length,
+			chapterAt: (seconds) => {
+				const place = placeAt(map, seconds);
+				return place && chapterOf(map, place.href);
+			},
+			load: async (chapter) => {
+				const found = await getSentences(workId, itemId, chapter);
+				return found?.chapters.find((c) => c.chapter === chapter)?.sentences ?? [];
+			},
+			onChange: () => {
+				if (follower !== made) return;
+				attached = made.attached;
+				saveVoice();
+			}
+		});
+		return made;
+	}
+
+	/** The ebook's place is the spoken sentence, saved from the same moment as the audio's. */
+	function saveVoice(): boolean {
+		const spoken = follower?.attached ? follower.spoken : null;
+		if (!spoken?.span || !tracking || voiceChapter() !== spoken.chapter) return false;
+		const place = engine?.placeOf(spoken.span.from);
+		if (!place) return false;
+		save(place);
+		return true;
+	}
+
+	function follow(made: Follower) {
+		tools.close();
+		note = null;
+		inStep = null;
+		aloud = false;
+		uncover();
+		tracking = true;
+		attached = true;
+		follower = made;
+		const chapter = voiceChapter();
+		if (chapter !== null) void made.prepare(chapter);
+	}
+
+	function stopListening() {
+		if (!follower) return;
+		saveVoice();
+		follower.stop();
+		follower = null;
+		if (player.itemId === voiceMap?.audio_item_id) pause();
+	}
+
+	/** "Listen": the audiobook from the first sentence on the page. */
+	async function startListening() {
+		const map = voiceMap;
+		if (!map || startingVoice) return;
+		startingVoice = true;
+		voiceNote = null;
+		try {
+			const made = makeFollower(map);
+			const first = await made.first(voiceChapter() ?? 0, engine?.pageSpan()?.from ?? 0);
+			if (!first) {
+				voiceNote = t('web.reader.noVoiceHere');
+				return;
+			}
+			await openAudio(map.audio_item_id, { autoplay: true, from: first.start });
+			if (closed || visiting(itemId) || player.itemId !== map.audio_item_id) return;
+			if (player.status === 'ready') follow(made);
+		} finally {
+			startingVoice = false;
+		}
+	}
+
+	/** Opened while this book's audiobook plays: follow at once. */
+	async function loadVoice() {
+		if (!followsVoice(session.info) || !inStepSupported(session.info)) return;
+		const map = await getInStep(workId, itemId).catch(() => null);
+		if (closed || !map || map.level !== 2 || map.ebook_item_id !== itemId) return;
+		voiceMap = map;
+		const audio = map.audio_item_id;
+		if (player.itemId === audio && player.playing && !visiting(audio) && !visiting(itemId)) {
+			follow(makeFollower(map));
+		}
+	}
+
+	// The voice moved, or the player left this book.
+	$effect(() => {
+		const f = follower;
+		if (!f) return;
+		const seconds = player.position;
+		const gone =
+			player.itemId !== voiceMap?.audio_item_id || visiting(player.itemId) || visiting(itemId);
+		untrack(() => {
+			if (gone) {
+				f.stop();
+				follower = null;
+			} else if (player.status === 'ready') void f.update(seconds);
+		});
+	});
+
+	// A pause: both places are of this moment.
+	$effect(() => {
+		const playing = player.playing;
+		untrack(() => {
+			if (follower && !playing && saveVoice()) void saver?.flush();
+		});
+	});
+
+	// What is heard is counted by the player; it is not reading time too.
+	$effect(() => {
+		const on = follower !== null && player.playing && player.itemId === voiceMap?.audio_item_id;
+		untrack(() => {
+			timer.listening(on);
+			if (!on && here) timePage(here, false);
+		});
+	});
 
 	const colors = $derived(themeColors(settings.theme, systemDark));
 	const shownFraction = $derived(dragFraction ?? fraction);
@@ -469,8 +621,11 @@
 			endVisit(itemId);
 			back.turned();
 			note = null;
+			follower?.letGo();
 		}
-		save(r);
+		// While the pages go with the voice, the place is the sentence, not the top of the page.
+		if (!saveVoice()) save(r);
+		if (!r.turned) void follower?.relocated();
 	}
 
 	/** "Keep this place" after "Just look". */
@@ -577,6 +732,7 @@
 		// They went to another place: what was compared with the old one is moot.
 		inStep = null;
 		if (!current) return;
+		follower?.letGo();
 		tools.close();
 		tracking = false;
 		await engine?.restore(restoreTarget(parseLocator(current.locator)));
@@ -613,6 +769,17 @@
 			);
 		}
 
+		instance.onTextTap((offset) => {
+			const chapter = voiceChapter();
+			const found = chapter === null ? null : follower?.sentenceIn(chapter, offset);
+			// The spoken one, and anything that is no sentence, show and hide the bars as always.
+			if (!follower || !found || found === follower.spoken?.sentence) return false;
+			if (closeNote() || tools.close()) return true;
+			seek(found.start);
+			void follower.back(player.position);
+			return true;
+		});
+
 		void (async () => {
 			try {
 				if (!host) return;
@@ -631,7 +798,7 @@
 				// Late relocations from the restore itself must not count as reading.
 				setTimeout(() => {
 					tracking = true;
-					if (!spot) void offerInStep(fromListening);
+					if (!spot) void offerInStep(fromListening).then(loadVoice);
 				}, 400);
 			} catch (e) {
 				failure = errorMessage(e);
@@ -640,7 +807,14 @@
 		})();
 	});
 
+	let closed = false;
+
 	onDestroy(() => {
+		closed = true;
+		// The audiobook plays on.
+		saveVoice();
+		follower?.stop();
+		follower = null;
 		tools.dispose();
 		saver?.dispose();
 		timer.dispose();
@@ -708,6 +882,22 @@
 				</svg>
 			</button>
 		{/if}
+		{#if canListen || follower}
+			<button
+				class="btn icon"
+				aria-pressed={follower !== null}
+				aria-label={t('common.listen')}
+				title={t('common.listen')}
+				disabled={startingVoice}
+				onclick={() => (follower ? stopListening() : void startListening())}
+				data-testid="listen-toggle"
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+					<path d="M4 17v-5a8 8 0 0 1 16 0v5" fill="none" />
+					<path d="M4 14h3v6H4zM17 14h3v6h-3z" fill="none" />
+				</svg>
+			</button>
+		{/if}
 		{#if tools.enabled}
 			<button
 				class="btn"
@@ -750,13 +940,27 @@
 		{/if}
 		<div class="visit-slot">
 			<VisitBanner {itemId} onkeep={keepHere} />
+			{#if follower && !attached}
+				<button
+					class="btn small to-voice"
+					onclick={() => void follower?.back(player.position)}
+					data-testid="back-to-voice"
+				>
+					{t('web.reader.backToVoice')}
+				</button>
+			{/if}
 			{#if back.place && back.fresh && !chrome && !visiting(itemId)}
 				<ReturnButton place="" floating onclick={() => void goBackToPlace()} />
 			{/if}
 		</div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
+		{:else if voiceNote}
+			<p class="toast" role="status">{voiceNote}</p>
 		{/if}
+		<p class="visually-hidden" role="status">
+			{follower ? t(attached ? 'web.reader.following' : 'web.reader.notFollowing') : ''}
+		</p>
 
 		{#if phase === 'loading'}
 			<p class="center" role="status">{t('reader.opening')}</p>
@@ -1077,6 +1281,13 @@
 		right: 0;
 		z-index: 3;
 		pointer-events: none;
+	}
+
+	.to-voice {
+		display: block;
+		margin: 0 auto 0.5rem;
+		pointer-events: auto;
+		box-shadow: var(--shadow-lg);
 	}
 
 	.center {

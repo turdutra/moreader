@@ -120,6 +120,7 @@ fun ReaderScreen(
                 inStep = inStep,
                 onInStepAnswer = viewModel::answerInStep,
                 onInStepDismiss = viewModel::dismissInStep,
+                voice = viewModel.voice,
             )
         }
     }

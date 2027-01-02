@@ -10,6 +10,7 @@
 //! groups are added in [`routes`] with `.merge(..)`, and their handlers go into [`ApiDoc`].
 
 mod access;
+mod alignment;
 mod annotations;
 mod appauth;
 mod auth;
@@ -63,6 +64,7 @@ mod token;
 mod translate;
 mod trash;
 mod users;
+mod voice_models;
 mod words;
 mod works;
 
@@ -73,6 +75,9 @@ use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi, ToSchema};
 
+pub use alignment::{
+    AlignerConfig, AlignmentState, AlignmentStatus, clean_up_follow_voice_leftovers,
+};
 pub use annotations::{
     AnnotationColor, AnnotationEntry, AnnotationInfo, AnnotationKind, AnnotationPage,
     CreateAnnotationRequest, UpdateAnnotationRequest,
@@ -166,6 +171,7 @@ pub use users::{
     CreateUserRequest, LibraryAccess, ResetPasswordRequest, SignOutRequest, SignedOut,
     UpdateUserRequest, UserDetail,
 };
+pub use voice_models::{VoiceFile, VoiceModel, VoiceSpec, voice_catalogue};
 pub use words::{CreateWordRequest, UpdateWordRequest, WordInfo, WordPage};
 pub use works::{
     CollectionRef, ContributorInfo, ContributorRole, IdList, ItemInfo, ItemKind, SeriesRef,
@@ -229,6 +235,11 @@ pub struct Features {
     /// older servers do not have it (absent means false).
     #[schema(required = false)]
     pub in_step: bool,
+    /// Sentences in step: `GET /api/v1/works/{id}/in-step/sentences`, the alignment of a book and
+    /// the voice models (ADR 0040, level 2). Always sent; optional here because older servers do
+    /// not have it (absent means false).
+    #[schema(required = false)]
+    pub follow_voice: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -256,6 +267,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             fonts: true,
             import: true,
             in_step: true,
+            follow_voice: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -334,6 +346,14 @@ impl Modify for SecurityAddon {
         genres::list,
         genres::facets,
         in_step::get,
+        in_step::sentences,
+        alignment::get,
+        alignment::start,
+        alignment::accept,
+        alignment::remove,
+        voice_models::list,
+        voice_models::install,
+        voice_models::remove,
         similar::similar,
         similar::similar_to_series,
         similar::recommendations,
@@ -524,6 +544,7 @@ impl Modify for SecurityAddon {
         (name = "clippings", description = "Quotes, page regions, pages and audiobook moments you keep (ADR 0023)"),
         (name = "journal", description = "Your timeline of reads with reviews, the reading goal and the journal export (ADR 0023)"),
         (name = "dictionaries", description = "Offline dictionaries, lookups and translation (ADR 0020)"),
+        (name = "follow-the-voice", description = "Sentences in step: the alignment of a book and the voice models (ADR 0040)"),
         (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
         (name = "metadata", description = "Metadata matching and editing works (admin only)")
     )
@@ -648,6 +669,25 @@ pub fn routes() -> Router<AppState> {
                 .delete(clippings::delete),
         )
         .route("/api/v1/works/{id}/in-step", get(in_step::get))
+        .route(
+            "/api/v1/works/{id}/in-step/sentences",
+            get(in_step::sentences),
+        )
+        .route(
+            "/api/v1/works/{id}/alignment",
+            get(alignment::get)
+                .post(alignment::start)
+                .delete(alignment::remove),
+        )
+        .route(
+            "/api/v1/works/{id}/alignment/accept",
+            post(alignment::accept),
+        )
+        .route("/api/v1/voice-models", get(voice_models::list))
+        .route(
+            "/api/v1/voice-models/{language}",
+            post(voice_models::install).delete(voice_models::remove),
+        )
         .route("/api/v1/works/{id}/similar", get(similar::similar))
         .route(
             "/api/v1/series/{id}/similar",

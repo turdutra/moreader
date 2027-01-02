@@ -349,6 +349,7 @@ private fun epubMount(
             fragment.viewLifecycleOwner.lifecycleScope.launch {
                 timeScreens(navigator, book, session) { prefs().flow == ReadingFlow.Scrolled }
             }
+            fragment.viewLifecycleOwner.lifecycleScope.launch { session.placeOf = placesOf(book) }
             submit(prefs(), systemDark())
         }
 
@@ -432,6 +433,29 @@ private fun pdfMount(
             systemDark: Boolean,
         ) {
             if (fragment.isAdded) navigator.submitPreferences(prefs.toPdfPreferences())
+        }
+    }
+}
+
+/**
+ * How a place of a file is a place in the whole book, without asking the page: the voice is followed also while the
+ * book is not on screen.
+ */
+private suspend fun placesOf(book: ReadiumBook): (String, Double) -> BookPosition? {
+    val starts =
+        book.publication
+            .positionsByReadingOrder()
+            .map { it.firstOrNull()?.locations?.totalProgression }
+    return { href, progression ->
+        val index = book.publication.chapterLink(href)?.let { book.publication.readingOrder.indexOf(it) } ?: -1
+        starts.getOrNull(index)?.let { from ->
+            val end = starts.drop(index + 1).firstNotNullOfOrNull { it } ?: 1.0
+            BookPosition(
+                href = href,
+                type = BookPosition.EPUB_TYPE,
+                progression = progression,
+                totalProgression = from + (end - from) * progression,
+            )
         }
     }
 }

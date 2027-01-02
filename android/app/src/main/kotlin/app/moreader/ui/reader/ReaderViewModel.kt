@@ -2,10 +2,12 @@ package app.moreader.ui.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.audio.PlaybackPort
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.instep.InStepPlace
 import app.moreader.data.instep.InStepPort
+import app.moreader.data.instep.VoiceSource
 import app.moreader.data.model.ItemKind
 import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.reading.TrackedPage
@@ -24,6 +26,7 @@ import app.moreader.feature.reader.InStepQuestion
 import app.moreader.feature.reader.NewerPosition
 import app.moreader.feature.reader.ProgressSaver
 import app.moreader.feature.reader.ReaderPage
+import app.moreader.feature.reader.VoiceFollow
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
@@ -108,6 +111,9 @@ class ReaderViewModel(
      * [keepPlace] makes it a normal reading.
      */
     look: Boolean = false,
+    /** "Listen" (ADR 0040, level 2): the sentences, and the audiobook's player. Null where there is neither. */
+    voiceSource: VoiceSource? = null,
+    player: PlaybackPort? = null,
 ) : ViewModel() {
     private val _looking = MutableStateFlow(look)
     val looking: StateFlow<Boolean> = _looking.asStateFlow()
@@ -124,6 +130,7 @@ class ReaderViewModel(
 
     private val page = MutableStateFlow<ReaderPage?>(null)
     private var speaking = false
+    private var listening = false
 
     private var visiting = false
     private var visited = false
@@ -171,8 +178,15 @@ class ReaderViewModel(
     /** The user read somewhere in this sitting: only that may be sent over another device's place. */
     private var read = false
     private var offered: ProgressInfoDto? = null
+
     private var dismissed = false
     private var format: BookFormat? = null
+
+    private var follower: VoiceFollower? = null
+
+    /** "Listen" for this book: only an EPUB has it. */
+    val voice: VoiceFollow?
+        get() = follower
 
     private val saver =
         ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> taken(position, repository.keep(itemId, position)) }
@@ -188,6 +202,10 @@ class ReaderViewModel(
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
+        if (voiceSource != null && player != null && kind == ItemKind.Epub) {
+            follower = VoiceFollower(itemId, viewModelScope, voiceSource, player, ::followed)
+            follower?.let(::watchVoice)
+        }
         open()
         if (reading != null && aloud != null) {
             viewModelScope.launch {
@@ -201,11 +219,42 @@ class ReaderViewModel(
         }
     }
 
+    /** Listening from the page: one question less, and listening time is not also reading time. */
+    private fun watchVoice(voice: VoiceFollower) {
+        viewModelScope.launch {
+            voice.state
+                .map { it.on }
+                .distinctUntilChanged()
+                .collect { if (it) _inStepQuestion.value = null }
+        }
+        viewModelScope.launch {
+            voice.state.map { it.on && it.playing }.distinctUntilChanged().collect {
+                listening = it
+                if (it) reading?.leave()
+            }
+        }
+    }
+
+    /** "Listen" is there for a book that is really being read: not while just looking or on a visit. */
+    private fun allowVoice() {
+        follower?.allow(load.value is ReaderLoad.Ready && !_looking.value && !visiting)
+    }
+
+    /** The voice reached a sentence: the page is there, and so is the reading. */
+    private fun followed(position: BookPosition) {
+        if (_looking.value || visiting) return
+        shown = position
+        mine = position
+        moved = true
+        read = true
+        saver.report(position)
+    }
+
     /** A screen of the book is shown: it is timed, unless it is a visit to a clipping. */
     fun onPage(shown: ReaderPage) {
         page.value = shown
         val timer = reading ?: return
-        if (_looking.value) return
+        if (_looking.value || listening) return
         if (visiting && clock() >= turningUntil) {
             timer.leave()
         } else {
@@ -260,6 +309,7 @@ class ReaderViewModel(
                 if (visiting) _returnTo.value = saved
                 mark { "book.ready item=$itemId local=${here != null} bytes=${book.file.length()}" }
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
+                allowVoice()
                 book.arriving?.let(::watchArrival)
                 if (_looking.value) {
                     this@ReaderViewModel.format = book.format
@@ -352,7 +402,7 @@ class ReaderViewModel(
             val offer = port.forReading(itemId, here) ?: return@launch
             val place = offer.place ?: return@launch
             // A page turned while this was on its way: the reader is reading.
-            if (moved || visiting) return@launch
+            if (moved || visiting || follower?.state?.value?.on == true) return@launch
             inStepSeconds = offer.seconds
             _inStepQuestion.value =
                 InStepQuestion(
@@ -418,6 +468,8 @@ class ReaderViewModel(
     fun onPosition(position: BookPosition) {
         shown = position
         if (_looking.value) return
+        // While the page goes with the voice, the place is the sentence's ([followed]), not the top of the page.
+        if (follower?.state?.value?.let { it.on && it.following } == true) return
         if (visiting) {
             // The jump itself, a rotation, a change of font size: not the user's place.
             if (clock() >= turningUntil) return
@@ -459,6 +511,7 @@ class ReaderViewModel(
         }
         visiting = false
         _returnTo.value = null
+        allowVoice()
     }
 
     /** Where a rebuilt reader opens: where it was, else where the book was opened. */
@@ -468,6 +521,7 @@ class ReaderViewModel(
     fun keepPlace() {
         if (!_looking.value) return
         _looking.value = false
+        allowVoice()
         val ready = load.value as? ReaderLoad.Ready ?: return
         viewModelScope.launch {
             val row = repository.startReading(itemId)
@@ -506,6 +560,7 @@ class ReaderViewModel(
         offered = null
         _newer.value = null
         if (accept) {
+            follower?.letGo()
             // They went to another place: what was compared with the old one is moot.
             _inStepQuestion.value = null
             // The reader jumps to it; its own position reports then save as usual.

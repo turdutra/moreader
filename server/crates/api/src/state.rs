@@ -10,6 +10,7 @@ use matcher::Matcher;
 use matcher::job::MatchTrigger;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
+use crate::alignment::Alignments;
 use crate::dictionary_jobs::{DictionaryJobs, DiskSpace};
 use crate::error::ApiError;
 use crate::limiter::{LimiterConfig, LoginLimiter};
@@ -18,6 +19,7 @@ use crate::password::HashPool;
 use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
 use crate::setup::SetupCode;
 use crate::translate::Translator;
+use crate::voice_models::{VoiceModels, VoiceSpec, voice_catalogue};
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
 #[derive(Debug, Clone)]
@@ -98,6 +100,9 @@ pub struct AppState {
     importing: Arc<Mutex<HashSet<i64>>>,
     /// Installing a dictionary (one at a time).
     dictionary_jobs: DictionaryJobs,
+    /// "Follow the voice" (ADR 0040, level 2): its voice models and the jobs that align books.
+    voice_models: VoiceModels,
+    pub(crate) alignments: Alignments,
 }
 
 /// How many dictionary lookups may run at the same time, and how long one waits for its turn.
@@ -176,6 +181,8 @@ impl AppState {
             import_limiter: Arc::new(SendLimiter::new(IMPORTS_PER_WINDOW, SEARCH_WINDOW)),
             importing: Arc::default(),
             dictionary_jobs: DictionaryJobs::new(),
+            voice_models: VoiceModels::new(voice_catalogue()),
+            alignments: Alignments::default(),
         }
     }
 
@@ -278,6 +285,22 @@ impl AppState {
             .dictionary_jobs
             .with_space_probe(Arc::new(probe), every);
         self
+    }
+
+    /// Another catalogue of voice models (tests: small files of their own, from a local server).
+    #[must_use]
+    pub fn with_voice_catalogue(mut self, catalogue: Vec<VoiceSpec>) -> Self {
+        self.voice_models = VoiceModels::new(catalogue);
+        self
+    }
+
+    pub(crate) fn voice_models(&self) -> &VoiceModels {
+        &self.voice_models
+    }
+
+    /// The free bytes of the filesystem a folder is on, if that can be known.
+    pub(crate) fn free_space(&self, dir: &Path) -> Option<u64> {
+        crate::dictionary_jobs::disk_space(dir).map(|s| s.free)
     }
 
     pub(crate) fn dictionary_jobs(&self) -> &DictionaryJobs {

@@ -257,6 +257,8 @@ internal fun BookGear(
     offline: Boolean,
     onRetry: () -> Unit,
     onJournal: ((edit: Boolean) -> Unit)?,
+    /** Opens "Follow the voice…"; null for who may not, and where nothing can be done. */
+    onFollowVoice: (() -> Unit)? = null,
 ) {
     var dialog by openDialog
     val mine = personal?.takeIf { actions != null }
@@ -270,11 +272,16 @@ internal fun BookGear(
             onIdentify != null,
             onDelete != null,
             shelved = LocalShelved.current,
+            followVoice = onFollowVoice != null,
         ),
         offline = offline,
         onOpen = { if (offline && (onIdentify != null || onDelete != null)) onRetry() },
     ) { entry ->
         when (entry) {
+            GearEntry.FollowVoice -> {
+                onFollowVoice?.invoke()
+            }
+
             GearEntry.Folders -> {
                 dialog = BookDialog.Folders
             }
@@ -657,6 +664,7 @@ private fun GearEntry.tag() =
         GearEntry.WriteReview, GearEntry.EditReview -> PersonalTags.REVIEW
         GearEntry.Notes -> PersonalTags.NOTES
         GearEntry.FileDetails -> DetailTags.FILE_DETAILS
+        GearEntry.FollowVoice -> DetailTags.FOLLOW_VOICE
         GearEntry.Identify -> DetailTags.IDENTIFY
         GearEntry.OpenInBrowser -> DetailTags.OPEN_IN_BROWSER
         GearEntry.Delete -> DetailTags.DELETE
@@ -671,6 +679,7 @@ private fun GearEntry.title() =
         GearEntry.EditReview -> R.string.gear_edit_review
         GearEntry.Notes -> R.string.gear_notes
         GearEntry.FileDetails -> R.string.gear_file_details
+        GearEntry.FollowVoice -> R.string.gear_follow_voice
         GearEntry.Identify -> R.string.gear_identify
         GearEntry.OpenInBrowser -> R.string.gear_open_in_browser
         GearEntry.Delete -> R.string.gear_delete

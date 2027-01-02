@@ -181,6 +181,9 @@ import app.moreader.ui.common.label
 import app.moreader.ui.common.missingHere
 import app.moreader.ui.common.shelfProblemText
 import app.moreader.ui.detail.DeleteActions
+import app.moreader.ui.detail.FollowVoiceActions
+import app.moreader.ui.detail.FollowVoiceDialog
+import app.moreader.ui.detail.FollowVoiceViewModel
 import app.moreader.ui.detail.WorkDetailScreen
 import app.moreader.ui.detail.WorkDetailViewModel
 import app.moreader.ui.downloads.DownloadPromptDialog
@@ -1617,6 +1620,8 @@ fun SignedInRoot(
                                             aloud = deps.readAloud?.state,
                                             look = look,
                                             inStep = deps.account?.inStep,
+                                            voiceSource = deps.account?.voice,
+                                            player = deps.playback,
                                         )
                                     }
                                 },
@@ -2512,6 +2517,36 @@ private fun WorkDetailRoute(
     LaunchedEffect(viewModel, state.work?.items) { viewModel.checkInStep() }
     val export = exportViewModel(session, account, null)
     val exporting by export.state.collectAsStateWithLifecycle()
+    // "Follow the voice…" (ADR 0040): for an admin, on a book with both an EPUB and an audiobook.
+    val follow: FollowVoiceViewModel? =
+        account
+            ?.takeIf { session.user.role == Role.Admin }
+            ?.let { it ->
+                viewModel(
+                    key = "follow-${session.serverId}-${session.signedInAt}-$workId",
+                    factory = viewModelFactory { initializer { FollowVoiceViewModel(it.api, workId) } },
+                )
+            }
+    val followState = follow?.state?.collectAsStateWithLifecycle()?.value
+    val both =
+        state.work?.items.orEmpty().let { items ->
+            items.any { it.kind == ItemKind.Epub } && items.any { it.kind == ItemKind.Audio }
+        }
+    LaunchedEffect(follow, both) { if (both) follow?.refresh() }
+    if (follow != null && followState?.open == true) {
+        FollowVoiceDialog(
+            followState,
+            FollowVoiceActions(
+                onInstall = follow::install,
+                onCancelInstall = follow::cancelInstall,
+                onStart = follow::start,
+                onAccept = follow::accept,
+                onRemove = follow::remove,
+                onRefresh = follow::refresh,
+                onClose = follow::close,
+            ),
+        )
+    }
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val noBrowser = stringResource(R.string.detail_no_browser)
@@ -2551,6 +2586,7 @@ private fun WorkDetailRoute(
             },
         onOpenFolder = onOpenFolder,
         onIdentify = { onIdentify(workId) },
+        onFollowVoice = follow?.takeIf { followState?.possible == true }?.let { it::open },
         onJournal = if (account == null) null else ({ edit -> onJournal(workId, edit) }),
         onClippings = { onClippings(workId) },
         onGenre = onGenre,

@@ -442,6 +442,23 @@ impl Chapter {
         self.chars.is_empty()
     }
 
+    /// `length` code points of the chapter's text from `offset`, white space collapsed to one
+    /// space.
+    pub fn text(&self, offset: usize, length: usize) -> String {
+        let from = offset.min(self.chars.len());
+        let to = offset.saturating_add(length).min(self.chars.len());
+        let part: String = self.chars[from..to].iter().collect();
+        collapse(&part, false).collect()
+    }
+
+    /// Where each of `sentences` is, as `(offset, length)`. They are pieces of the chapter's text
+    /// in its order, cut by other code (`align`), which leaves out white space differently and
+    /// what is not read aloud (note marks, page numbers, soft hyphens). `None` for one that is
+    /// not found.
+    pub fn find_sentences(&self, sentences: &[&str]) -> Vec<Option<(usize, usize)>> {
+        crate::sentences::find(&self.chars, sentences)
+    }
+
     /// How far into the chapter a place is, 0 to 1.
     pub fn progression(&self, offset: usize) -> f64 {
         if self.chars.is_empty() {

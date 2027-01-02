@@ -78,7 +78,7 @@ pub struct DiskSpace {
 /// How a job asks for the room of a folder; `None` if it cannot be known.
 type SpaceProbe = Arc<dyn Fn(&Path) -> Option<DiskSpace> + Send + Sync>;
 
-fn disk_space(dir: &Path) -> Option<DiskSpace> {
+pub(crate) fn disk_space(dir: &Path) -> Option<DiskSpace> {
     let fs = rustix::fs::statvfs(dir).ok()?;
     Some(DiskSpace {
         free: fs.f_bavail.saturating_mul(fs.f_frsize),

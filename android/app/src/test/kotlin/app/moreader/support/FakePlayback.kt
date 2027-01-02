@@ -1,6 +1,7 @@
 package app.moreader.support
 
 import app.moreader.audio.PlaybackPort
+import app.moreader.audio.PlayerStatus
 import app.moreader.audio.PlayerUiState
 import app.moreader.audio.SleepSpec
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,15 @@ class FakePlayback(
     ) {
         startedAt = startAtS
         calls += "open $itemId $play"
+    }
+
+    override fun playFrom(
+        itemId: Long,
+        positionS: Double,
+    ) {
+        calls += "playFrom $itemId $positionS"
+        // As the real player: the book is said to be on its way at once.
+        if (mutable.value.itemId != itemId) mutable.value = PlayerUiState(itemId = itemId, status = PlayerStatus.Loading)
     }
 
     override fun play() {

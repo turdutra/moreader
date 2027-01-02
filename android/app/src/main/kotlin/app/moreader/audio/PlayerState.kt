@@ -76,6 +76,15 @@ interface PlaybackPort {
     /** No: not offered again until the other place moves. */
     fun dismissInStep() {}
 
+    /** Plays [itemId] from [positionS], a place the listener chose (from the ebook's page, ADR 0040). */
+    fun playFrom(
+        itemId: Long,
+        positionS: Double,
+    ) {}
+
+    /** Where playing is this instant; the state follows it a little behind. */
+    fun positionNow(): Double = state.value.positionS
+
     fun play()
 
     fun pause()

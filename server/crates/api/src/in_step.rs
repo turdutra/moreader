@@ -29,10 +29,10 @@ use crate::state::{AppState, unix_now};
 const VERSION: u32 = 1;
 const LEVEL: i64 = 1;
 /// The most of each kind a book with several copies is tried with.
-const TRIED: usize = 3;
+pub(crate) const TRIED: usize = 3;
 /// Bounds of reading a whole book: its files, their bytes, and the time.
-const MAX_FILES: usize = 3_000;
-const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_FILES: usize = 3_000;
+pub(crate) const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TIME: Duration = Duration::from_secs(20);
 
 /// The words of a place, from a moment on.
@@ -126,34 +126,128 @@ pub(crate) async fn get(
         "\"{:016x}\"",
         u64::from_be_bytes(hash[..8].try_into().map_err(ApiError::internal)?)
     );
-    let mut response = if headers
+    let mut response = if matches_etag(&headers, &etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+    };
+    cache_headers(&mut response, &etag);
+    Ok(response)
+}
+
+/// A sentence of the ebook and when it is said.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InStepSentence {
+    /// Seconds on the whole audiobook.
+    pub start: f64,
+    pub end: f64,
+    /// Characters into the chapter's text: the text of its `<body>` with white space collapsed.
+    pub offset: usize,
+    pub length: usize,
+    /// The sentence as it is in the file, white space collapsed to one space.
+    pub text: String,
+}
+
+/// The sentences of one file of the EPUB.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InStepChapter {
+    /// Index into the map's `chapters`.
+    pub chapter: usize,
+    pub href: String,
+    /// Characters of the chapter's text, what `offset` and `length` count in.
+    pub length: usize,
+    pub sentences: Vec<InStepSentence>,
+}
+
+/// The sentences that were found in the audiobook, in the order of the book.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InStepSentences {
+    pub ebook_item_id: i64,
+    pub audio_item_id: i64,
+    pub made_at: i64,
+    pub chapters: Vec<InStepChapter>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SentencesQuery {
+    /// The ebook or audiobook being opened: only pairs with it are looked at.
+    pub item: Option<i64>,
+    /// Only this chapter (index into the map's `chapters`); without it the whole book.
+    pub chapter: Option<usize>,
+}
+
+/// The sentences and their times, for following the voice (ADR 0040, level 2).
+#[utoipa::path(
+    get, path = "/api/v1/works/{id}/in-step/sentences", operation_id = "in_step_sentences", tag = "progress",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Work id"), SentencesQuery),
+    responses(
+        (status = 200, description = "The sentences", body = InStepSentences),
+        (status = 204, description = "No alignment of sentences for this book"),
+        (status = 304, description = "Unchanged (`If-None-Match`)"),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such work or item", body = ErrorBody),
+    )
+)]
+pub(crate) async fn sentences(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(work_id): ApiPath<i64>,
+    ApiQuery(query): ApiQuery<SentencesQuery>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    crate::access::require_work(&state, &user.access, work_id).await?;
+    for (ebook, audio) in pairs(&state, &user.access, work_id, query.item).await? {
+        let Some(aligned) = crate::alignment::in_use(&state, ebook, audio).await? else {
+            continue;
+        };
+        // The text is read from the book, so what the caller has is recognised before that.
+        let etag = aligned.etag(query.chapter);
+        let mut response = if matches_etag(&headers, &etag) {
+            StatusCode::NOT_MODIFIED.into_response()
+        } else {
+            let Some(found) = aligned.sentences(&state, query.chapter).await? else {
+                continue;
+            };
+            let body = serde_json::to_vec(&found).map_err(ApiError::internal)?;
+            ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+        };
+        cache_headers(&mut response, &etag);
+        return Ok(response);
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
+    headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| {
             v.split(',')
                 .any(|v| v.trim().trim_start_matches("W/") == etag)
-        }) {
-        StatusCode::NOT_MODIFIED.into_response()
-    } else {
-        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
-    };
+        })
+}
+
+fn cache_headers(response: &mut Response, etag: &str) {
     let headers = response.headers_mut();
-    if let Ok(value) = HeaderValue::from_str(&etag) {
+    if let Ok(value) = HeaderValue::from_str(etag) {
         headers.insert(header::ETAG, value);
     }
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-cache"),
     );
-    Ok(response)
 }
 
-async fn find(
+/// The pairs of a work that the user may see, the ones used last first; with `wanted`, only those
+/// with that item.
+async fn pairs(
     state: &AppState,
     access: &Access,
     work_id: i64,
     wanted: Option<i64>,
-) -> Result<Option<InStep>, ApiError> {
+) -> Result<Vec<(i64, i64)>, ApiError> {
     let mut ebooks = in_step::candidates(&state.db, access, work_id, ItemKind::Epub).await?;
     let mut audios = in_step::candidates(&state.db, access, work_id, ItemKind::Audio).await?;
     if let Some(item) = wanted {
@@ -165,11 +259,32 @@ async fn find(
             return Err(crate::access::no_such_item());
         }
     }
+    let mut out = Vec::new();
     for ebook in ebooks.iter().take(TRIED) {
         for audio in audios.iter().take(TRIED) {
-            if let Some(found) = of_pair(state, ebook.item_id, audio.item_id).await? {
-                return Ok(Some(found));
-            }
+            out.push((ebook.item_id, audio.item_id));
+        }
+    }
+    Ok(out)
+}
+
+/// The sentences of a pair where there are some, else the chapters of the first pair that can be
+/// matched.
+async fn find(
+    state: &AppState,
+    access: &Access,
+    work_id: i64,
+    wanted: Option<i64>,
+) -> Result<Option<InStep>, ApiError> {
+    let pairs = pairs(state, access, work_id, wanted).await?;
+    for &(ebook, audio) in &pairs {
+        if let Some(aligned) = crate::alignment::in_use(state, ebook, audio).await? {
+            return Ok(Some(aligned.in_step()));
+        }
+    }
+    for (ebook, audio) in pairs {
+        if let Some(found) = of_pair(state, ebook, audio).await? {
+            return Ok(Some(found));
         }
     }
     Ok(None)
@@ -177,7 +292,11 @@ async fn find(
 
 /// The map of one pair, from the table or made now. The caller has checked that the user may see
 /// both items.
-async fn of_pair(state: &AppState, ebook: i64, audio: i64) -> Result<Option<InStep>, ApiError> {
+pub(crate) async fn of_pair(
+    state: &AppState,
+    ebook: i64,
+    audio: i64,
+) -> Result<Option<InStep>, ApiError> {
     // MOBI and FB2 are ebooks too, but only an EPUB has places a map can name.
     let Some(file) = items::files(&state.db, ebook)
         .await?
@@ -278,8 +397,8 @@ async fn of_pair(state: &AppState, ebook: i64, audio: i64) -> Result<Option<InSt
     }))
 }
 
-struct Heard {
-    audio: Audio,
+pub(crate) struct Heard {
+    pub(crate) audio: Audio,
     fingerprint: String,
     /// When the chapters are the files: their library and paths, whose title tags say more than
     /// the names when the map is made.
@@ -288,7 +407,7 @@ struct Heard {
 
 /// An audiobook's chapters: its chapter list, else (a file a chapter) its files, by their names
 /// until the map is made.
-async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard>, ApiError> {
+pub(crate) async fn heard(state: &AppState, item_id: i64) -> Result<Option<Heard>, ApiError> {
     let Some(item) = items::get(&state.db, item_id).await? else {
         return Ok(None);
     };
