@@ -9,13 +9,13 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 |---|---|
 | 1 Audio player and Android Auto: app, then web | merged (#81, #84; not tried on a phone, in a car or with a real headset) |
 | 2 Manga and series: server, then one line in web and app | merged (#83; not tried on a real library: the first scan reads every comic again) |
-| 3 Time spent reading, time left, streak, "Your year" | building |
+| 3 Time spent reading, time left, streak, "Your year" | merged (#86; nothing seen in a browser or on a phone) |
 | 4 KOReader places | merged (#82; 1,507 places compared with the real engine, not tried on a device) |
 | 5 Audiobook matching, chapters, watching folders | building |
 | 6 Import from Goodreads and StoryGraph | building |
-| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | |
+| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | building (server and web; app) |
 | 8 Comic readers: margins, wide pages, colours, tall pages, next volume | merged (#85; decoding times and seams of tall pages, and borders of real scans, not seen on a phone) |
-| 9 PDF in the app (androidx.pdf), on by default (the owner, 2027-01-02) | building |
+| 9 PDF in the app (androidx.pdf), a switch, off by default (the owner, 2027-01-02) | #87 |
 | 10 Voices from one's own speech server | building |
 | 11 Ebook and audiobook in step (ADR 0040) | |
 | 12 Finding duplicates (the owner, later the same day) | building |
