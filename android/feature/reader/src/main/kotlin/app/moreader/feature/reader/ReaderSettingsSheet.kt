@@ -13,7 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.materialIcon
+import androidx.compose.material.icons.materialPath
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -279,6 +280,18 @@ private fun Choice(
     FilterChip(selected = selected, onClick = onClick, label = { Text(label) }, modifier = Modifier.testTag(tag))
 }
 
+/** Not among the icons that come with Compose. */
+private val Minus =
+    materialIcon("Reader.Minus") {
+        materialPath {
+            moveTo(19f, 13f)
+            horizontalLineTo(5f)
+            verticalLineTo(11f)
+            horizontalLineTo(19f)
+            close()
+        }
+    }
+
 @Composable
 private fun Stepper(
     value: String,
@@ -293,7 +306,7 @@ private fun Stepper(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         IconButton(onClick = onLess, enabled = canLess, modifier = Modifier.testTag(lessTag)) {
-            Icon(Icons.Filled.Clear, contentDescription = lessLabel)
+            Icon(Minus, contentDescription = lessLabel)
         }
         Text(value, style = MaterialTheme.typography.titleMedium)
         IconButton(onClick = onMore, enabled = canMore, modifier = Modifier.testTag(moreTag)) {
