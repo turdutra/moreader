@@ -29,7 +29,6 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
 | 7 Ebook reader: type, pictures, words | 0030 | 18 |
 | 8 Comic readers | | |
 | 9 PDF in the app | | |
-| 10 Voices | | |
 | 11 In step (ADR 0040) | 0031 | 19 |
 | 12 Finding duplicates | 0032 | |
 | 13 Repeated pages in comics | 0033 | 20 |
@@ -162,9 +161,9 @@ settings of a PDF, where the phone supports it, is for those who want to select,
 - **What the library cannot do** (beta01): turn pages sideways (it scrolls; a tap on the left or right side moves a page), give the outline (the contents come from
   Readium), say where in a page's text a selection is (found by searching for its first line), or be told to keep its own selection menu away (its entries are removed).
 
-### 10. Voices
-`MOREADER_TTS_URL` names a speech server of one's own with OpenAI's interface (`/v1/audio/speech`), for example Kokoro. Web and app then offer its voices beside those of the
-device. The text goes to that server and nowhere else, sentence by sentence, prepared one ahead; it is not stored or logged.
+### 10. Voices: left out
+A speech server of one's own (Kokoro and the like) for read aloud was built and not taken in (the owner, 2027-01-02): the voices of the phone and of the browser are
+enough, and moreader stays at one container. The branch `feature/apps-10-voices` has it.
 
 ### 12. Finding duplicates
 Added on 2027-01-01 (the owner), with 13. Today books are joined by themselves when the title and an author are the same and the formats differ (ADR 0006); nobody is told of
