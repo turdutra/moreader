@@ -20,6 +20,8 @@ struct Fake {
     failing: Mutex<bool>,
     /// What an ISBN lookup finds, by ISBN-13.
     by_isbn: Mutex<Option<(String, Candidate)>>,
+    /// The titles that were searched for.
+    asked: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -28,6 +30,7 @@ impl Fake {
             results: Mutex::new(results),
             failing: Mutex::new(false),
             by_isbn: Mutex::new(None),
+            asked: Mutex::default(),
         })
     }
 }
@@ -41,7 +44,8 @@ impl MetadataProvider for Fake {
         let found = self.by_isbn.lock().unwrap().clone();
         Ok(found.filter(|(known, _)| known == isbn).map(|(_, c)| c))
     }
-    async fn search(&self, _query: &Query) -> metadata::Result<Vec<Candidate>> {
+    async fn search(&self, query: &Query) -> metadata::Result<Vec<Candidate>> {
+        self.asked.lock().unwrap().push(format!("{query:?}"));
         if *self.failing.lock().unwrap() {
             return Err(metadata::Error::Http {
                 provider: "fake",
@@ -838,6 +842,85 @@ async fn merging_moves_every_item_and_deletes_the_other_works() {
         );
     }
     assert_eq!(lib.get("/api/v1/works").await.json["total"], 1);
+}
+
+/// A book that another user imported is theirs alone (ADR 0014). Each route is judged by what it did
+/// to the book, not by its answer: some said 404 after they had changed it.
+#[tokio::test]
+async fn an_admin_changes_nothing_of_a_book_another_user_imported() {
+    let (content_type, cover) = multipart("file", "c.png", &png());
+    let mut open = Vec::new();
+    for route in [
+        "edit",
+        "direction",
+        "cover",
+        "match",
+        "merge into",
+        "merge from",
+    ] {
+        let provider = Fake::new(vec![candidate("A", "Only imported", "Ilse Nowhere")]);
+        let lib = rig(provider.clone()).await;
+        let book = lib.work("Dune", "Frank Herbert").await;
+        lib.item(book, ItemKind::Epub, "d.epub", &[("d.epub", 1)])
+            .await;
+        let csv = "Title,Author,Book Id,Exclusive Shelf,Date Read\n\
+                   Only imported,Ilse Nowhere,1,read,2024/01/02\n";
+        let r = lib
+            .app
+            .send(
+                Req::post("/api/v1/me/imports")
+                    .bearer(&lib.user)
+                    .raw_body("text/csv", csv),
+            )
+            .await;
+        assert_eq!(r.json["counts"]["new"], 1, "{:?}", r.json);
+        let pool = lib.app.db().pool();
+        let theirs: i64 = sqlx::query_scalar("SELECT id FROM works WHERE imported_by IS NOT NULL")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        // All there is of it; nothing when it was merged away.
+        let state = async || -> Option<String> {
+            sqlx::query_scalar(
+                "SELECT json_object('title', title, 'description', description,
+                     'direction', reading_direction, 'locked', locked_fields,
+                     'importer', imported_by,
+                     'reads', (SELECT COUNT(*) FROM reads r WHERE r.work_id = w.id),
+                     'items', (SELECT COUNT(*) FROM items i WHERE i.work_id = w.id),
+                     'covers', (SELECT COUNT(*) FROM covers c WHERE c.work_id = w.id),
+                     'matches', (SELECT COUNT(*) FROM work_match m WHERE m.work_id = w.id))
+                 FROM works w WHERE w.id = ?",
+            )
+            .bind(theirs)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        };
+        let before = state().await;
+
+        let uri = format!("/api/v1/works/{theirs}");
+        let merge = |into: i64, from: i64| {
+            Req::post("/api/v1/works/merge").json(json!({"into": into, "from": [from]}))
+        };
+        let request = match route {
+            "edit" => Req::patch(&uri).json(json!({"title": "Mine now"})),
+            "direction" => Req::patch(&uri).json(json!({"reading_direction": "rtl"})),
+            "cover" => Req::post(&format!("{uri}/cover")).bytes_body(&content_type, cover.clone()),
+            "match" => Req::post(&format!("{uri}/match")),
+            "merge into" => merge(theirs, book),
+            _ => merge(book, theirs),
+        };
+        let r = lib.app.send(request.bearer(&lib.admin)).await;
+        let after = state().await;
+        let asked = provider.asked.lock().unwrap().clone();
+        if r.status != StatusCode::NOT_FOUND || after != before || !asked.is_empty() {
+            open.push(format!(
+                "{route}: {}, now {after:?}, the provider was asked {asked:?}",
+                r.status
+            ));
+        }
+    }
+    assert!(open.is_empty(), "{open:#?}");
 }
 
 #[tokio::test]

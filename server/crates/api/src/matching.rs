@@ -364,6 +364,8 @@ pub(crate) async fn match_work(
     admin: AdminUser,
     ApiPath(id): ApiPath<i64>,
 ) -> Result<Json<MatchResponse>, ApiError> {
+    // No provider is told of a book that another user imported (ADR 0014).
+    crate::access::require_work(&state, &admin.access, id).await?;
     let matcher = state.matcher().ok_or_else(no_matcher)?;
     if let Some(target) = matcher.comic_target(id).await? {
         if !matcher.has_anilist() {

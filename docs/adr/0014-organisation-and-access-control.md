@@ -6,7 +6,9 @@ restriction to the remembered libraries" has nothing to remember. The rules:
 
 - **Who sees it:** its importer, and nobody else, admins included (`gone_cond` requires
   `imported_by IS NULL OR imported_by = viewer`, whatever rows are on it). As every gone work it is
-  in no catalogue and is reached through the routes about the viewer's own data.
+  in no catalogue and is reached through the routes about the viewer's own data. The routes that
+  change a book answer an admin 404 for it as well (2027-01-02): it is not edited, given a cover,
+  looked up at a provider or merged, which would have made it everybody's.
 - **Library limit:** none applies to the importer. It holds only what they uploaded, and no file of
   any library, so there is nothing a restriction could protect.
 - **Age limit:** nobody rated it, so it counts as unrated. A user who may not see unrated books is
