@@ -627,9 +627,9 @@ fn ms(d: Duration) -> String {
 /// answer.
 async fn median(app: &App, rounds: usize, request: impl Fn() -> Req) -> (Duration, usize) {
     let first = app.send(request()).await;
-    // 404: a work the narrower user may not see.
+    // 204: a book with nothing to answer. 404: a work the narrower user may not see.
     assert!(
-        matches!(first.status.as_u16(), 200 | 404),
+        matches!(first.status.as_u16(), 200 | 204 | 404),
         "{:?}",
         first.json
     );
