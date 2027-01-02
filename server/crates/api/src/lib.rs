@@ -75,6 +75,9 @@ use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi, ToSchema};
 
+pub use alignment::{
+    AlignerConfig, AlignmentState, AlignmentStatus, clean_up_follow_voice_leftovers,
+};
 pub use annotations::{
     AnnotationColor, AnnotationEntry, AnnotationInfo, AnnotationKind, AnnotationPage,
     CreateAnnotationRequest, UpdateAnnotationRequest,
@@ -168,6 +171,7 @@ pub use users::{
     CreateUserRequest, LibraryAccess, ResetPasswordRequest, SignOutRequest, SignedOut,
     UpdateUserRequest, UserDetail,
 };
+pub use voice_models::{VoiceFile, VoiceModel, VoiceSpec, voice_catalogue};
 pub use words::{CreateWordRequest, UpdateWordRequest, WordInfo, WordPage};
 pub use works::{
     CollectionRef, ContributorInfo, ContributorRole, IdList, ItemInfo, ItemKind, SeriesRef,

@@ -66,6 +66,8 @@
 //!   `MOREADER_LIBRETRANSLATE_KEY`: its API key, if it asks for one (ADR 0020).
 //! - `MOREADER_DICT_SOURCE_URL` (tests only): where the dictionary files are downloaded from,
 //!   instead of `https://kaikki.org/dictionary`.
+//! - `MOREADER_ALIGN_THREADS`, `MOREADER_ALIGN_MEMORY_MB`: how much "Follow the voice" may take
+//!   while it aligns a book (ADR 0040).
 //! - `RUST_LOG` (default `info`).
 //!
 //! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
@@ -107,7 +109,7 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(healthcheck()),
-        // Hidden while it is a trial (ADR 0040).
+        // Run by the server for one job (ADR 0040); not for people.
         Some("align") => align::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("dict") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
@@ -162,6 +164,9 @@ async fn serve() -> anyhow::Result<()> {
     // Half a download or half a build of a dictionary that the last process left.
     if let Err(error) = api::clean_up_dictionary_leftovers(&config_dir) {
         tracing::warn!(%error, "cannot delete the leftovers of a dictionary job");
+    }
+    if let Err(error) = api::clean_up_follow_voice_leftovers(&config_dir) {
+        tracing::warn!(%error, "cannot delete the leftovers of an alignment or a voice model");
     }
     let db_path = config_dir.join("moreader.db");
     let db = db::Db::open(&db_path)
@@ -411,6 +416,7 @@ async fn serve() -> anyhow::Result<()> {
         state = state.with_dictionary_source(&base);
     }
     let dictionaries = state.clone();
+    let aligning = aligner()?.map(|config| state.start_alignments(config));
 
     let bind = std::env::var("MOREADER_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind)
@@ -447,6 +453,13 @@ async fn serve() -> anyhow::Result<()> {
         task.abort();
     }
     dictionaries.cancel_dictionary_job();
+    dictionaries.stop_alignments();
+    // It kills its process and notes that the job is to be done again.
+    if let Some(aligning) = aligning
+        && tokio::time::timeout(STOP_DATABASE, aligning).await.is_err()
+    {
+        tracing::info!("the alignment did not stop in time: stopping anyway");
+    }
     // Waits for whoever uses a connection; what a kill would interrupt is safe as well.
     if tokio::time::timeout(STOP_DATABASE, db.close())
         .await
@@ -456,6 +469,43 @@ async fn serve() -> anyhow::Result<()> {
     }
     tracing::info!("moreader stopped");
     Ok(())
+}
+
+/// The most the aligner may use (`--memory-mb`): the container has 1 GB, and the server takes up
+/// to some hundred MB of it while it scans. The trial of ADR 0040 needed 0.45 GB for a long book.
+const ALIGN_MEMORY_MB: usize = 600;
+/// The most threads it takes unless told otherwise.
+const ALIGN_THREADS: usize = 4;
+
+/// How alignments are run (ADR 0040, level 2): by this same program. `None` if it cannot find
+/// itself. `MOREADER_ALIGN_THREADS` (default half the cores, at most [`ALIGN_THREADS`]) and
+/// `MOREADER_ALIGN_MEMORY_MB` (default [`ALIGN_MEMORY_MB`]).
+fn aligner() -> anyhow::Result<Option<api::AlignerConfig>> {
+    let number = |name: &str, default: usize| match non_empty_env(name) {
+        None => Ok(default),
+        Some(text) => text
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > 0)
+            .with_context(|| format!("{name} must be a whole number above 0: {text:?}")),
+    };
+    let half = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
+    let threads = number("MOREADER_ALIGN_THREADS", half.clamp(1, ALIGN_THREADS))?;
+    let memory_mb = number("MOREADER_ALIGN_MEMORY_MB", ALIGN_MEMORY_MB)?;
+    match std::env::current_exe() {
+        Ok(program) => Ok(Some(api::AlignerConfig {
+            program,
+            args: vec!["align".into()],
+            threads,
+            memory_mb,
+            time_limit: None,
+        })),
+        Err(error) => {
+            tracing::warn!(%error, "books cannot be aligned: this program cannot find itself");
+            Ok(None)
+        }
+    }
 }
 
 /// An environment variable, or `None` if it is unset or empty.
