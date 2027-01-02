@@ -38,6 +38,11 @@ export interface ReadingTimer {
 	page(page: Page, turned: boolean): void;
 	/** Read aloud began or stopped speaking. */
 	speaking(on: boolean): void;
+	/**
+	 * The book's audiobook is playing with the reader following: that time is counted as listening
+	 * by the player, so none of it counts as reading.
+	 */
+	listening(on: boolean): void;
 	dispose(): void;
 }
 
@@ -55,6 +60,7 @@ export function createReadingTimer(
 		}
 	});
 	let disposed = false;
+	let listening = false;
 
 	function send(chunk: ReadingChunk | null): void {
 		if (chunk) outbox.push({ itemId, body: chunk });
@@ -83,12 +89,17 @@ export function createReadingTimer(
 
 	return {
 		page(page, turned) {
-			if (disposed) return;
+			if (disposed || listening) return;
 			if (visiting(itemId)) send(tracker.leave(Date.now()));
 			else send(tracker.shown(Date.now(), page, turned));
 		},
 		speaking(on) {
 			if (!disposed) send(tracker.speaking(Date.now(), on && !visiting(itemId)));
+		},
+		listening(on) {
+			if (disposed || listening === on) return;
+			listening = on;
+			if (on) send(tracker.leave(Date.now()));
 		},
 		dispose() {
 			if (disposed) return;

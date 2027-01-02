@@ -89,6 +89,8 @@ Use *você* (never *tu*), sentence case, short labels.
 | hide / unhide | ocultar / reexibir |
 | app password | senha de aplicativo |
 | device | aparelho |
+| voice model | modelo de voz |
+| follow the voice | acompanhar a voz |
 | e-reader | leitor de e-books |
 | save / delete / remove | salvar / excluir / remover |
 | needs review | precisa de revisão |

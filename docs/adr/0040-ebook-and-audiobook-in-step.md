@@ -239,3 +239,19 @@ the times are right (`align`, test `he_aac_is_refused_or_read_at_the_rate_of_its
 not enabled and are said to be unreadable too.
 
 **Not tried:** a real job on the NAS, under the container's limit.
+
+## Level 2 on the website
+
+"Listen" in the ebook reader (`web/src/lib/follow/`, the marking and page turning are the engine's, as for read aloud).
+
+- **Places.** The browser counts a chapter's text as the server does (`follow/text.ts`). A sentence is marked where its offset says its words
+  are; else where they are nearest within 4000 characters (200 for very short ones); else not at all.
+- **Turning.** The voice is taken to move evenly through a sentence. The page turns when that point is no longer on it, so a sentence across
+  two pages turns when the part on the first page has been read. A silence over 2 s marks nothing.
+- **Taps.** The outer quarters still turn pages, and links, highlights, pictures and selections do what they did. A tap in the middle on
+  another sentence goes there; on the spoken one, or on no sentence, it shows and hides the bars as before.
+- **Letting go.** Any move by hand (turn, swipe, contents, slider, search, link) lets go; "Back to the voice" returns. Switching "Listen" off
+  pauses. Leaving the reader leaves the audiobook playing, and opening it while it plays follows again.
+- **Saving.** While the pages follow, the ebook's place is the spoken sentence (not the top of the page), saved as it changes and on a pause.
+- **Time.** While the reader is in "Listen" and the audiobook plays, also after letting go, the time counts as listening only: no reading time,
+  words or pace. Paused, it is reading again. (Read aloud stays reading time: it has no listening time of its own.)

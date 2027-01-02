@@ -31,7 +31,7 @@ function plain(href: string): string {
 	}
 }
 
-function chapterOf(map: InStepMap, href: string): number | null {
+export function chapterOf(map: InStepMap, href: string): number | null {
 	const wanted = plain(href);
 	if (wanted === '') return null;
 	const exact = map.chapters.findIndex((c) => plain(c) === wanted);

@@ -909,7 +909,11 @@
 			"backToLibrary": "Voltar à biblioteca",
 			"fileGone": "O arquivo não está no disco no momento. Peça a um administrador para fazer uma varredura.",
 			"unsupported": "Esta versão do moreader ainda não abre este tipo de arquivo.",
-			"audiobook": "Este é um audiolivro: ouça em vez de ler."
+			"audiobook": "Este é um audiolivro: ouça em vez de ler.",
+			"backToVoice": "Voltar à voz",
+			"following": "As páginas acompanham a voz.",
+			"notFollowing": "As páginas não acompanham mais a voz.",
+			"noVoiceHere": "Não há nada para ouvir desta página em diante."
 		},
 		"scan": {
 			"scanning": "Fazendo varredura…",
@@ -1505,6 +1509,29 @@
 			"title": "Estantes de “{title}”",
 			"added": "Adicionado a {name}.",
 			"removed": "Removido de {name}."
+		},
+		"follow": {
+			"menu": "Acompanhar a voz…",
+			"title": "Acompanhar a voz",
+			"intro": "Prepara este livro para que o leitor de e-books toque o audiolivro e marque cada frase enquanto ela é falada.",
+			"needsModel": "Primeiro é preciso um modelo de voz: {name}, {size}.",
+			"noModel": "Não há modelo de voz para o idioma deste livro.",
+			"licence": "Licença: {licence}",
+			"source": "Origem",
+			"install": "Instalar o modelo de voz",
+			"installing": "Instalando o modelo de voz…",
+			"start": "Começar",
+			"startAgain": "Começar de novo",
+			"queued": "Esperando para começar…",
+			"running": "Ouvindo o audiolivro…",
+			"stop": "Parar",
+			"done": "Pronto: {percent}% das frases foram encontradas no áudio.",
+			"doubtful": "Só {percent}% das frases foram encontradas no áudio, por isso não é usado. O e-book e a gravação podem ser de edições diferentes.",
+			"accept": "Usar mesmo assim",
+			"failed": "Não funcionou.",
+			"models": "Modelos de voz",
+			"noModels": "Nenhum modelo de voz instalado. Instale um a partir de um livro: no menu dele, “Acompanhar a voz…”.",
+			"removeAsk": "Remover o modelo de voz {name}? Os livros já preparados continuam como estão."
 		}
 	},
 	"reader": {

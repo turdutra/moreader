@@ -909,7 +909,11 @@
 			"backToLibrary": "Back to the library",
 			"fileGone": "The file is not on disk right now. Ask an administrator to run a scan.",
 			"unsupported": "This version of moreader cannot open this kind of file yet.",
-			"audiobook": "This is an audiobook: listen to it instead of reading it."
+			"audiobook": "This is an audiobook: listen to it instead of reading it.",
+			"backToVoice": "Back to the voice",
+			"following": "The pages follow the voice.",
+			"notFollowing": "The pages no longer follow the voice.",
+			"noVoiceHere": "There is nothing to listen to from this page on."
 		},
 		"scan": {
 			"scanning": "Scanning…",
@@ -1505,6 +1509,29 @@
 			"title": "Shelves of “{title}”",
 			"added": "Added to {name}.",
 			"removed": "Removed from {name}."
+		},
+		"follow": {
+			"menu": "Follow the voice…",
+			"title": "Follow the voice",
+			"intro": "Prepares this book so that the ebook reader can play the audiobook and mark each sentence as it is spoken.",
+			"needsModel": "A voice model is needed first: {name}, {size}.",
+			"noModel": "There is no voice model for the language of this book.",
+			"licence": "Licence: {licence}",
+			"source": "Source",
+			"install": "Install the voice model",
+			"installing": "Installing the voice model…",
+			"start": "Start",
+			"startAgain": "Start again",
+			"queued": "Waiting to start…",
+			"running": "Listening to the audiobook…",
+			"stop": "Stop",
+			"done": "Ready: {percent}% of the sentences were found in the audio.",
+			"doubtful": "Only {percent}% of the sentences were found in the audio, so it is not used. The ebook and the recording may be different editions.",
+			"accept": "Use it all the same",
+			"failed": "It did not work.",
+			"models": "Voice models",
+			"noModels": "No voice model is installed. Install one from a book: its menu, “Follow the voice…”.",
+			"removeAsk": "Remove the voice model {name}? Books already prepared stay as they are."
 		}
 	},
 	"reader": {
