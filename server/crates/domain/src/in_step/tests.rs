@@ -62,7 +62,10 @@ fn real_books_are_paired_or_left_alone() {
             let (title, n) = (check[0].as_str().unwrap(), uint(&check[1]));
             let from = audio.chapters[n - 1].1;
             let to = audio.chapters.get(n).map_or(audio.duration_s, |c| c.1);
-            let found = map.titles.iter().find(|t| t.1.contains(title));
+            let found = map
+                .titles
+                .iter()
+                .find(|t| t.1.contains(&super::as_said(title)));
             assert!(
                 found.is_some_and(|t| t.0 >= from - 1.0 && t.0 < to),
                 "{name}: {title} at {found:?}, not in {from}..{to}"
@@ -112,6 +115,18 @@ fn names_against_numbers_one_chapter_off_either_way_is_refused() {
                 counting(offset)
             );
         }
+    }
+}
+
+#[test]
+fn a_title_is_said_without_its_full_stop() {
+    for (title, said) in [
+        ("Do titulo.", "Do titulo"),
+        ("E bem, e o resto?", "E bem, e o resto?"),
+        ("And then...", "And then..."),
+        ("II", "II"),
+    ] {
+        assert_eq!(super::as_said(title), said);
     }
 }
 

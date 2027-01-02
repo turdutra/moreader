@@ -342,9 +342,18 @@ fn anchors(
             } else {
                 &passage.label
             };
-            titles.push((round(when(passage.from), 10.0), label.clone()));
+            titles.push((round(when(passage.from), 10.0), as_said(label)));
         }
     }
     map.titles = titles;
     map
+}
+
+/// A title inside a sentence of ours: old books end theirs with a full stop.
+fn as_said(title: &str) -> String {
+    let title = title.trim();
+    match title.strip_suffix('.') {
+        Some(rest) if !rest.ends_with('.') => rest.to_owned(),
+        _ => title.to_owned(),
+    }
 }
