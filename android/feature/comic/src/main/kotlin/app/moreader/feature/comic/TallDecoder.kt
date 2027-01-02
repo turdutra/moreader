@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.media.ExifInterface
@@ -42,8 +43,10 @@ internal class StripImage(
 }
 
 /**
- * Decodes a tall page region by region at the width it is shown, at most [limitBytes] in all ([tallTarget]). Each region
- * reads the rows above it again (the price Mihon notes), but only one strip is ever in the making beside those done.
+ * Decodes a tall page at the width it is shown, at most [limitBytes] in all ([tallTarget]). A region of a JPEG or WebP
+ * reads all rows above it again, so the page is decoded in blocks of several strips ([blocks]), not strip by strip. The
+ * strips are cut out of a block and the block is freed before the next one: beside the strips already made there is one
+ * region (at most [BLOCK_BYTES]) and, when it is scaled, one strip being copied.
  * Anything it cannot do (a format the region decoder does not read, no memory left) it leaves to the usual decoder, which
  * scales the page down to the budget of any page.
  */
@@ -63,15 +66,27 @@ internal class TallDecoder(
             try {
                 var sample = 1
                 while (regions.width / (sample * 2) >= width) sample *= 2
-                val options = BitmapFactory.Options().apply { inSampleSize = sample }
-                for (strip in strips(width, height)) {
+                val options =
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                for (block in blocks(width, height, regions.width / sample)) {
                     currentCoroutineContext().ensureActive()
-                    val from = (strip.top.toLong() * regions.height / height).toInt()
-                    val to = (strip.bottom.toLong() * regions.height / height).toInt().coerceAtLeast(from + 1)
+                    val top = block.first().top
+                    val rows = block.last().bottom - top
+                    val from = (top.toLong() * regions.height / height).toInt()
+                    val to = (block.last().bottom.toLong() * regions.height / height).toInt().coerceAtLeast(from + 1)
                     val region = regions.decodeRegion(Rect(0, from, regions.width, to), options) ?: return null
-                    val scaled = Bitmap.createScaledBitmap(region, width, strip.bottom - strip.top, true)
-                    if (scaled !== region) region.recycle()
-                    made += if (scaled.isMutable) scaled.copy(Bitmap.Config.ARGB_8888, false).also { scaled.recycle() } else scaled
+                    try {
+                        for (strip in block) {
+                            currentCoroutineContext().ensureActive()
+                            made += cut(region, width, rows, strip.top - top, strip.bottom - strip.top)
+                        }
+                    } finally {
+                        // A block of one strip that needed no scaling is that strip.
+                        if (made.lastOrNull() !== region) region.recycle()
+                    }
                 }
             } finally {
                 regions.recycle()
@@ -88,6 +103,26 @@ internal class TallDecoder(
             made.forEach(Bitmap::recycle)
             null
         }
+    }
+
+    /**
+     * Rows [top] to [top] + [height] of a block that is [width] wide and [rows] high once at the page's size, cut out of
+     * its decoded [region] as an immutable bitmap of its own.
+     */
+    private fun cut(region: Bitmap, width: Int, rows: Int, top: Int, height: Int): Bitmap {
+        val strip =
+            if (region.width == width && region.height == rows) {
+                Bitmap.createBitmap(region, 0, top, width, height)
+            } else {
+                // Scaled straight from the region: a scaled copy of the whole block would be a block more.
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                    val matrix = Matrix()
+                    matrix.setScale(width.toFloat() / region.width, rows.toFloat() / region.height)
+                    matrix.postTranslate(0f, -top.toFloat())
+                    Canvas(it).drawBitmap(region, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+                }
+            }
+        return if (strip.isMutable) strip.copy(Bitmap.Config.ARGB_8888, false).also { strip.recycle() } else strip
     }
 
     class Factory(

@@ -40,6 +40,9 @@ internal fun tallTarget(width: Int, height: Int, shownPx: Int, limitBytes: Long)
     return (w * k).toInt().coerceAtLeast(1) to (h * k).toInt().coerceAtLeast(1)
 }
 
+/** What one region decoded at a time may take: a block of strips. */
+internal const val BLOCK_BYTES = 32L * 1024 * 1024
+
 /** One strip: rows [top] until [bottom] of the decoded page. */
 internal data class Strip(val top: Int, val bottom: Int)
 
@@ -47,4 +50,17 @@ internal data class Strip(val top: Int, val bottom: Int)
 internal fun strips(width: Int, height: Int): List<Strip> {
     val rows = (STRIP_BYTES / (BYTES_PER_PIXEL * width.coerceAtLeast(1))).toInt().coerceAtLeast(1)
     return (0 until height step rows).map { Strip(it, minOf(height, it + rows)) }
+}
+
+/**
+ * The strips of a page of [width]x[height] in the blocks they are decoded in, one region each: as many whole strips as the
+ * region takes within [BLOCK_BYTES] (at least one). A region is [decodedWidth] wide: wider than [width] when the page is
+ * scaled down from it (a sample size halves, no finer), and then a block has fewer strips.
+ */
+internal fun blocks(width: Int, height: Int, decodedWidth: Int = width): List<List<Strip>> {
+    val strips = strips(width, height)
+    val first = strips.firstOrNull() ?: return emptyList()
+    val scale = decodedWidth.coerceAtLeast(width).toDouble() / width.coerceAtLeast(1)
+    val stripBytes = BYTES_PER_PIXEL * width * (first.bottom - first.top) * scale * scale
+    return strips.chunked((BLOCK_BYTES / stripBytes).toInt().coerceAtLeast(1))
 }

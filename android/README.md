@@ -660,13 +660,17 @@ shows in Android Auto only with "Unknown sources" enabled in Android Auto's deve
   page narrower than asked is never enlarged. The two Coil loaders have explicit memory caches (`ImageMemory`): pages
   15% and covers 10% of the heap class, 25% together. The pages' one is emptied when the reader is left.
 - **Tall pages** (three times as high as wide, or more, and over 32 MB) keep their sharpness: `TallDecoder` decodes
-  them at the width shown, never wider than they are, region by region into immutable strips of at most 8 MB
-  (`StripImage`), of which only those drawn reach the GPU. The limit counts for the whole page (`tallLimitBytes`):
+  them at the width shown, never wider than they are, into immutable strips of at most 8 MB (`StripImage`), of which only
+  those drawn reach the GPU. The limit counts for the whole page (`tallLimitBytes`):
   half the memory class in bytes, at most 192 MB, 32 MB on a low-RAM device; above it the page is scaled down to it.
-  An 800x30000 page is 92 MB at its own width (before: 473x17700, 32 MB). It cannot end the app by itself: the bitmaps
-  are outside the Java heap, no single one is too large to draw, a failed allocation falls back to the usual 32 MB
-  decode, and only the pages composed (on screen and their neighbours) are held, as the memory cache keeps none that
-  large. Preloading only brings such a page to the disk. Each region reads the rows above it again (Mihon's warning).
+  An 800x30000 page is 92 MiB at its own width (before: 473x17700, 32 MiB).
+  A region of a JPEG or WebP reads all rows above it again (Mihon's warning), so strips are decoded in blocks of at most
+  32 MiB, one region each, cut into strips and freed (`blocks`): 3 regions for those 12 strips, about 2 decodes of work.
+  While it is decoded the page takes its own size plus one region, 124 MiB here; a scaled one also one strip being
+  copied, and its blocks have fewer strips, so that the region stays within 32 MiB. It cannot end the app by itself: the
+  bitmaps are outside the Java heap, no single one is too large to draw, a failed allocation falls back to the usual
+  32 MiB decode, and only the pages composed (on screen and their neighbours) are held, as the memory cache keeps none
+  that large. Preloading only brings such a page to the disk.
 - **What of a page is shown** (ADR 0039 slice 8, paged modes): borders of one even colour are found on a 256 px copy
   off the main thread (`findContent`, kept for as long as the app runs) and not shown; a wide page is two screens in
   reading order (`buildSpreads(split = …)`). Bookmarks, clippings and the place stay those of the whole page

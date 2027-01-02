@@ -1,10 +1,17 @@
 <script lang="ts" module>
 	import type { ComicPage as Listed } from '../api/comics';
+	import { PreloadCache } from '../reader/comic';
 	import { NextVolume as Ahead } from '../reader/pageView';
 
 	/** The next volume's page list, got while this one is ending, and its first images. */
 	const nextVolume = new Ahead<Listed[]>();
-	let nextImages: HTMLImageElement[] = [];
+	// Kept outside the component, which is gone when "Next" is followed: an image nothing refers to
+	// can be dropped, and its download with it.
+	const nextImages = new PreloadCache<HTMLImageElement>(2, (url) => {
+		const image = new Image();
+		image.src = url;
+		return image;
+	});
 </script>
 
 <script lang="ts">
@@ -53,7 +60,6 @@
 		loadComicSettings,
 		normalizeComicSettings,
 		pinchZoom,
-		PreloadCache,
 		preloadPages,
 		requestWidth,
 		saveComicSettings,
@@ -429,25 +435,25 @@
 		const may = mayFetchAhead(typeof navigator === 'undefined' ? undefined : navigator);
 		const list = await nextVolume.prepare(id, may, () => getPages(id));
 		if (!list) return;
-		nextImages = list.slice(0, 2).map((page) => {
+		for (const page of list.slice(0, 2)) {
 			const aspect = pageAspect(page);
-			const image = new Image();
-			image.src = pageUrl(
-				id,
-				page.index,
-				requestWidth({
-					fit: settings.fit,
-					viewportWidth: stageW,
-					viewportHeight: stageH,
-					dpr,
-					across: mode === 'double' ? 2 : 1,
-					zoom: 1,
-					aspect,
-					halves: splitting && isWide(aspect) ? 2 : 1
-				})
+			nextImages.add(
+				pageUrl(
+					id,
+					page.index,
+					requestWidth({
+						fit: settings.fit,
+						viewportWidth: stageW,
+						viewportHeight: stageH,
+						dpr,
+						across: mode === 'double' ? 2 : 1,
+						zoom: 1,
+						aspect,
+						halves: splitting && isWide(aspect) ? 2 : 1
+					})
+				)
 			);
-			return image;
-		});
+		}
 	}
 
 	// Save the position when it changes, once the reader has acted.

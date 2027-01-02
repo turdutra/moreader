@@ -158,6 +158,60 @@ class PageViewTest {
         assertTrue(strips.zipWithNext().all { (a, b) -> a.bottom == b.top })
     }
 
+    @Test fun `strips are decoded in blocks of at most 32 MB, each region once`() {
+        // 800x30000: 12 strips of 8 MB, 4 to a region.
+        assertEquals(listOf(4, 4, 4), blocks(800, 30000).map { it.size })
+        assertEquals(1, blocks(1000, 1000).size)
+        for ((w, h, decoded) in listOf(Triple(800, 30000, 800), Triple(668, 25050, 800), Triple(1000, 9000, 1999), Triple(5000, 20000, 9999))) {
+            val blocks = blocks(w, h, decoded)
+            // Every strip once and in order, so that the blocks end where strips end.
+            assertEquals(strips(w, h), blocks.flatten())
+            assertTrue(blocks.zipWithNext().all { (a, b) -> a.last().bottom == b.first().top })
+            for (block in blocks) {
+                val region = 4.0 * decoded * (block.last().bottom - block.first().top) * decoded / w
+                assertTrue("$w x $h from $decoded: $region", region <= BLOCK_BYTES || block.size == 1)
+            }
+        }
+        // Scaled down from a wider page a region holds more of it: fewer strips to a block.
+        assertEquals(listOf(2, 2, 2, 2), blocks(668, 25050, 800).map { it.size })
+    }
+
+    /** Every row its own colour, so that a row that is lost, doubled or moved shows. */
+    private fun rowsFile(width: Int, height: Int): File {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint()
+        for (y in 0 until height) {
+            paint.color = Color.rgb(y % 251, y * 255 / height, 100)
+            canvas.drawRect(0f, y.toFloat(), width.toFloat(), y + 1f, paint)
+        }
+        return folder.newFile("rows.png").also { f -> f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    }
+
+    private fun drawn(image: StripImage): Bitmap =
+        Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888).also { image.draw(Canvas(it)) }
+
+    @Test fun `no row is lost or moved where two blocks meet`() {
+        val image = load(rowsFile(1000, 9000), 128L * 1024 * 1024) as StripImage
+        assertEquals(2, blocks(1000, 9000).size)
+        assertTrue(image.strips.all { !it.isMutable && it.allocationByteCount <= STRIP_BYTES })
+        val page = drawn(image)
+        val wrong = (0 until 9000).filter { page.getPixel(500, it) != Color.rgb(it % 251, it * 255 / 9000, 100) }
+        assertEquals(emptyList<Int>(), wrong.take(5))
+    }
+
+    @Test fun `a page scaled down keeps its rows in place where blocks meet`() {
+        val file = rowsFile(1200, 12000)
+        val request = pageRequest(context, file, 1000, PageInfo(0, "p", 1200, 12000), tallLimit = 128L * 1024 * 1024)
+        val image = runBlocking { (ImageLoader(context).execute(request) as SuccessResult).image } as StripImage
+        assertEquals(1000 to 10000, image.width to image.height)
+        assertTrue(blocks(1000, 10000, 1200).size > 2)
+        val page = drawn(image)
+        // The green climbs with the row: nowhere does it jump, also not at a seam.
+        val wrong = (0 until 10000).filter { kotlin.math.abs(Color.green(page.getPixel(500, it)) - it * 255 / 10000) > 2 }
+        assertEquals(emptyList<Int>(), wrong.take(5))
+    }
+
     /** A 1000x9000 page: 36 MB, more than the budget of a page. Bands of colour, and a line across. */
     private fun tallFile(): File {
         val bitmap = Bitmap.createBitmap(1000, 9000, Bitmap.Config.ARGB_8888)
