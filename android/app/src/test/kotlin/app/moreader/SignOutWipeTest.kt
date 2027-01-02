@@ -3,6 +3,7 @@ package app.moreader
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.moreader.data.download.DownloadLayout
+import app.moreader.data.fonts.FontRepository
 import app.moreader.data.repo.BookCache
 import app.moreader.ui.theme.AppAppearance
 import kotlinx.coroutines.runBlocking
@@ -55,6 +56,18 @@ class SignOutWipeTest {
 
             assertFalse("filesDir/downloads is gone", DownloadLayout.root(context.filesDir).exists())
             assertTrue(downloads.none { it.exists() })
+        }
+
+    @Test fun `clearing the local data removes the account's fonts`() =
+        runBlocking {
+            val font = File(FontRepository.dir(context.filesDir, 1, 7), "f1.ttf").apply {
+                parentFile!!.mkdirs()
+                writeText("font")
+            }
+
+            container.clearLocalData()
+
+            assertFalse(font.exists())
         }
 
     @Test fun `with no books downloaded clearing is a no-op`() =

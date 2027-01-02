@@ -101,6 +101,8 @@ object DetailTags {
     fun read(itemId: Long) = "detail-read-$itemId"
 
     fun format(itemId: Long) = "detail-format-$itemId"
+
+    fun look(itemId: Long) = "detail-look-$itemId"
 }
 
 /** The detail of a work. [onBack] is null in the tablet's detail pane, which has no back button. */
@@ -114,6 +116,8 @@ fun WorkDetailScreen(
     onListen: (itemId: Long) -> Unit = {},
     /** Opens a comic or an ebook in its reader; null hides the Read buttons. */
     onRead: ((WorkItem) -> Unit)? = null,
+    /** "Just look" in the menu of the Read button; null: not offered. */
+    onLook: ((WorkItem) -> Unit)? = null,
     onOpenSeries: (seriesId: Long) -> Unit = {},
     /** Status, rating, review, hide, folders and downloads (ADR 0014/0015); null hides them. */
     personalActions: WorkPersonalActions? = null,
@@ -243,6 +247,7 @@ fun WorkDetailScreen(
                                     actions = personalActions,
                                     onListen = onListen,
                                     onRead = onRead,
+                                    onLook = onLook,
                                     openDialog = dialog,
                                     admin = onOpenInBrowser != null,
                                     onOpenFolder = onOpenFolder,

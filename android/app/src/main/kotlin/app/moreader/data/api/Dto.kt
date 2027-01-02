@@ -31,6 +31,10 @@ data class FeaturesDto(
     @SerialName("library_entries") val libraryEntries: Boolean = false,
     /** Shelves and one filter (ADR 0036). */
     val shelves: Boolean = false,
+    /** The list of looked-up words (ADR 0039). */
+    val words: Boolean = false,
+    /** Fonts of one's own (ADR 0039). */
+    val fonts: Boolean = false,
 )
 
 @Serializable

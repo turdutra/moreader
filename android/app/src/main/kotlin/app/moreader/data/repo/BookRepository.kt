@@ -100,6 +100,9 @@ class BookRepository(
 
     private fun key(itemId: Long) = "${booksDir.path}/$itemId"
 
+    /** This book's name on this phone, for settings that are kept with it: the server's folder and the item. */
+    fun bookKey(itemId: Long): String = "${booksDir.name}/$itemId"
+
     /**
      * The local copy of the item's book, downloading or refreshing it first. [onProgress] reports
      * bytes (total is -1 when the server did not say). @throws IOException @throws ApiException

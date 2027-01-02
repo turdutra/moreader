@@ -66,4 +66,23 @@ class ReadiumPrefsTest {
         assertEquals(false, paged.scroll)
         assertEquals(org.readium.r2.navigator.preferences.Fit.CONTAIN, paged.fit)
     }
+
+    @Test fun `justified is hyphenated, and only with the book's own styles off`() {
+        val own = ReaderPrefs(justified = true, publisherStyles = false).toEpubPreferences(false)
+        assertEquals(org.readium.r2.navigator.preferences.TextAlign.JUSTIFY, own.textAlign)
+        assertEquals(true, own.hyphens)
+        val books = ReaderPrefs(justified = true, publisherStyles = true).toEpubPreferences(false)
+        assertNull(books.textAlign)
+        assertNull(books.hyphens)
+    }
+
+    @Test fun `a font of one's own is used while it is on the phone`() {
+        val prefs = ReaderPrefs(font = ReaderFont.Serif, ownFont = "abc")
+        val here = listOf(
+            app.moreader.feature.reader
+                .OwnFont("abc", "Mine", java.io.File("/x/abc.ttf")),
+        )
+        assertEquals(FontFamily("moreader-own-abc"), prefs.toEpubPreferences(false, here).fontFamily)
+        assertEquals(FontFamily.SERIF, prefs.toEpubPreferences(false).fontFamily)
+    }
 }

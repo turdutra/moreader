@@ -56,10 +56,30 @@ data class ReaderPrefs(
     val flow: ReadingFlow = ReadingFlow.Paginated,
     /** Keep the book's own styles (fonts, spacing). Off lets line height and the font apply fully. */
     val publisherStyles: Boolean = true,
+    /** Justified text, hyphenated by the book's language. In EPUB only with the book's own styles off. */
+    val justified: Boolean = false,
+    /** A font of the user's own (its id on the server), used instead of [font] while it is on this phone. */
+    val ownFont: String? = null,
+    /** Volume keys turn pages. Off by default: they are not ours to take. */
+    val volumeKeys: Boolean = false,
     val keepScreenOn: Boolean = false,
     /** "12 min left", from this phone's reading pace (ADR 0039). One switch for all readers. */
     val showTimeLeft: Boolean = true,
 ) {
+    /** These settings with the typography of [other]: what "Only for this book" keeps with a book. */
+    fun withTypography(other: ReaderPrefs): ReaderPrefs =
+        copy(
+            theme = other.theme,
+            fontPercent = other.fontPercent,
+            font = other.font,
+            ownFont = other.ownFont,
+            lineHeight = other.lineHeight,
+            margins = other.margins,
+            flow = other.flow,
+            publisherStyles = other.publisherStyles,
+            justified = other.justified,
+        )
+
     /** The values clamped to what the readers support, snapped to the steps of the sliders. */
     fun normalized(): ReaderPrefs =
         copy(

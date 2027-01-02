@@ -40,6 +40,8 @@ enum class OutboxGroup {
                 "bookmark_" to Marks,
                 "annotation_" to Marks,
                 "clipping_" to Clippings,
+                // The words that were looked up: a small thing beside the books, like a setting.
+                "word_" to Settings,
             )
     }
 }

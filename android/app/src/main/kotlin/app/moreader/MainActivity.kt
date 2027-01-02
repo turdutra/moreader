@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.moreader.data.net.InviteLink
 import app.moreader.data.phone.contentSources
+import app.moreader.feature.reader.ReaderKeys
 import app.moreader.feature.reader.SafeFragmentFactory
 import app.moreader.i18n.AppLocales
 import app.moreader.marks.mark
@@ -68,6 +70,9 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    /** The ebook reader's volume keys come here first: the page in a web view would not pass them on. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = ReaderKeys.handle(event) || super.dispatchKeyEvent(event)
 
     override fun onStart() {
         super.onStart()

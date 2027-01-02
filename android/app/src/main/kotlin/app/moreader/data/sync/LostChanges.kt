@@ -134,6 +134,15 @@ class LostChanges(
                 val chunk = runCatching { ApiJson.decodeFromString(ListeningPayload.serializer(), row.payloadJson) }.getOrNull()
                 if (chunk == null || chunk.itemId <= known.knownItem) continue
                 listening += chunk
+            } else if (row.kind == OutboxKinds.WORD_CREATE) {
+                // It stays and goes out. An item id the restored server does not know may be another book's by now:
+                // the word is sent without its book.
+                val word = runCatching { ApiJson.decodeFromString(WordCreateOp.serializer(), row.payloadJson) }.getOrNull()
+                if (word?.itemId != null && word.itemId > known.knownItem) {
+                    val bare = ApiJson.encodeToString(WordCreateOp.serializer(), word.copy(itemId = null, locator = null))
+                    db.outbox().updatePayload(row.id, bare)
+                }
+                continue
             } else if (row.kind == OutboxKinds.PROGRESS_PUT) {
                 // It may wait for the user, who was asked about another device's place: that goes on.
                 val item = row.dedupeKey?.removePrefix("progress:")?.toLongOrNull() ?: continue

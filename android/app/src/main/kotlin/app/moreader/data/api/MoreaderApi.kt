@@ -19,8 +19,10 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.File
@@ -566,6 +568,80 @@ class MoreaderApi(
 
     /** The account's settings (ADR 0025). */
     suspend fun settings(): AccountSettingsDto = get(Endpoints.getMySettings, AccountSettingsDto.serializer())
+
+    // ---- words and fonts (ADR 0039) ----
+
+    suspend fun words(
+        q: String?,
+        known: Boolean?,
+        limit: Int,
+        offset: Int,
+    ): WordPageDto {
+        val query =
+            buildMap {
+                if (!q.isNullOrBlank()) put("q", q)
+                if (known != null) put("known", known.toString())
+                put("limit", limit.toString())
+                put("offset", offset.toString())
+            }
+        return get(Endpoints.listMyWords, WordPageDto.serializer(), query = query)
+    }
+
+    suspend fun createWord(body: CreateWordRequestDto): WordDto =
+        send(Endpoints.createMyWord, WordDto.serializer(), body = json.encodeToString(CreateWordRequestDto.serializer(), body))
+
+    suspend fun updateWord(
+        id: String,
+        known: Boolean,
+    ) = sendNoContent(
+        Endpoints.updateMyWord,
+        pathArgs = idArg(id),
+        body = json.encodeToString(UpdateWordRequestDto.serializer(), UpdateWordRequestDto(known)),
+    )
+
+    suspend fun deleteWord(id: String) = sendNoContent(Endpoints.deleteMyWord, pathArgs = idArg(id))
+
+    /** [format] is `csv` or `anki`. */
+    suspend fun exportWords(
+        format: String,
+        destination: File,
+    ) {
+        val path = resolveOnBase(baseUrl, Endpoints.exportMyWords.path, mapOf("format" to format))
+        downloadUrl(path, destination, null, MAX_EXPORT_BYTES) { _, _ -> }
+    }
+
+    suspend fun fonts(): List<FontDto> = get(Endpoints.listMyFonts, ListSerializer(FontDto.serializer()))
+
+    /** A multipart upload of [file] as the field `file`, under [name]. */
+    suspend fun uploadFont(
+        file: File,
+        name: String,
+    ): FontDto {
+        val body =
+            MultipartBody
+                .Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("file", name, file.asRequestBody("application/octet-stream".toMediaType()))
+                .build()
+        val request =
+            Request
+                .Builder()
+                .url(resolveOnBase(baseUrl, Endpoints.uploadMyFont.path))
+                .header("Accept", "application/json")
+                .post(body)
+                .build()
+        return execute(request, client.forTransfers()) { decode(it, FontDto.serializer()) }
+    }
+
+    suspend fun deleteFont(id: String) = sendNoContent(Endpoints.deleteMyFont, pathArgs = idArg(id))
+
+    suspend fun downloadFont(
+        id: String,
+        destination: File,
+        maxBytes: Long,
+    ) {
+        download(Endpoints.getMyFontFile.path.replace("{id}", id), destination, null, maxBytes) { _, _ -> }
+    }
 
     // ---- the user's own data (what the outbox sends) ----
 

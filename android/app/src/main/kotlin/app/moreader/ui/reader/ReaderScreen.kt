@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.reader.BookReader
+import app.moreader.feature.reader.OwnFonts
 import app.moreader.feature.reader.ReaderBook
 import app.moreader.feature.reader.SelectionLookup
 import app.moreader.feature.reader.marks.ReaderClips
@@ -46,11 +47,14 @@ fun ReaderScreen(
     clips: ReaderClips? = null,
     /** The locator of the clipping the book was opened at: marked for a moment. */
     spot: JsonObject? = null,
+    ownFonts: OwnFonts? = null,
 ) {
     val load by viewModel.load.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val newer by viewModel.newer.collectAsStateWithLifecycle()
     val returnTo by viewModel.returnTo.collectAsStateWithLifecycle()
+    val looking by viewModel.looking.collectAsStateWithLifecycle()
+    val onlyThisBook by viewModel.onlyThisBook.collectAsStateWithLifecycle()
     when (val state = load) {
         is ReaderLoad.Loading -> {
             Column(
@@ -103,6 +107,10 @@ fun ReaderScreen(
                 readAloud = readAloud,
                 clips = clips,
                 spot = spot,
+                ownFonts = ownFonts,
+                onlyThisBook = onlyThisBook,
+                onOnlyThisBook = viewModel::setOnlyThisBook,
+                onKeepPlace = if (looking) viewModel::keepPlace else null,
                 onPage = viewModel::onPage,
                 timeLeft = timeLeftText(left),
             )

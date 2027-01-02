@@ -39,6 +39,8 @@ import app.moreader.feature.reader.ReaderError
 import app.moreader.feature.reader.ReaderSession
 import app.moreader.feature.reader.Screen
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.picture.TappedPicture
+import app.moreader.feature.reader.picture.isWorthEnlarging
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReadingFlow
 import app.moreader.feature.reader.tapAction
@@ -61,17 +63,21 @@ import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
+import org.readium.r2.navigator.input.TargetElement
 import org.readium.r2.navigator.pdf.PdfNavigatorFactory
 import org.readium.r2.navigator.preferences.Configurable
+import org.readium.r2.navigator.preferences.FontFamily
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.DelicateReadiumApi
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.indexOfFirstWithHref
+import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.locateProgression
 import org.readium.r2.shared.publication.services.positionsByReadingOrder
 import org.readium.r2.shared.util.AbsoluteUrl
+import org.readium.r2.shared.util.Url
 import kotlin.math.roundToInt
 
 internal tailrec fun Context.findFragmentActivity(): FragmentActivity? =
@@ -101,6 +107,8 @@ internal fun ReadiumReaderHost(
     modifier: Modifier = Modifier,
     /** A chapter is on its page: the one that is read, or one beside it. */
     onPageLoaded: () -> Unit = {},
+    /** A picture of the book was tapped (EPUB). */
+    onPicture: (TappedPicture) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -113,6 +121,7 @@ internal fun ReadiumReaderHost(
     val latestDark by rememberUpdatedState(systemDark)
     val latestOnPosition by rememberUpdatedState(onPosition)
     val latestPageLoaded by rememberUpdatedState(onPageLoaded)
+    val latestPicture by rememberUpdatedState(onPicture)
     val scope = rememberCoroutineScope()
     val containerId = remember { View.generateViewId() }
     val build = remember { session.build }
@@ -137,8 +146,20 @@ internal fun ReadiumReaderHost(
                 try {
                     timed({ "book.mount" }) {
                         when (book.format) {
-                            BookFormat.Pdf -> pdfMount(book, ready.locator, latestPrefs, session)
-                            else -> epubMount(book, ready.locator, latestPrefs, latestDark, session) { latestPageLoaded() }
+                            BookFormat.Pdf -> {
+                                pdfMount(book, ready.locator, latestPrefs, session)
+                            }
+
+                            else -> {
+                                epubMount(
+                                    book,
+                                    ready.locator,
+                                    latestPrefs,
+                                    latestDark,
+                                    session,
+                                    onPicture = { latestPicture(it) },
+                                ) { latestPageLoaded() }
+                            }
                         }
                     }
                 } catch (e: IllegalArgumentException) {
@@ -224,6 +245,7 @@ private fun epubMount(
     prefs: ReaderPrefs,
     systemDark: Boolean,
     session: ReaderSession,
+    onPicture: (TappedPicture) -> Unit,
     onPageLoaded: () -> Unit,
 ): Mount {
     val factory = EpubNavigatorFactory(book.publication)
@@ -254,7 +276,7 @@ private fun epubMount(
     val fragmentFactory =
         factory.createFragmentFactory(
             initialLocator = locator,
-            initialPreferences = prefs.toEpubPreferences(systemDark),
+            initialPreferences = prefs.toEpubPreferences(systemDark, book.ownFonts),
             listener = listener,
             paginationListener =
                 object : EpubNavigatorFragment.PaginationListener {
@@ -264,7 +286,14 @@ private fun epubMount(
                     }
                 },
             // Our own panel instead of Android's copy/share toolbar.
-            configuration = EpubNavigatorFragment.Configuration { selectionActionModeCallback = selection },
+            configuration =
+                EpubNavigatorFragment.Configuration {
+                    selectionActionModeCallback = selection
+                    for (font in book.ownFonts) {
+                        val url = Url("https://readium_package/$FONT_FOLDER${font.path}") ?: continue
+                        addFontFamilyDeclaration(FontFamily(font.family)) { addFontFace { addSource(url) } }
+                    }
+                },
         )
     val fragment = fragmentFactory.instantiate(EpubNavigatorFragment::class.java.classLoader!!, EpubNavigatorFragment::class.java.name)
     val navigator = fragment as EpubNavigatorFragment
@@ -277,7 +306,17 @@ private fun epubMount(
             systemDark: () -> Boolean,
             onPosition: (BookPosition) -> Unit,
         ) {
-            wire(navigator, navigator, book, session, scope, fragment, onPosition) {
+            val picture = { target: TargetElement ->
+                val density = fragment.resources.displayMetrics.density
+                val worth = isWorthEnlarging(target.rect.width() / density, target.rect.height() / density)
+                val element = target.content
+                val isPicture = element is Content.ImageElement || element is Content.SvgElement
+                if (worth && isPicture) {
+                    scope.launch { epubPicture(book.publication, element)?.let(onPicture) }
+                }
+                worth && isPicture
+            }
+            wire(navigator, navigator, book, session, scope, fragment, onPosition, picture) {
                 // At once, so that it is there before the turn that comes right behind it.
                 scope.launch(start = CoroutineStart.UNDISPATCHED) { navigator.evaluateJavascript(QuickTurns.SCRIPT) }
             }
@@ -305,7 +344,7 @@ private fun epubMount(
             prefs: ReaderPrefs,
             systemDark: Boolean,
         ) {
-            if (fragment.isAdded) navigator.submitPreferences(prefs.toEpubPreferences(systemDark))
+            if (fragment.isAdded) navigator.submitPreferences(prefs.toEpubPreferences(systemDark, book.ownFonts))
         }
     }
 }
@@ -434,6 +473,8 @@ private fun <N> wire(
     scope: CoroutineScope,
     fragment: Fragment,
     onPosition: (BookPosition) -> Unit,
+    /** True: the tapped element is a picture, and it is taken care of. */
+    onElement: (TargetElement) -> Boolean = { false },
     beforeTurn: () -> Unit = {},
 ) where N : OverflowableNavigator {
     val turns = PageTurns(navigator, fragment.requireContext(), beforeTurn)
@@ -480,6 +521,7 @@ private fun <N> wire(
                     session.commands?.clearSelection()
                     return true
                 }
+                if (event.targetElement?.let(onElement) == true) return true
                 val width = navigator.publicationView.width.toFloat()
                 session.handle(tapAction(event.point.x, width, session.rtl))
                 return true

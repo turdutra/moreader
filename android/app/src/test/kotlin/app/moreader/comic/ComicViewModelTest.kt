@@ -84,6 +84,7 @@ class ComicViewModelTest {
         visit: (suspend () -> Int?)? = null,
         beforeStart: () -> Unit = {},
         reading: ReadingTimer? = null,
+        look: Boolean = false,
     ): ComicViewModel {
         fake.json("GET", "/api/v1/items/200", ITEM)
         fake.json("GET", "/api/v1/works/20", work)
@@ -98,8 +99,17 @@ class ComicViewModelTest {
         fake.start()
         val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
         val clock = { 1_700_000_000_000 }
-        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = clock, visit = visit, reading = reading)
-            .also { models += it }
+        return ComicViewModel(
+            api,
+            SeriesRepository(api) {},
+            settings,
+            scope,
+            200,
+            clock = clock,
+            visit = visit,
+            reading = reading,
+            look = look,
+        ).also { models += it }
     }
 
     private lateinit var settings: ComicSettingsStore
@@ -248,6 +258,21 @@ class ComicViewModelTest {
                         """{"id":20,"title":"v2","kinds":["comic"],"missing":false,"item_id":200,"volume_number":2.0}""",
             )
         assertNull(ready(vm).comic.next)
+    }
+
+    @Test fun `just looking saves no page until the place is kept`() {
+        settings = store()
+        val vm = serve(look = true)
+        ready(vm)
+        vm.onPage(50, 180)
+        Thread.sleep(200)
+        assertEquals(0, fake.requests.count { it.method == "PUT" })
+
+        vm.keepPlace()
+
+        val deadline = System.currentTimeMillis() + 10_000
+        while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue(fake.requests.any { it.method == "PUT" })
     }
 
     @Test fun `a visit to a clipping leaves the saved page until another page is turned to`() {

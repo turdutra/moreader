@@ -25,6 +25,7 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
+import app.moreader.feature.reader.prefs.ScopedPrefs
 import app.moreader.feature.reader.readium.EpubAhead
 import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.marks.mark
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -96,7 +98,18 @@ class ReaderViewModel(
     private val reading: ReadingTimer? = null,
     /** Read aloud counts as reading while it speaks. */
     aloud: Flow<ReadAloudState>? = null,
+    /**
+     * "Just look" (ADR 0039): the book opens at the saved place or the beginning and nothing of it is kept, until
+     * [keepPlace] makes it a normal reading.
+     */
+    look: Boolean = false,
 ) : ViewModel() {
+    private val _looking = MutableStateFlow(look)
+    val looking: StateFlow<Boolean> = _looking.asStateFlow()
+
+    /** "Only for this book" (ADR 0039): which settings are this book's is kept on the phone under this name. */
+    private val book = repository.bookKey(itemId)
+
     private val page = MutableStateFlow<ReaderPage?>(null)
     private var speaking = false
 
@@ -127,8 +140,18 @@ class ReaderViewModel(
     /** A position from another device that is further along: the reader asks whether to jump. */
     val newer: StateFlow<NewerPosition?> = _newer.asStateFlow()
 
+    private val scoped =
+        prefsStore.scoped.stateIn(viewModelScope, SharingStarted.Eagerly, ScopedPrefs())
+
     val prefs: StateFlow<ReaderPrefs> =
-        prefsStore.prefs.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderPrefs())
+        scoped.map { it.of(book) }.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderPrefs())
+
+    val onlyThisBook: StateFlow<Boolean> =
+        scoped.map { it.hasOwn(book) }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setOnlyThisBook(own: Boolean) {
+        viewModelScope.launch { prefsStore.setOwn(book, own) }
+    }
 
     /** What the user's own position is, kept for "stay here" after a newer one was offered. */
     private var mine: BookPosition? = null
@@ -160,7 +183,7 @@ class ReaderViewModel(
                     loaded is ReaderLoad.Ready && state.bookKey == loaded.book.file.path && state.speech.playing
                 }.distinctUntilChanged().collect {
                     speaking = it
-                    reading.speaking(viewModelScope, it)
+                    if (!_looking.value) reading.speaking(viewModelScope, it)
                 }
             }
         }
@@ -170,6 +193,7 @@ class ReaderViewModel(
     fun onPage(shown: ReaderPage) {
         page.value = shown
         val timer = reading ?: return
+        if (_looking.value) return
         if (visiting && clock() >= turningUntil) {
             timer.leave()
         } else {
@@ -182,7 +206,7 @@ class ReaderViewModel(
     }
 
     fun readingShown() {
-        reading?.show(viewModelScope)
+        if (!_looking.value) reading?.show(viewModelScope)
     }
 
     fun retry() {
@@ -217,7 +241,7 @@ class ReaderViewModel(
                 val spot = if (visited) null else visit?.invoke()
                 visiting = spot != null
                 val (book, asked) = if (here != null) here to null else fetch(format, spot)
-                val row = timed({ "book.begin" }) { repository.startReading(itemId) }
+                val row = if (_looking.value) null else timed({ "book.begin" }) { repository.startReading(itemId) }
                 val saved =
                     if (here != null || asked == null) repository.localPosition(itemId, book.format) else asked
                 opened = saved
@@ -225,7 +249,7 @@ class ReaderViewModel(
                 mark { "book.ready item=$itemId local=${here != null} bytes=${book.file.length()}" }
                 _load.value = ReaderLoad.Ready(book, spot ?: saved)
                 book.arriving?.let(::watchArrival)
-                watchServer(book, row, saved)
+                if (_looking.value) this@ReaderViewModel.format = book.format else watchServer(book, row, saved)
                 if (here != null) viewModelScope.launch { repository.revalidate(itemId, kind) }
             } catch (e: CancellationException) {
                 throw e
@@ -342,6 +366,7 @@ class ReaderViewModel(
     /** The reader moved: remember it and save it a few seconds after it stops moving. */
     fun onPosition(position: BookPosition) {
         shown = position
+        if (_looking.value) return
         if (visiting) {
             // The jump itself, a rotation, a change of font size: not the user's place.
             if (clock() >= turningUntil) return
@@ -365,7 +390,7 @@ class ReaderViewModel(
 
     /** Read aloud was started: deliberate reading, from what is on screen. */
     fun readHere() {
-        if (!visiting) return
+        if (!visiting || _looking.value) return
         endVisit()
         shown?.let {
             mine = it
@@ -387,6 +412,23 @@ class ReaderViewModel(
 
     /** Where a rebuilt reader opens: where it was, else where the book was opened. */
     fun resumeAt(start: BookPosition?): BookPosition? = shown ?: start
+
+    /** "Keep this place": from here on it is a normal reading, starting where the book is now. */
+    fun keepPlace() {
+        if (!_looking.value) return
+        _looking.value = false
+        val ready = load.value as? ReaderLoad.Ready ?: return
+        viewModelScope.launch {
+            val row = repository.startReading(itemId)
+            shown?.let {
+                mine = it
+                moved = true
+                read = true
+                saver.report(it)
+            }
+            watchServer(ready.book, row, ready.start)
+        }
+    }
 
     /** The screen paused or closed: save now, and tell the server what it was not told yet. */
     fun flush() {
