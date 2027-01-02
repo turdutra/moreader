@@ -15,9 +15,8 @@
 	import AppliedChips from '../../../lib/components/library/AppliedChips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
 	import GearIcon from '../../../lib/components/GearIcon.svelte';
-	import IdentifyDialog from '../../../lib/components/IdentifyDialog.svelte';
+	import Lazy from '../../../lib/components/Lazy.svelte';
 	import Menu from '../../../lib/components/Menu.svelte';
-	import RepeatedPagesDialog from '../../../lib/components/RepeatedPagesDialog.svelte';
 	import SeriesAbout from '../../../lib/components/SeriesAbout.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
 	import { getWork, type WorkDetail } from '../../../lib/api/works';
@@ -293,15 +292,21 @@
 	{#if identified}<p class="alert ok" role="status">{identified}</p>{/if}
 
 	{#if repeated}
-		<RepeatedPagesDialog seriesId={series.id} onclose={() => (repeated = false)} />
+		<Lazy
+			load={() => import('../../../lib/components/RepeatedPagesDialog.svelte')}
+			props={{ seriesId: series.id, onclose: () => (repeated = false) }}
+		/>
 	{/if}
 
 	{#if identifying}
-		<IdentifyDialog
-			work={identifying}
-			admin={session.user?.role === 'admin'}
-			onchanged={changed}
-			onclose={() => (identifying = null)}
+		<Lazy
+			load={() => import('../../../lib/components/IdentifyDialog.svelte')}
+			props={{
+				work: identifying,
+				admin: session.user?.role === 'admin',
+				onchanged: changed,
+				onclose: () => (identifying = null)
+			}}
 		/>
 	{/if}
 

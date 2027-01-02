@@ -52,19 +52,10 @@
 	import { visiting } from '../reader/visit.svelte';
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
-	import DeleteBookDialog from './DeleteBookDialog.svelte';
-	import EditWorkDialog from './EditWorkDialog.svelte';
-	import FileDetailsDialog from './FileDetailsDialog.svelte';
-	import FollowVoiceDialog from './FollowVoiceDialog.svelte';
 	import GearIcon from './GearIcon.svelte';
-	import IdentifyDialog from './IdentifyDialog.svelte';
+	import Lazy from './Lazy.svelte';
 	import Menu from './Menu.svelte';
-	import MergeDialog from './MergeDialog.svelte';
-	import NotesDialog from './NotesDialog.svelte';
-	import ReadingHistoryDialog from './ReadingHistoryDialog.svelte';
 	import ReviewDialog from './ReviewDialog.svelte';
-	import SendToEreaderDialog from './SendToEreaderDialog.svelte';
-	import SplitDialog from './SplitDialog.svelte';
 	import StarRating from './StarRating.svelte';
 	import Stars from './Stars.svelte';
 
@@ -111,6 +102,7 @@
 		| 'follow'
 		| 'delete';
 	let dialog = $state<Dialog | null>(null);
+	const close = () => (dialog = null);
 
 	let review = $state<ReviewInfo | null>(null);
 	let reads = $state<ReadInfo[] | null>(null);
@@ -163,7 +155,10 @@
 		);
 		void loadMine();
 		void loadQuarantined();
-		if (untrack(() => bothFormats && inStepSupported(session.info)))
+		// Without a place in either format there is none to go to.
+		if (
+			untrack(() => bothFormats && items.some((i) => i.progress) && inStepSupported(session.info))
+		)
 			getInStep(untrack(() => work.id)).then(
 				(found) => (map = found),
 				() => {}
@@ -522,46 +517,66 @@
 		}}
 	/>
 {:else if dialog === 'history'}
-	<ReadingHistoryDialog
-		workId={work.id}
-		reads={reads ?? []}
-		onchanged={reloadReads}
-		onclose={() => (dialog = null)}
+	<Lazy
+		load={() => import('./ReadingHistoryDialog.svelte')}
+		props={{ workId: work.id, reads: reads ?? [], onchanged: reloadReads, onclose: close }}
 	/>
 {:else if dialog === 'follow'}
-	<FollowVoiceDialog workId={work.id} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./FollowVoiceDialog.svelte')}
+		props={{ workId: work.id, onclose: close }}
+	/>
 {:else if dialog === 'send'}
-	<SendToEreaderDialog files={sendable} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./SendToEreaderDialog.svelte')}
+		props={{ files: sendable, onclose: close }}
+	/>
 {:else if dialog === 'notes'}
-	<NotesDialog workId={work.id} {items} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./NotesDialog.svelte')}
+		props={{ workId: work.id, items, onclose: close }}
+	/>
 {:else if dialog === 'details'}
-	<FileDetailsDialog {work} {items} {admin} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./FileDetailsDialog.svelte')}
+		props={{ work, items, admin, onclose: close }}
+	/>
 {:else if dialog === 'identify' && work.can_identify}
-	<IdentifyDialog {work} {admin} onchanged={changed} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./IdentifyDialog.svelte')}
+		props={{ work, admin, onchanged: changed, onclose: close }}
+	/>
 {:else if dialog === 'edit' && admin}
-	<EditWorkDialog
-		{work}
-		comic={items.some((i) => i.item.kind === 'comic')}
-		onchanged={changed}
-		onclose={() => (dialog = null)}
+	<Lazy
+		load={() => import('./EditWorkDialog.svelte')}
+		props={{
+			work,
+			comic: items.some((i) => i.item.kind === 'comic'),
+			onchanged: changed,
+			onclose: close
+		}}
 	/>
 {:else if dialog === 'split' && admin}
-	<SplitDialog
-		{items}
-		onsplit={async (workId) => {
-			await changed();
-			note = { text: t('web.book.movedOwn'), workId };
+	<Lazy
+		load={() => import('./SplitDialog.svelte')}
+		props={{
+			items,
+			onsplit: async (workId: number) => {
+				await changed();
+				note = { text: t('web.book.movedOwn'), workId };
+			},
+			onclose: close
 		}}
-		onclose={() => (dialog = null)}
 	/>
 {:else if dialog === 'merge' && admin}
-	<MergeDialog {work} onmerged={merged} onclose={() => (dialog = null)} />
+	<Lazy
+		load={() => import('./MergeDialog.svelte')}
+		props={{ work, onmerged: merged, onclose: close }}
+	/>
 {:else if dialog === 'delete' && admin}
-	<DeleteBookDialog
-		title={work.title}
-		{items}
-		ondeleted={deleted}
-		onclose={() => (dialog = null)}
+	<Lazy
+		load={() => import('./DeleteBookDialog.svelte')}
+		props={{ title: work.title, items, ondeleted: deleted, onclose: close }}
 	/>
 {/if}
 

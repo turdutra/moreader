@@ -20,6 +20,7 @@ import { normalizePreference, type ThemePreference } from './theme';
 export const account = $state<{ settings: AccountSettings | null }>({ settings: null });
 
 const PENDING_KEY = 'moreader.account.pending';
+const SIGNED_IN_KEY = 'moreader.account.signedIn';
 const ORIGINALS_KEY = 'moreader.welcome.before';
 
 /** The browser's own choices as they were before the first-login setup previewed others. */
@@ -69,22 +70,49 @@ function keepLibraryDefaults(s: AccountSettings): void {
 }
 
 /** Put what the account chose on this browser. A value never chosen leaves the browser's own. */
-export function applyAccountSettings(s: AccountSettings): void {
-	if (s.ui_language) setLanguage(isLocale(s.ui_language) ? s.ui_language : null);
+export async function applyAccountSettings(s: AccountSettings): Promise<void> {
+	const language = s.ui_language && setLanguage(isLocale(s.ui_language) ? s.ui_language : null);
 	if (s.appearance) setThemePreference(s.appearance);
 	if (s.translation_target) saveTargetLanguage(safeStorage(), s.translation_target);
+	await language;
 }
 
-/** Fetch and apply the settings of user `id`. Never fails: without them the app just goes on. */
-export async function loadAccountSettings(id: number): Promise<void> {
+function rememberSignedIn(yes: boolean): void {
+	try {
+		if (yes) safeStorage()?.setItem(SIGNED_IN_KEY, '1');
+		else safeStorage()?.removeItem(SIGNED_IN_KEY);
+	} catch {
+		// Private mode: the settings are asked for after the user, that is all.
+	}
+}
+
+/**
+ * Ask for the settings before it is known who is signed in, when somebody was the last time: one
+ * trip to the server less before the first page. Null when nobody was, or when they did not come.
+ */
+export async function settingsAhead(): Promise<AccountSettings | null> {
+	if (safeStorage()?.getItem(SIGNED_IN_KEY) !== '1') return null;
+	return getSettings().catch(() => null);
+}
+
+/**
+ * Fetch and apply the settings of user `id`, unless they were fetched `ahead`. Never fails: without
+ * them the app just goes on.
+ */
+export async function loadAccountSettings(
+	id: number,
+	ahead: Promise<AccountSettings | null> | null = null
+): Promise<void> {
 	userId = id;
+	rememberSignedIn(true);
 	try {
 		const pending = loadPending(id);
 		if (pending) await send(id, pending);
-		const settings = await getSettings();
+		// What was sent just now is not in an answer from before it.
+		const settings = (!pending && (await ahead)) || (await getSettings());
 		// What could still not be sent is newer than what the server has.
 		account.settings = { ...settings, ...loadPending(id) } as AccountSettings;
-		applyAccountSettings(account.settings);
+		await applyAccountSettings(account.settings);
 		keepLibraryDefaults(account.settings);
 	} catch {
 		account.settings = null;
@@ -92,6 +120,7 @@ export async function loadAccountSettings(id: number): Promise<void> {
 }
 
 export function resetAccountSettings(): void {
+	rememberSignedIn(false);
 	userId = null;
 	originals = null;
 	account.settings = null;

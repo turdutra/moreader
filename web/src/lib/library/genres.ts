@@ -1,6 +1,5 @@
 // The names of the genres (ADR 0026): the server sends slugs, the catalog has their names.
-import { hasMessage, t } from '../i18n/index.svelte';
-import { en } from '../i18n/messages';
+import { hasMessage, messageKeys, t } from '../i18n/index.svelte';
 
 export function genreName(slug: string): string {
 	const key = `genre.${slug}`;
@@ -13,7 +12,7 @@ export const MAX_GENRES = 5;
 
 /** Every genre there is, by the names in the catalog. */
 export function allGenres(): string[] {
-	return Object.keys(en)
+	return messageKeys()
 		.filter((key) => key.startsWith('genre.'))
 		.map((key) => key.slice('genre.'.length));
 }

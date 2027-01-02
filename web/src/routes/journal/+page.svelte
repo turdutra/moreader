@@ -34,7 +34,7 @@
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import BookRow from '../../lib/components/BookRow.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
-	import ImportDialog from '../../lib/components/journal/ImportDialog.svelte';
+	import Lazy from '../../lib/components/Lazy.svelte';
 	import Menu from '../../lib/components/Menu.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
@@ -623,11 +623,14 @@
 </form>
 
 {#if importing}
-	<ImportDialog
-		onclose={() => (importing = false)}
-		onchanged={() => {
-			version += 1;
-			void load(null);
+	<Lazy
+		load={() => import('../../lib/components/journal/ImportDialog.svelte')}
+		props={{
+			onclose: () => (importing = false),
+			onchanged: () => {
+				version += 1;
+				void load(null);
+			}
 		}}
 	/>
 {/if}

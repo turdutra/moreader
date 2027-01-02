@@ -25,10 +25,10 @@
 		type RestoreTarget
 	} from '../reader/locator';
 	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
-	import { loadOther } from '../inStep/load';
+	import { loadMap, otherProgress } from '../inStep/load';
 	import { decline, declined, readingOffer, type ReadingOffer } from '../inStep/offer';
 	import { followsVoice, getSentences } from '../api/follow';
-	import { getInStep, inStepSupported, type InStep } from '../api/inStep';
+	import type { InStep } from '../api/inStep';
 	import { chapterOf, placeAt } from '../inStep/map';
 	import { Follower, type FollowView } from '../follow/follower';
 	import { openAudio, pause, player, seek } from '../player/player.svelte';
@@ -87,6 +87,8 @@
 		/** For the annotation export, and the book's language when the file does not say. */
 		workId: number;
 		workLanguage?: string | null;
+		/** The book is an audiobook too: where the two go together is asked for. */
+		withAudio?: boolean;
 		/** Opened from a clipping: go there instead of the saved position. */
 		spot?: Spot | null;
 		/** "Just look" (ADR 0039): nothing is kept until "Keep this place". */
@@ -104,6 +106,7 @@
 		fileHint,
 		workId,
 		workLanguage = null,
+		withAudio = true,
 		spot = null,
 		look = false,
 		fromListening = false
@@ -469,10 +472,8 @@
 	}
 
 	/** Opened while this book's audiobook plays: follow at once. */
-	async function loadVoice() {
-		if (!followsVoice(session.info) || !inStepSupported(session.info)) return;
-		const map = await getInStep(workId, itemId).catch(() => null);
-		if (closed || !map || map.level !== 2 || map.ebook_item_id !== itemId) return;
+	function useVoice(map: InStep) {
+		if (!followsVoice(session.info) || map.level !== 2) return;
 		voiceMap = map;
 		const audio = map.audio_item_id;
 		if (player.itemId === audio && player.playing && !visiting(audio) && !visiting(itemId)) {
@@ -540,6 +541,15 @@
 	let fonts = $state.raw<Font[] | null>(null);
 	let fontError = $state<string | null>(null);
 	let fontBusy = $state(false);
+
+	// The list is for the settings only: the chosen font is loaded by its address.
+	$effect(() => {
+		if (!withFonts || panel !== 'settings' || untrack(() => fonts)) return;
+		listFonts().then(
+			(list) => (fonts = list),
+			() => {}
+		);
+	});
 
 	async function changeFonts(change: () => Promise<void>) {
 		if (fontBusy) return;
@@ -700,20 +710,29 @@
 	}
 
 	/** `asked`: "Read from where you stopped listening" was chosen, so nobody is asked again. */
-	async function offerInStep(asked: boolean) {
-		const other = await loadOther(workId, itemId);
+	async function offerInStep(map: InStep, asked: boolean) {
+		const audio = await otherProgress(map, itemId);
 		// A page turned while this was on its way: the reader is reading.
-		if (!other || other.map.ebook_item_id !== itemId || turned || visiting(itemId)) return;
+		if (audio === undefined || turned || visiting(itemId)) return;
 		const now = here && here.progression !== null ? here : null;
 		const offer = readingOffer(
-			other.map,
+			map,
 			now && { href: now.href, progression: now.progression ?? 0 },
 			initial,
-			other.progress
+			audio
 		);
 		if (!offer) return;
 		if (asked) await goInStep(offer);
 		else if (!declined(itemId, offer)) inStep = offer;
+	}
+
+	/** The book and its audiobook in step: the offer of the other place, and "Listen". */
+	async function openInStep() {
+		if (!withAudio) return;
+		const map = await loadMap(workId, itemId);
+		if (closed || !map || map.ebook_item_id !== itemId) return;
+		await offerInStep(map, fromListening);
+		if (!closed) useVoice(map);
 	}
 
 	async function goInStep(offer: ReadingOffer) {
@@ -762,12 +781,6 @@
 			if (closeNote() || tools.close()) return;
 			picture = { ...found, keyboard };
 		});
-		if (withFonts) {
-			listFonts().then(
-				(list) => (fonts = list),
-				() => {}
-			);
-		}
 
 		instance.onTextTap((offset) => {
 			const chapter = voiceChapter();
@@ -798,7 +811,7 @@
 				// Late relocations from the restore itself must not count as reading.
 				setTimeout(() => {
 					tracking = true;
-					if (!spot) void offerInStep(fromListening).then(loadVoice);
+					if (!spot) void openInStep();
 				}, 400);
 			} catch (e) {
 				failure = errorMessage(e);

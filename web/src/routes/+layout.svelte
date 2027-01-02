@@ -5,7 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import ClipToast from '../lib/components/ClipToast.svelte';
-	import MiniPlayer from '../lib/components/MiniPlayer.svelte';
+	import Lazy from '../lib/components/Lazy.svelte';
 	import UserMenu from '../lib/components/UserMenu.svelte';
 	import { t } from '../lib/i18n/index.svelte';
 	import { needsSetup } from '../lib/account.svelte';
@@ -172,7 +172,7 @@
 	</main>
 
 	{#if session.user && player.itemId !== null}
-		<MiniPlayer />
+		<Lazy load={() => import('../lib/components/MiniPlayer.svelte')} props={{}} />
 	{/if}
 	{#if session.user}<ClipToast />{/if}
 {/if}

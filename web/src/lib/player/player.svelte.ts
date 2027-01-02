@@ -28,7 +28,7 @@ import {
 	startVisit,
 	visiting
 } from '../reader/visit.svelte';
-import { loadOther } from '../inStep/load';
+import { loadMap, otherProgress } from '../inStep/load';
 import { decline, declined, listeningOffer, type Offer } from '../inStep/offer';
 import { ListeningTracker, type ListeningChunk } from './listening';
 import {
@@ -305,10 +305,11 @@ async function offerReading(
 	token: number
 ): Promise<void> {
 	if (player.workId === null) return;
-	const other = await loadOther(player.workId, itemId);
-	if (token !== openToken || !other || other.map.audio_item_id !== itemId) return;
-	if (visiting(itemId)) return;
-	const offer = listeningOffer(other.map, here, other.progress, saved);
+	const map = await loadMap(player.workId, itemId);
+	if (token !== openToken || !map || map.audio_item_id !== itemId) return;
+	const ebook = await otherProgress(map, itemId);
+	if (token !== openToken || ebook === undefined || visiting(itemId)) return;
+	const offer = listeningOffer(map, here, ebook, saved);
 	player.inStep = offer && !declined(itemId, offer) ? offer : null;
 }
 

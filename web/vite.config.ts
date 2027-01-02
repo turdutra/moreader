@@ -40,6 +40,21 @@ export default defineConfig({
 			}
 		})
 	],
+	environments: {
+		client: {
+			build: {
+				rolldownOptions: {
+					output: {
+						codeSplitting: {
+							// What nearly every page needs comes as one file instead of some forty small ones,
+							// which a browser asks for six at a time over HTTP/1.1.
+							groups: [{ name: 'app', minShareCount: 8, priority: -1 }]
+						}
+					}
+				}
+			}
+		}
+	},
 	server: {
 		proxy: {
 			'/api': server,

@@ -1,11 +1,7 @@
 <script lang="ts" module>
-	import type { ComicPage as Listed } from '../api/comics';
 	import { PreloadCache } from '../reader/comic';
-	import { NextVolume as Ahead } from '../reader/pageView';
 
-	/** The next volume's page list, got while this one is ending, and its first images. */
-	const nextVolume = new Ahead<Listed[]>();
-	// Kept outside the component, which is gone when "Next" is followed: an image nothing refers to
+	// The first images of the next volume, got while this one is ending. Kept outside the component, which is gone when "Next" is followed: an image nothing refers to
 	// can be dropped, and its download with it.
 	const nextImages = new PreloadCache<HTMLImageElement>(2, (url) => {
 		const image = new Image();
@@ -105,6 +101,7 @@
 		type PageLook
 	} from '../reader/pageView';
 	import { actionForTap } from '../reader/pageActions';
+	import { openPages, preparePages } from '../reader/pageList';
 	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
 	import { createReadingTimer } from '../reading/timer';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
@@ -125,6 +122,8 @@
 		backHref: string;
 		initial: ProgressInfo | null;
 		workId: number;
+		/** The pages, when they were asked for before the reader was there. */
+		listing?: Promise<ComicPage[]> | null;
 		seriesId?: number | null;
 		/** What the work says (`reading_direction`); the reader can override it. */
 		direction?: ReadingDirection | null;
@@ -144,6 +143,7 @@
 		backHref,
 		initial,
 		workId,
+		listing = null,
 		seriesId = null,
 		direction: workDirection = null,
 		next = null,
@@ -498,7 +498,7 @@
 
 	async function prepareNext(id: number) {
 		const may = mayFetchAhead(typeof navigator === 'undefined' ? undefined : navigator);
-		const list = await nextVolume.prepare(id, may, () => getPages(id));
+		const list = await preparePages(id, may);
 		if (!list) return;
 		for (const page of unhidden(list)
 			.slice(0, 2)
@@ -570,6 +570,8 @@
 	$effect(() => {
 		if (phase !== 'ready' || mode === 'webtoon' || stageW === 0) return;
 		const width = imgWidth;
+		// First what is on screen: six heavy pages at once would share the line with it.
+		if (shown.some((i) => !natural[i] && !failedPages[i])) return;
 		for (const p of preloadPages(spreads, cur)) {
 			const page = pages[p];
 			if (!page) continue;
@@ -886,7 +888,7 @@
 		}
 		void (async () => {
 			try {
-				const list = nextVolume.take(itemId) ?? (await getPages(itemId));
+				const list = await (listing ?? openPages(itemId));
 				if (!current) return;
 				if (list.length === 0) throw new Error(t('web.comic.noPages'));
 				pages = list;

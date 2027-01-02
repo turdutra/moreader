@@ -12,7 +12,7 @@ import {
 } from './api/auth';
 import { setUnauthorizedHandler } from './api/client';
 import { redeemInvite } from './api/invites';
-import { loadAccountSettings, resetAccountSettings } from './account.svelte';
+import { loadAccountSettings, resetAccountSettings, settingsAhead } from './account.svelte';
 import { getServerInfo, type ServerInfo } from './api/info';
 import { errorMessage } from './format';
 
@@ -34,9 +34,11 @@ export async function loadSession(): Promise<void> {
 	session.phase = 'loading';
 	session.error = null;
 	try {
+		const ahead = settingsAhead();
 		const [info, user] = await Promise.all([getServerInfo(), getMe()]);
 		// Before anything is drawn: the account's language and theme, and whether it is new.
-		if (user) await loadAccountSettings(user.id);
+		if (user) await loadAccountSettings(user.id, ahead);
+		else resetAccountSettings();
 		session.info = info;
 		session.user = user;
 		session.phase = 'ready';
