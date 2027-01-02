@@ -14,9 +14,9 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 | 5 Audiobook matching, chapters, watching folders | building |
 | 6 Import from Goodreads and StoryGraph | building |
 | 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | |
-| 8 Comic readers: margins, wide pages, colours, tall pages, next volume | #85 |
+| 8 Comic readers: margins, wide pages, colours, tall pages, next volume | merged (#85; decoding times and seams of tall pages, and borders of real scans, not seen on a phone) |
 | 9 PDF in the app (androidx.pdf), on by default (the owner, 2027-01-02) | building |
-| 10 Voices from one's own speech server | |
+| 10 Voices from one's own speech server | building |
 | 11 Ebook and audiobook in step (ADR 0040) | |
 | 12 Finding duplicates (the owner, later the same day) | building |
 | 13 Repeated pages in comics (the same) | |
