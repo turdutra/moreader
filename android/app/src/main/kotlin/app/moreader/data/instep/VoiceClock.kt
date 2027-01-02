@@ -1,25 +1,34 @@
 package app.moreader.data.instep
 
-/** The player's answer is never older than this while it plays: further behind, the listener has moved back. */
+import kotlin.math.abs
+
+/** The player's answer is never older than this while it plays: further off, the listener has moved. */
 private const val OLDEST_S = 0.5
 
-/** What the line gives up in a second, far more than two clocks differ: an answer that was fresh is not believed for ever. */
-private const val LET_GO = 0.001
+/** How long an answer counts: among those of so many milliseconds is one given just after the player woke. */
+private const val COUNTS_MS = 5_000L
 
 /**
  * Where the voice is at this moment. A player of sound alone sleeps between two fillings of its buffer, to spare the
  * battery, and says where it was when it last woke: up to a quarter of a second ago (Media3 1.11). A mark that goes by
  * that is late by as much.
  *
- * The answers are old or exact, never ahead. So of the lines through them, each rising with the speed of the voice, the
- * highest is the one of the freshest answer, and the voice is on it.
+ * While it plays the answers are old or exact, not ahead. So of the lines through the last of them, each rising with the
+ * speed of the voice, the highest is the one of the freshest answer, and the voice is on it. Only the first answer is
+ * ahead: it is given before any sound has come out, and counts for nothing until there is another.
  */
 class VoiceClock(
     private val nowMs: () -> Long,
 ) {
-    private var line: Double? = null
+    private class Line(
+        val readMs: Long,
+        /** Where the voice would have been at the clock's zero. */
+        val from: Double,
+    )
+
+    private val lines = ArrayDeque<Line>()
+    private var first: Double? = null
     private var speed = 0f
-    private var readAt = 0.0
 
     /** [said]: the seconds the player gives now. */
     fun at(
@@ -27,17 +36,29 @@ class VoiceClock(
         playing: Boolean,
         speed: Float,
     ): Double {
-        if (!playing) {
-            line = null
-            return said
+        if (!playing) return anew(null, said)
+        val now = nowMs()
+        val sinceZero = now / 1000.0 * speed
+        while (lines.isNotEmpty() && now - lines.first().readMs > COUNTS_MS) lines.removeFirst()
+        val moved = lines.isNotEmpty() && abs(lines.maxOf { it.from } + sinceZero - said) > OLDEST_S * speed
+        if (moved || speed != this.speed) {
+            this.speed = speed
+            return anew(said, said)
         }
-        val now = nowMs() / 1000.0
-        val fresh = said - now * speed
-        val known = line?.takeIf { speed == this.speed }?.let { it - (now - readAt) * LET_GO }
-        val best = if (known == null || fresh > known || known - fresh > OLDEST_S * speed) fresh else known
-        line = best
-        readAt = now
-        this.speed = speed
-        return best + now * speed
+        if (lines.isEmpty()) {
+            val waited = first ?: return anew(said, said)
+            if (said == waited) return said
+        }
+        lines += Line(now, said - sinceZero)
+        return lines.maxOf { it.from } + sinceZero
+    }
+
+    private fun anew(
+        first: Double?,
+        said: Double,
+    ): Double {
+        lines.clear()
+        this.first = first
+        return said
     }
 }

@@ -28,8 +28,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
 
-/** The position is looked at this often, and at the moment the next sentence starts. */
-private const val TICK_MS = 250L
+/**
+ * The position is looked at this often, and at the moment the next sentence starts. Not in step with a player that wakes
+ * every 250 ms: now and then a look must come just after it woke, for [VoiceClock] to know where the voice is.
+ */
+private const val TICK_MS = 230L
 
 /** Rounding may bring us there a little early: it is not asked more often than this. */
 private const val SHORTEST_MS = 10L

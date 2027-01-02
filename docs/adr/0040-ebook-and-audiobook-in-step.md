@@ -288,8 +288,8 @@ convolutions, in `tract`'s own code.
 - For a book with both formats downloaded the whole list is kept in `follow.json` in the ebook download's folder, replaced when the
   map's `made_at` is another, and removed with either download.
 - **Where the voice is** (`VoiceClock`). Media3 sleeps between two fillings of its buffer and says where it was when it last woke, up to a
-  quarter of a second ago; with our own looks four times a second a mark came up to half a second late. Its answers are never ahead, so
-  the voice is on the highest line through them. Waking the player more often would cost the battery for hours of listening.
+  quarter of a second ago; with our own looks four times a second a mark came up to half a second late. While it plays its answers are
+  never ahead, so the voice is on the highest line through those of the last 5 s (not the first after "play": it comes before the sound). Waking the player more often would cost the battery for hours of listening.
 - **No chapter titles for the player** (`NoChapterTitles`). Media3 1.11 reads the title of every chapter out of an M4B before it plays,
   one request each, all over the file: 30 chapters were 30 s from the tap to the sound on a phone over a slow line. It has no setting for
   it. The app hides that track from the player; its chapters come from the server.
