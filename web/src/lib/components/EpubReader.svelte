@@ -130,7 +130,7 @@
 	let panel = $state<'none' | 'toc' | 'settings' | 'notes' | 'search'>('none');
 	// 'auto' follows the app's theme (system or the user's own choice), see lib/theme.svelte.ts.
 	const systemDark = $derived(resolvedTheme() === 'dark');
-	const storage = typeof localStorage === 'undefined' ? null : localStorage;
+	const storage = browserStorage();
 	// The general settings, and this book's own ("Only for this book"), which then wins for type.
 	let general = $state<ReaderSettings>(loadSettings(storage));
 	let own = $state<BookSettings | null>(
@@ -286,9 +286,10 @@
 
 	/** Says whether there was one. */
 	function closeNote(): boolean {
-		const was = note !== null;
+		const was = note;
 		note = null;
-		return was;
+		was?.link.focus();
+		return was !== null;
 	}
 
 	/** On a phone the side panel covers the page: get it out of the way after a jump. */
@@ -425,7 +426,8 @@
 		if (!spoken?.span || !tracking || voiceChapter() !== spoken.chapter) return false;
 		const place = engine?.placeOf(spoken.span.from);
 		if (!place) return false;
-		save(place);
+		// Still there, paused: an old place must not be stamped as new over another device's.
+		if (placeOf(place) !== kept) save(place);
 		return true;
 	}
 
@@ -466,6 +468,8 @@
 			await openAudio(map.audio_item_id, { autoplay: true, from: first.start });
 			if (closed || visiting(itemId) || player.itemId !== map.audio_item_id) return;
 			if (player.status === 'ready') follow(made);
+		} catch (e) {
+			voiceNote = errorMessage(e);
 		} finally {
 			startingVoice = false;
 		}
@@ -603,8 +607,12 @@
 		if (phase === 'ready') untrack(() => engine?.apply(snapshot, dark, faces(snapshot)));
 	});
 
+	/** The place last saved. */
+	let kept: string | number | null = null;
+
 	/** Ignored while visiting a clipping (progressSaver.ts). */
 	function save(r: Relocation) {
+		if (!visiting(itemId)) kept = placeOf(r);
 		saver?.save({
 			locator: positionOf(r),
 			percent: percentOf(r.fraction),
@@ -624,6 +632,7 @@
 		pagesLeft = r.screen ? screensLeft(r.screen, typical) : null;
 		timePage(r, r.turned === true || turning || speaking);
 		if (!tracking || same) return;
+		voiceNote = null;
 		// A swipe or a scroll: the user reads on from where they are.
 		if (r.turned) {
 			turned = true;
@@ -814,6 +823,7 @@
 					if (!spot) void openInStep();
 				}, 400);
 			} catch (e) {
+				if (closed) return;
 				failure = errorMessage(e);
 				phase = 'error';
 			}

@@ -5,6 +5,7 @@
 // Security: book content is untrusted. Scripts must not run, and the page's CSP forbids them (ADR
 // 0009). This module adds a second layer: script resources are refused and every chapter is
 // stripped of <script>, <iframe>, event handlers and `javascript:` URLs before it is shown.
+import { sessionEnded } from '../api/client';
 import { t } from '../i18n/index.svelte';
 import '../../vendor/foliate-js/view.js';
 import { Overlayer } from '../../vendor/foliate-js/overlayer.js';
@@ -12,7 +13,6 @@ import type {
 	FoliateBook,
 	FoliateLocation,
 	FoliateTocItem,
-	FoliateTransformEvent,
 	View
 } from '../../vendor/foliate-js/view.js';
 import { annotationLocator, textOf } from '../annotations/list';
@@ -33,7 +33,7 @@ import {
 import { noteBehind, type BookNote } from './notes';
 import { actionForKey, actionForTap, type PageAction } from './pageActions';
 import type { Box } from './popover';
-import { isMarkupType, sanitizeMarkup, stripActiveContent } from './sanitize';
+import { cleanBook } from './sanitize';
 import {
 	epubCss,
 	marginGap,
@@ -119,6 +119,8 @@ export interface BookLink {
 	rect: Box;
 	/** The footnote or endnote behind it, or null when it leads somewhere else. */
 	note: Promise<BookNote | null>;
+	/** Give the link the focus, after its note was read. */
+	focus(): void;
 }
 
 /** The name and MIME type the downloaded bytes are given (see `bookFileHint`). */
@@ -219,13 +221,23 @@ const isElement = (value: unknown): value is Element =>
 /** Only web links open outside the reader, and never with access to this page. */
 function openExternal(href: string): void {
 	try {
-		const url = new URL(href, 'https://invalid.example');
+		const url = new URL(href);
 		if (url.protocol === 'http:' || url.protocol === 'https:') {
-			window.open(href, '_blank', 'noopener,noreferrer');
+			window.open(url.href, '_blank', 'noopener,noreferrer');
 		}
 	} catch {
-		// not a URL: ignore
+		// not an address, or a place in the book: ignore
 	}
+}
+
+/**
+ * The target of a link that foliate does not see (an SVG's `xlink:href`, an image map): the browser
+ * would load it in the chapter's own frame, where the page's policy leaves an empty one.
+ */
+function strayLink(target: Element | null): string | null {
+	const link = target?.closest?.('a, area');
+	if (!link || (link.localName === 'a' && link.hasAttribute('href'))) return null;
+	return link.getAttribute('href') ?? link.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
 }
 
 export function createEpubEngine(): EpubEngine {
@@ -263,6 +275,8 @@ export function createEpubEngine(): EpubEngine {
 	const pageSpans = new WeakMap<Range, Span>();
 	let textTap: (offset: number) => boolean = () => false;
 	const texts = new WeakMap<Document, ChapterText<Node>>();
+	/** The reader was left: what is still on its way is dropped. */
+	const left = new AbortController();
 
 	const contents = () => view?.renderer?.getContents() ?? [];
 
@@ -606,6 +620,11 @@ export function createEpubEngine(): EpubEngine {
 		doc.addEventListener('click', (e) => {
 			// Links are handled by foliate; a text selection must not turn the page.
 			if ((e.target as Element | null)?.closest?.('a[href]')) return;
+			const stray = strayLink(e.target as Element | null);
+			if (stray !== null) {
+				e.preventDefault();
+				return openExternal(stray);
+			}
 			if (hadSelection || doc.defaultView?.getSelection()?.toString()) return;
 			const [key, range] =
 				contents()
@@ -747,14 +766,19 @@ export function createEpubEngine(): EpubEngine {
 			host = element;
 			let response: Response;
 			try {
-				response = await fetch(url, { credentials: 'include' });
+				response = await fetch(url, { credentials: 'include', signal: left.signal });
 			} catch {
 				throw new Error(t('common.error.cannotReach'));
 			}
+			if (response.status === 401) sessionEnded();
 			if (response.status === 404) throw new Error(t('web.reader.notOnDisk'));
 			if (!response.ok)
 				throw new Error(t('web.reader.serverAnswered', { status: response.status }));
-			const blob = await response.blob();
+			const blob = await response.blob().catch(() => {
+				// The connection broke in the middle of the book.
+				throw new Error(t('common.error.cannotReach'));
+			});
+			left.signal.throwIfAborted();
 			const file = new File([blob], hint.name, { type: hint.type });
 
 			const v = document.createElement('foliate-view') as View;
@@ -778,36 +802,19 @@ export function createEpubEngine(): EpubEngine {
 					{ cause: e }
 				);
 			}
+			if (left.signal.aborted) {
+				v.close();
+				v.remove();
+				view = null;
+				left.signal.throwIfAborted();
+			}
 			const { book } = v;
 			bookLanguage = [v.language?.canonical, language];
 			rtl = book.dir === 'rtl';
 			fixed = v.isFixedLayout;
 
-			// Search reads its own parse of each chapter: clean it like the shown one, so that the
-			// places (CFIs) it finds are the places on screen.
-			for (const section of book.sections) {
-				const create = section.createDocument?.bind(section);
-				if (!create) continue;
-				section.createDocument = async () => {
-					const doc = await create();
-					stripActiveContent(doc);
-					return doc;
-				};
-			}
-
 			// Layer 1 of 2 (the CSP is the other): refuse script files, clean every chapter.
-			book.transformTarget?.addEventListener('load', (event) => {
-				const detail = (event as FoliateTransformEvent).detail;
-				if (detail.isScript) detail.allow = false;
-			});
-			book.transformTarget?.addEventListener('data', (event) => {
-				const detail = (event as FoliateTransformEvent).detail;
-				if (!isMarkupType(detail.type)) return;
-				const type = detail.type as string;
-				detail.data = Promise.resolve(detail.data).then((data) =>
-					typeof data === 'string' ? sanitizeMarkup(data, type) : data
-				);
-			});
+			cleanBook(book);
 
 			v.addEventListener('load', (event) => {
 				const { doc } = (event as CustomEvent<{ doc: Document }>).detail;
@@ -828,7 +835,12 @@ export function createEpubEngine(): EpubEngine {
 			v.addEventListener('link', (event) => {
 				event.preventDefault();
 				const { a, href } = (event as CustomEvent<{ a: Element; href: string }>).detail;
-				const link = { href, rect: boxOf(a.ownerDocument, a), note: noteOf(a, href) };
+				const link: BookLink = {
+					href,
+					rect: boxOf(a.ownerDocument, a),
+					note: noteOf(a, href),
+					focus: () => (a as HTMLElement).focus?.({ preventScroll: true })
+				};
 				linkListeners.forEach((l) => l(link));
 			});
 			// foliate's own `relocate` has the position in the whole book but not inside the chapter;
@@ -1141,6 +1153,7 @@ export function createEpubEngine(): EpubEngine {
 		},
 
 		destroy() {
+			left.abort();
 			clearTimeout(selectionTimer);
 			clearTimeout(flashTimer);
 			relocateListeners.length = 0;
@@ -1148,6 +1161,8 @@ export function createEpubEngine(): EpubEngine {
 			commandListeners.length = 0;
 			selectionListeners.length = 0;
 			markListeners.length = 0;
+			linkListeners.length = 0;
+			pictureListeners.length = 0;
 			marks.clear();
 			voiced = null;
 			textTap = () => false;

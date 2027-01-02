@@ -48,14 +48,18 @@ export interface ElementTree {
 	querySelectorAll(selectors: string): ArrayLike<ElementLike>;
 }
 
-/** Markup types of a chapter (the only resources that need cleaning). */
-export function isMarkupType(type: string | undefined): boolean {
-	return (
-		type === 'application/xhtml+xml' ||
-		type === 'text/html' ||
-		type === 'image/svg+xml' ||
-		type === 'application/xml'
-	);
+const MARKUP_TYPES = [
+	'application/xhtml+xml',
+	'text/html',
+	'image/svg+xml',
+	'application/xml',
+	'text/xml'
+];
+
+/** `type` as a browser reads it, without parameters and capitals, when it is one of markup. */
+export function markupType(type: string | undefined): string | null {
+	const bare = (type ?? '').split(';')[0].trim().toLowerCase();
+	return MARKUP_TYPES.includes(bare) ? bare : null;
 }
 
 /** `onclick`, `onload`, ...: an event handler attribute. */
@@ -72,8 +76,10 @@ export function isScriptUrl(value: string | null | undefined): boolean {
 	return compact.startsWith('javascript:') || compact.startsWith('vbscript:');
 }
 
-/** The attributes that hold a URL. */
-const URL_ATTRIBUTES = ['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster'];
+/** The attributes that hold a URL, also with a prefix (`xlink:href`, whatever a book calls it). */
+const URL_ATTRIBUTES = ['href', 'src', 'action', 'formaction', 'data', 'poster'];
+
+const withoutPrefix = (name: string) => name.slice(name.lastIndexOf(':') + 1).toLowerCase();
 
 /** Attributes that are never kept: they submit data elsewhere or hold a whole document. */
 const FORBIDDEN_ATTRIBUTES = ['formaction', 'srcdoc'];
@@ -82,9 +88,11 @@ function attr(el: ElementLike, name: string): string {
 	return (el.getAttribute(name) ?? '').trim();
 }
 
-/** The target URL of an SVG element: `href` or the older `xlink:href`. */
-function hrefOf(el: ElementLike): string | null {
-	return el.getAttribute('href') ?? el.getAttribute('xlink:href');
+/** The targets of an SVG element: `href` and the older `xlink:href`, under any prefix. */
+function hrefsOf(el: ElementLike): string[] {
+	return Array.from(el.attributes)
+		.filter((a) => withoutPrefix(a.name) === 'href')
+		.map((a) => a.value.trim());
 }
 
 /**
@@ -108,16 +116,13 @@ export function isForbiddenElement(el: ElementLike): boolean {
 				.toLowerCase()
 				.split(/\s+/)
 				.some((rel) => FORBIDDEN_LINK_RELS.includes(rel));
-		case 'use': {
-			const href = hrefOf(el);
-			return href !== null && !href.trim().startsWith('#');
-		}
+		case 'use':
+			return hrefsOf(el).some((href) => !href.startsWith('#'));
 		case 'animate':
 		case 'set':
 		case 'animatetransform':
 		case 'animatemotion': {
-			const target = attr(el, 'attributeName').toLowerCase();
-			const bare = target.slice(target.lastIndexOf(':') + 1);
+			const bare = withoutPrefix(attr(el, 'attributeName'));
 			return bare === 'href' || bare.startsWith('on');
 		}
 		default:
@@ -131,7 +136,7 @@ export function stripActiveAttributes(el: ElementLike): void {
 		const name = attribute.name.toLowerCase();
 		if (isEventHandlerAttribute(name) || FORBIDDEN_ATTRIBUTES.includes(name)) {
 			el.removeAttribute(attribute.name);
-		} else if (URL_ATTRIBUTES.includes(name) && isScriptUrl(attribute.value)) {
+		} else if (URL_ATTRIBUTES.includes(withoutPrefix(name)) && isScriptUrl(attribute.value)) {
 			el.removeAttribute(attribute.name);
 		}
 	}
@@ -170,5 +175,73 @@ export function sanitizeMarkup(source: string, type: string): string {
 		return new XMLSerializer().serializeToString(doc);
 	} catch {
 		return placeholderFor(type);
+	}
+}
+
+/** The parts of a foliate book that hand out its chapters. */
+export interface CleanableBook {
+	sections: { id: unknown; createDocument?: () => ElementTree | Promise<ElementTree> }[];
+	/** EPUB and KF8: every file of the book passes here. */
+	transformTarget?: EventTarget;
+	/** MOBI and KF8: writes the chapter that is shown. FB2 has neither: foliate builds its pages itself. */
+	serializer?: { serializeToString(doc: unknown): string };
+}
+
+interface ResourceEvent extends Event {
+	detail: {
+		type?: string;
+		name?: string;
+		isScript?: boolean;
+		allow?: unknown;
+		data?: unknown;
+	};
+}
+
+/**
+ * Have every chapter of a book cleaned before it is shown or searched, whatever its format. Scripts
+ * are not even loaded.
+ */
+export function cleanBook(book: CleanableBook): void {
+	const target = book.transformTarget;
+	target?.addEventListener('load', (event) => {
+		const { detail } = event as ResourceEvent;
+		if (detail.isScript) detail.allow = false;
+	});
+	// The pages of an EPUB are shown in a frame whatever the book says they are.
+	const pages = new Set(book.sections.map((s) => String(s.id)));
+	const isPage = (name: string | undefined) => name !== undefined && pages.has(name);
+	target?.addEventListener('data', (event) => {
+		const { detail } = event as ResourceEvent;
+		const type =
+			markupType(detail.type) ??
+			(isPage(detail.name) && !/^image\//i.test(detail.type ?? '') ? 'text/html' : null);
+		if (!type) return;
+		detail.type = type;
+		// foliate hands over text, or for a type it does not know the file.
+		detail.data = Promise.resolve(detail.data).then(async (data) =>
+			sanitizeMarkup(data instanceof Blob ? await data.text() : String(data ?? ''), type)
+		);
+	});
+
+	const serializer = book.serializer;
+	if (serializer) {
+		book.serializer = {
+			serializeToString(doc) {
+				stripActiveContent(doc as ElementTree);
+				return serializer.serializeToString(doc);
+			}
+		};
+	}
+
+	// Search reads its own parse of each chapter: clean it like the shown one, so that the places
+	// (CFIs) it finds are the places on screen.
+	for (const section of book.sections) {
+		const create = section.createDocument?.bind(section);
+		if (!create) continue;
+		section.createDocument = async () => {
+			const doc = await create();
+			stripActiveContent(doc);
+			return doc;
+		};
 	}
 }
