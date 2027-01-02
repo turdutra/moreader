@@ -415,6 +415,11 @@ What keeps the app running and the user's data whole when something goes wrong, 
   questions. In a sign-out that left what came after it undone.
 - **Android gives back at most 2 MB in one row** and throws for more. What the server sends is measured before it goes into `journal_cache`
   (`SeriesCache`, `InStepStore`).
+- **Every page of a book is cleaned, whatever it says it is.** MOBI and AZW3 write their chapters past the events that an EPUB goes through
+  (`cleanBook` in `assets/reader/sanitize.js`), a page of an EPUB can have a type nobody knows, and a web view takes all that ends in
+  `+xml` for a page. The rules are the website's: `SanitizerParityTest` and `sanitizeAndroid.test.ts` on the web hold them together.
+- **A resync replaces what is here only when all of the new is here** (`SyncRepository`), or a server that goes away in the middle leaves the
+  books without their places. A player that only stands there does not store its place again: that would give it today's date.
 - **What another app or a book says of a file is a hint.** A provider can throw anything, a picture in a zip can be a thousand times what it
   says, an answer can have no end: each is read up to a limit.
 - **What is selected is what is listed.** While a change of a shelf waits, the list is the phone's own; "Select all" and a series
