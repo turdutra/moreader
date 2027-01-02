@@ -60,9 +60,8 @@ const COLUMNS: &str = "ebook_item_id, audio_item_id, state, language, run, queue
      ebook_fingerprint, audio_fingerprint, matched, error, made_at";
 
 pub async fn get(db: &Db, ebook_item_id: i64, audio_item_id: i64) -> Result<Option<Alignment>> {
-    let sql = format!(
-        "SELECT {COLUMNS} FROM alignments WHERE ebook_item_id = ? AND audio_item_id = ?"
-    );
+    let sql =
+        format!("SELECT {COLUMNS} FROM alignments WHERE ebook_item_id = ? AND audio_item_id = ?");
     let row = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(ebook_item_id)
         .bind(audio_item_id)
@@ -158,7 +157,11 @@ pub async fn finish(db: &Db, run: i64, outcome: &Outcome, now: i64) -> Result<()
             matched,
             map_json,
         } => {
-            let state = if *doubtful { State::Doubtful } else { State::Done };
+            let state = if *doubtful {
+                State::Doubtful
+            } else {
+                State::Done
+            };
             (state, Some(*matched), Some(map_json.as_str()), None)
         }
         Outcome::Failed(error) => (State::Failed, None, None, Some(error.as_str())),

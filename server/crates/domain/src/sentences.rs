@@ -112,7 +112,13 @@ mod tests {
             found(
                 "<h1>One</h1>\n<p>It was\na day.<sup>1</sup> Yes.</p>\n\
                  <p><span>7</span>He said\u{a0}no\u{ad}thing<sup>2</sup> at all. Yes.</p>",
-                &["One", "It was a day.", "Yes.", "He said nothing at all.", "Yes."],
+                &[
+                    "One",
+                    "It was a day.",
+                    "Yes.",
+                    "He said nothing at all.",
+                    "Yes."
+                ],
             ),
             [
                 some("One"),
