@@ -35,6 +35,7 @@ pub mod comics;
 pub mod covers;
 pub mod dates;
 pub mod devices;
+pub mod duplicates;
 pub mod edit;
 pub mod ereaders;
 pub mod filter;

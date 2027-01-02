@@ -1819,6 +1819,50 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/duplicates': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Books that may be in the library twice.
+		 * @description Grouped by the same files, the same ISBN or ASIN, or nearly the same title and an author in
+		 *     common. Worked out from the database when asked; no file is read. Works you hid, gone and
+		 *     trashed ones are left out.
+		 */
+		get: operations['list_duplicate_works'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/works/duplicates/different': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * These are not one book.
+		 * @description Every pair of the works (or of the items) is remembered: "Find duplicates" does not show them
+		 *     together again, and neither "Merge duplicate books" nor a scan joins them. A merge by hand
+		 *     still does.
+		 */
+		post: operations['set_works_different'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/ids': {
 		parameters: {
 			query?: never;
@@ -3160,6 +3204,100 @@ export interface components {
 			languages: components['schemas']['DictionaryChoice'][];
 			/** @description Languages offered for translations. */
 			targets: components['schemas']['DictionaryLanguage'][];
+		};
+		/**
+		 * @description Give works, or items that are the same file, as not one book: exactly one of the two lists,
+		 *     with 2 to 100 ids.
+		 */
+		DifferentRequest: {
+			item_ids?: number[];
+			work_ids?: number[];
+		};
+		/** @description Works that may be one book. A single work: two of its items are the same file. */
+		DuplicateGroup: {
+			/** @description One has only an ebook and another only an audiobook. */
+			formats_differ: boolean;
+			reason: components['schemas']['DuplicateReason'];
+			works: components['schemas']['DuplicateWork'][];
+		};
+		/** @description One format of a copy. */
+		DuplicateItem: {
+			/** @description It can be deleted with `POST /api/v1/trash`. */
+			deletable: boolean;
+			/** Format: double */
+			duration_s?: number | null;
+			/** Format: int64 */
+			id: number;
+			kind: components['schemas']['ItemKind'];
+			/** @description The language of the book it belongs to. */
+			language?: string | null;
+			library: string;
+			/** Format: int64 */
+			library_id: number;
+			/** @description Its files are gone from the disk. */
+			missing: boolean;
+			/** Format: int64 */
+			pages?: number | null;
+			/** @description The file or folder, relative to the library folder. */
+			path: string;
+			/**
+			 * Format: int64
+			 * @description Set when another item has the very same files: equal for all of those.
+			 */
+			same_file?: number | null;
+			/**
+			 * Format: int64
+			 * @description Bytes, all files together.
+			 */
+			size: number;
+		};
+		/** @description One page of groups, the surest first. */
+		DuplicatePage: {
+			groups: components['schemas']['DuplicateGroup'][];
+			/** Format: int64 */
+			limit: number;
+			/** Format: int64 */
+			offset: number;
+			/**
+			 * Format: int64
+			 * @description How many groups there are in all.
+			 */
+			total: number;
+		};
+		/**
+		 * @description Why the works of a group may be one book.
+		 * @enum {string}
+		 */
+		DuplicateReason: 'same_file' | 'same_id' | 'similar';
+		/** @description One of the works of a group. */
+		DuplicateWork: {
+			asin?: string | null;
+			authors: string[];
+			/** Format: double */
+			chapter_end?: number | null;
+			/** Format: double */
+			chapter_number?: number | null;
+			cover_url?: string | null;
+			/** Format: int64 */
+			id: number;
+			isbn?: string | null;
+			items: components['schemas']['DuplicateItem'][];
+			language?: string | null;
+			/** Format: int64 */
+			published_year?: number | null;
+			series?: components['schemas']['SeriesRef'] | null;
+			subtitle?: string | null;
+			title: string;
+			/**
+			 * Format: double
+			 * @description The last number of a file that holds several.
+			 */
+			volume_end?: number | null;
+			/**
+			 * Format: double
+			 * @description Comics: the volume and chapter.
+			 */
+			volume_number?: number | null;
 		};
 		/** @description What emptying the trash did. */
 		EmptiedTrash: {
@@ -12110,6 +12248,105 @@ export interface operations {
 			};
 			/** @description Not signed in */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	list_duplicate_works: {
+		parameters: {
+			query?: {
+				/** @description Groups per page (default 20, at most 100). */
+				limit?: number;
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['DuplicatePage'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	set_works_different: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['DifferentRequest'];
+			};
+		};
+		responses: {
+			/** @description Remembered */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not one list of 2 to 100 ids (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not an admin, or no such work or item */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

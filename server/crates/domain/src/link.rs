@@ -32,13 +32,14 @@ use unicode_normalization::char::is_combining_mark;
 use crate::{MediaKind, normalise_person};
 
 /// Leading articles (English, Portuguese, Spanish, French), already folded.
-const ARTICLES: &[&str] = &[
+pub(crate) const ARTICLES: &[&str] = &[
     "the", "a", "an", "o", "os", "as", "um", "uma", "el", "la", "los", "las", "un", "una", "le",
     "les", "une",
 ];
 
 /// Titles that say nothing about the book.
-const PLACEHOLDER_TITLES: &[&str] = &["untitled", "unknown", "sem titulo", "desconhecido"];
+pub(crate) const PLACEHOLDER_TITLES: &[&str] =
+    &["untitled", "unknown", "sem titulo", "desconhecido"];
 
 /// Author names that are nobody in particular (folded).
 const PLACEHOLDER_AUTHORS: &[&str] = &[
@@ -174,6 +175,15 @@ pub fn lookup_keys(title: &str, subtitle: Option<&str>) -> Vec<String> {
     keys.into_iter().collect()
 }
 
+/// The names of the authors as they are compared; placeholders are left out.
+pub(crate) fn author_keys<'a>(names: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+    names
+        .into_iter()
+        .map(|name| fold(&normalise_person(name)))
+        .filter(|name| !name.is_empty() && !PLACEHOLDER_AUTHORS.contains(&name.as_str()))
+        .collect()
+}
+
 /// What of a work says which book it is, folded once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BookKey {
@@ -198,11 +208,7 @@ impl BookKey {
         Self {
             title: fold(title),
             subtitle: subtitle.map(fold).filter(|s| !s.is_empty()),
-            authors: authors
-                .into_iter()
-                .map(|name| fold(&normalise_person(name)))
-                .filter(|name| !name.is_empty() && !PLACEHOLDER_AUTHORS.contains(&name.as_str()))
-                .collect(),
+            authors: author_keys(authors),
             series_index: None,
             volume: None,
             chapter: None,

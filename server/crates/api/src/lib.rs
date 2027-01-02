@@ -21,6 +21,7 @@ mod covers;
 mod decoding;
 mod dictionaries;
 mod dictionary_jobs;
+mod duplicates;
 mod editing;
 mod error;
 mod export;
@@ -379,6 +380,8 @@ impl Modify for SecurityAddon {
         editing::merge,
         editing::split,
         link::link_duplicates,
+        duplicates::list,
+        duplicates::different,
         trash::list,
         trash::delete_items,
         trash::restore,
@@ -434,6 +437,8 @@ impl Modify for SecurityAddon {
         FileInfo, covers::CoverSize, MatchState, CandidateInfo, MatchItem, WorkMatchInfo,
         MatchResult, MatchResponse, CandidateList, ApplyRequest, SeriesEdit, WorkEdit,
         editing::CoverUpload, MergeRequest, SplitResponse,
+        duplicates::DuplicatePage, duplicates::DuplicateGroup, duplicates::DuplicateWork,
+        duplicates::DuplicateItem, duplicates::DuplicateReason, duplicates::DifferentRequest,
         FileInfo, covers::CoverSize, AppPurpose, AppPasswordInfo, CreateAppPasswordRequest,
         CreatedAppPassword, KoreaderProgress,
         PagesResponse, PageInfo, ReadingDirection, SeriesPage, SeriesSummary, SeriesDetail, SeriesWork,
@@ -657,6 +662,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/deleted", post(item::deleted))
         .route("/api/v1/works/merge", post(editing::merge))
         .route("/api/v1/works/link-duplicates", post(link::link_duplicates))
+        .route("/api/v1/works/duplicates", get(duplicates::list))
+        .route(
+            "/api/v1/works/duplicates/different",
+            post(duplicates::different),
+        )
         .route(
             "/api/v1/trash",
             get(trash::list)

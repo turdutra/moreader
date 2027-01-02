@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import {
 		createLibrary,
@@ -279,6 +280,9 @@
 				>
 					{linking ? t('web.duplicates.merging') : t('web.duplicates.button')}
 				</button>
+				<a class="btn secondary small" href={resolve('/admin/duplicates')}>
+					{t('web.duplicates.find')}
+				</a>
 				{#if linkResult}<span class="muted small" role="status">{linkResult}</span>{/if}
 			</div>
 			{#if linkError}<p class="alert" role="alert">{linkError}</p>{/if}
