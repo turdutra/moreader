@@ -1,5 +1,7 @@
 package app.moreader.audio
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 
 private const val HDLR = 0x68646C72
@@ -21,6 +23,7 @@ private const val NOTHING: Byte = 0
  * a text track (`hdlr`, 8 bytes, `text`) and the reference from the sound to its chapters (`tref`, a size, `chap`; they
  * may be pictures too). Lengths and places stay as they are.
  */
+@OptIn(UnstableApi::class)
 class NoChapterTitles(
     private val upstream: DataSource,
 ) : DataSource by upstream {
