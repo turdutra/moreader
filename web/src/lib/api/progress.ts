@@ -89,3 +89,19 @@ export function putProgressKeepalive(itemId: number, body: PutProgressRequest): 
 export function addListeningKeepalive(itemId: number, body: ListeningRequest): void {
 	sendKeepalive('POST', `/api/v1/items/${itemId}/listening`, body);
 }
+
+export type ReadingRequest = components['schemas']['ReadingRequest'];
+
+export function addReading(
+	itemId: number,
+	body: ReadingRequest,
+	client: Api = api
+): Promise<components['schemas']['ReadingInfo']> {
+	return call(
+		client.POST('/api/v1/items/{id}/reading', { params: { path: { id: itemId } }, body })
+	);
+}
+
+export function addReadingKeepalive(itemId: number, body: ReadingRequest): void {
+	sendKeepalive('POST', `/api/v1/items/${itemId}/reading`, body);
+}

@@ -55,6 +55,8 @@ object JournalTags {
     const val GOAL_LINE = "journal-goal-line"
     const val SET_GOAL = "journal-set-goal"
     const val GENRES = "journal-genres"
+    const val CALENDAR = "journal-calendar"
+    const val YOUR_YEAR = "journal-your-year"
     const val EDITOR = "journal-editor"
     const val EDITOR_BODY = "journal-editor-body"
     const val SAVE = "journal-save"

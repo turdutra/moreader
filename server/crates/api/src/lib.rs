@@ -385,6 +385,7 @@ impl Modify for SecurityAddon {
         reviews::delete_read,
         me::history,
         me::my_stats,
+        me::my_activity,
         me::changes,
         settings::get,
         settings::update,
@@ -402,6 +403,7 @@ impl Modify for SecurityAddon {
         progress::put,
         progress::list,
         progress::add_listening,
+        progress::add_reading,
         progress::continue_list,
         progress::chapters,
     ),
@@ -682,6 +684,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/me/reads", get(me::history))
         .route("/api/v1/me/stats", get(me::my_stats))
+        .route("/api/v1/me/activity", get(me::my_activity))
         .route("/api/v1/me/changes", get(me::changes))
         .route(
             "/api/v1/me/settings",
@@ -695,6 +698,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/items/{id}/listening",
             post(progress::add_listening),
         )
+        .route("/api/v1/items/{id}/reading", post(progress::add_reading))
         .route("/api/v1/items/{id}/chapters", get(progress::chapters))
         .route("/api/v1/items/{id}/pages", get(pages::list))
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))

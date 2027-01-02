@@ -346,3 +346,79 @@ async fn hours_listened_sum_the_users_listening_sessions_in_the_range() {
         3600.0
     );
 }
+
+/// Reading and listening of one day add up, streaks reach over New Year, a day under a minute does
+/// not count, today does not break a streak, and a book in the trash still counts.
+#[tokio::test]
+async fn activity_days_and_streaks() {
+    const DAY: i64 = 86_400;
+    // 2024-01-01 00:00 UTC.
+    const NEW_YEAR: i64 = 1_704_067_200;
+    let db = Db::open_in_memory().await.unwrap();
+    libraries::create(&db, "L", "/l", None).await.unwrap();
+    let u = users::create(&db, "u", "h", UserRole::User)
+        .await
+        .unwrap()
+        .id;
+    let w = work(&db, "Read", "A", &[(ItemKind::Epub, None)]).await;
+    let item = items::for_work(&db, w).await.unwrap()[0].id;
+    let add = async |table: &str, day: i64, seconds: i64| {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {table} (user_id, item_id, started_at, seconds) VALUES (?, ?, ?, ?)"
+        )))
+        .bind(u)
+        .bind(item)
+        .bind(NEW_YEAR + day * DAY + 3600)
+        .bind(seconds)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    };
+    // 30 December to 2 January: four days in a row, one of them only listening, and one whose two
+    // halves make the minute.
+    add("reading_sessions", -2, 100).await;
+    add("listening_sessions", -1, 60).await;
+    add("reading_sessions", 0, 30).await;
+    add("listening_sessions", 0, 30).await;
+    add("reading_sessions", 1, 60).await;
+    // 3 January: 59 s, no day of a streak. 5 and 6 January: a new one.
+    add("reading_sessions", 2, 59).await;
+    add("reading_sessions", 4, 60).await;
+    add("reading_sessions", 5, 60).await;
+
+    let access = db::access::Access::unrestricted(u);
+    let at = async |year, day: i64| {
+        stats::activity(&db, &access, year, 0, NEW_YEAR + day * DAY)
+            .await
+            .unwrap()
+    };
+    let a = at(2024, 6).await;
+    assert_eq!(a.longest_streak, 4, "reaches over New Year");
+    assert_eq!(
+        a.current_streak, 2,
+        "yesterday's streak lives until today ends"
+    );
+    assert_eq!(a.days[0].date, "2024-01-01");
+    assert_eq!((a.days[0].read_s, a.days[0].listened_s), (30, 30));
+    assert_eq!(a.days.len(), 5);
+    assert_eq!(
+        at(2024, 7).await.current_streak,
+        0,
+        "a whole day was left out"
+    );
+    assert_eq!(at(2023, 6).await.longest_streak, 4);
+    assert_eq!(at(2022, 6).await.longest_streak, 0);
+
+    sqlx::query("UPDATE items SET trashed_at = 1 WHERE id = ?")
+        .bind(item)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(at(2024, 6).await.days.len(), 5);
+    assert_eq!(
+        stats::reading_seconds(&db, &access, i64::MIN, i64::MAX)
+            .await
+            .unwrap(),
+        100.0 + 30.0 + 60.0 + 59.0 + 60.0 + 60.0
+    );
+}

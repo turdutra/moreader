@@ -61,4 +61,5 @@
     <string name="comic_grey">Tons de cinza</string>
     <string name="comic_use_for_all">Usar em todos os quadrinhos</string>
     <string name="comic_used_for_all">Agora é o padrão dos quadrinhos</string>
+    <string name="comic_show_time_left">Mostrar o tempo restante</string>
 </resources>
