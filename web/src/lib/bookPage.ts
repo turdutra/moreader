@@ -322,9 +322,9 @@ export interface DeleteChoice {
 
 /**
  * What of a book may be deleted: the whole book (if every format may), then each format of
- * several.
+ * several. With `only`, that one item and nothing else.
  */
-export function deleteChoices(items: LoadedItem[]): DeleteChoice[] {
+export function deleteChoices(items: LoadedItem[], only?: number): DeleteChoice[] {
 	const choice = (id: string, label: string, of: LoadedItem[]): DeleteChoice => {
 		const files = of.flatMap((i) => i.files.filter((f) => !f.missing));
 		return {
@@ -337,6 +337,11 @@ export function deleteChoices(items: LoadedItem[]): DeleteChoice[] {
 			error: of.find((i) => i.error !== null)?.error ?? null
 		};
 	};
+	if (only !== undefined) {
+		return items
+			.filter((i) => i.item.id === only && i.item.deletable)
+			.map((i) => choice(String(only), i.files[0]?.path ?? '', [i]));
+	}
 	const choices: DeleteChoice[] = [];
 	if (items.length > 0 && items.every((i) => i.item.deletable))
 		choices.push(choice('all', t('common.deleteWholeBook'), items));

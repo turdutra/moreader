@@ -11,18 +11,20 @@
 	interface Props {
 		title: string;
 		items: LoadedItem[];
+		/** Delete this one item and offer nothing else (two copies of one format). */
+		only?: number;
 		/** The items are in the trash; `whole`: nothing of the book is left. */
 		ondeleted: (itemIds: number[], whole: boolean) => void;
 		onclose: () => void;
 	}
 
-	let { title, items, ondeleted, onclose }: Props = $props();
+	let { title, items, only, ondeleted, onclose }: Props = $props();
 
-	const choices = $derived(deleteChoices(items));
+	const choices = $derived(deleteChoices(items, only));
 	// With several choices none is made beforehand.
 	let chosen = $state(
 		untrack(() => {
-			const all = deleteChoices(items);
+			const all = deleteChoices(items, only);
 			return all.length === 1 ? all[0].id : '';
 		})
 	);

@@ -4,6 +4,7 @@ pub mod age;
 pub mod author;
 pub mod chapters;
 pub mod completeness;
+pub mod duplicate;
 pub mod font;
 pub mod genre;
 pub mod link;
