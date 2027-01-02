@@ -1802,6 +1802,20 @@ test('a comic: bookmark a page, see it in the list, keep it after a reload, remo
 	await expect(page.getByTestId('bookmark-toggle')).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByRole('button', { name: 'Bookmarks (1)' })).toBeVisible();
 
+	// On a phone every button of the bar is on the screen, and Escape closes the settings from a switch.
+	const size = page.viewportSize();
+	await page.setViewportSize({ width: 360, height: 740 });
+	const settings = page.getByRole('button', { name: 'Settings', exact: true });
+	const box = await settings.boundingBox();
+	expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+	await settings.click();
+	const grey = page.getByLabel('Shades of grey');
+	await grey.check();
+	await grey.uncheck();
+	await grey.press('Escape');
+	await expect(grey).toHaveCount(0);
+	if (size) await page.setViewportSize(size);
+
 	// Pressing the button again removes it.
 	await page.getByTestId('bookmark-toggle').click();
 	await expect(page.getByTestId('bookmark-toggle')).toHaveAttribute('aria-pressed', 'false');

@@ -212,7 +212,7 @@ internal fun ReadiumReaderHost(
                 mounted = null
             }
         }
-        // Settings changed: tell the navigator (it re-renders in place, keeping the position).
+        // Settings changed: tell the navigator, which lays the page out anew ([KeepPlace] holds the words on it).
         LaunchedEffect(prefs, systemDark, mounted) { mounted?.submit(prefs, systemDark) }
     }
 }
@@ -251,6 +251,7 @@ private fun epubMount(
 ): Mount {
     val factory = EpubNavigatorFactory(book.publication)
     var go: (Link) -> Unit = {}
+    var loaded: () -> Unit = {}
     val listener =
         object : EpubNavigatorFragment.Listener {
             override fun onExternalLinkActivated(url: AbsoluteUrl) {
@@ -283,6 +284,7 @@ private fun epubMount(
                 object : EpubNavigatorFragment.PaginationListener {
                     override fun onPageLoaded() {
                         markDrawn { "book.drawn" }
+                        loaded()
                         onPageLoaded()
                     }
                 },
@@ -299,6 +301,13 @@ private fun epubMount(
     val fragment = fragmentFactory.instantiate(EpubNavigatorFragment::class.java.classLoader!!, EpubNavigatorFragment::class.java.name)
     val navigator = fragment as EpubNavigatorFragment
     go = { navigator.go(it, animated = false) }
+
+    /** Runs [script] in the chapter on screen: at once, so that it is there before what comes right behind it. */
+    fun run(script: String) {
+        if (fragment.view == null) return
+        fragment.viewLifecycleOwner.lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) { navigator.evaluateJavascript(script) }
+    }
+    loaded = { run(KeepPlace.SCRIPT) }
     return object : Mount(fragment) {
         override fun onViewCreated(
             fragment: Fragment,
@@ -320,8 +329,8 @@ private fun epubMount(
                 worth && isPicture
             }
             wire(navigator, navigator, book, session, scope, fragment, onPosition, picture) {
-                // At once, so that it is there before the turn that comes right behind it.
-                scope.launch(start = CoroutineStart.UNDISPATCHED) { navigator.evaluateJavascript(QuickTurns.SCRIPT) }
+                run(QuickTurns.SCRIPT)
+                run(KeepPlace.SCRIPT)
             }
             val epub = EpubExtras(navigator, book, session, fragment.viewLifecycleOwner.lifecycleScope)
             selection.attach(navigator, fragment.viewLifecycleOwner.lifecycleScope)
@@ -348,7 +357,9 @@ private fun epubMount(
             prefs: ReaderPrefs,
             systemDark: Boolean,
         ) {
-            if (fragment.isAdded) navigator.submitPreferences(prefs.toEpubPreferences(systemDark, book.ownFonts))
+            if (!fragment.isAdded) return
+            run(KeepPlace.SCRIPT)
+            navigator.submitPreferences(prefs.toEpubPreferences(systemDark, book.ownFonts))
         }
     }
 }

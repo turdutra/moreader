@@ -69,7 +69,8 @@ internal fun PageCell(
     val view = env.viewOf(page, half)
     // The shape of what is shown, not of the whole page.
     val ratio = env.aspectOf(page)?.let { it * view.w / view.h }
-    val description = stringResource(R.string.comic_page_of, page + 1, env.pages.size)
+    // The numbers of the pages, as the bar says them: hidden ones are counted.
+    val description = stringResource(R.string.comic_page_of, info.index + 1, env.pages.last().index + 1)
     val frame =
         when (fit) {
             PageFit.SCREEN -> modifier
@@ -169,7 +170,7 @@ private fun fitted(size: Size, shape: Float?, alignment: Alignment): Rect {
 }
 
 /** Scales the whole image so that its part [view] fits the frame. */
-private data class ViewScale(val view: PageBox) : ContentScale {
+internal data class ViewScale(val view: PageBox) : ContentScale {
     override fun computeScaleFactor(srcSize: Size, dstSize: Size): ScaleFactor {
         val scale = minOf(dstSize.width / (srcSize.width * view.w), dstSize.height / (srcSize.height * view.h))
         return ScaleFactor(scale, scale)
@@ -177,7 +178,7 @@ private data class ViewScale(val view: PageBox) : ContentScale {
 }
 
 /** Places the whole image, already scaled, so that its part [view] sits where [base] would put it. */
-private data class ViewAlignment(val view: PageBox, val base: Alignment) : Alignment {
+internal data class ViewAlignment(val view: PageBox, val base: Alignment) : Alignment {
     override fun align(size: IntSize, space: IntSize, layoutDirection: LayoutDirection): IntOffset {
         val part = IntSize((size.width * view.w).roundToInt(), (size.height * view.h).roundToInt())
         val at = base.align(part, space, layoutDirection)

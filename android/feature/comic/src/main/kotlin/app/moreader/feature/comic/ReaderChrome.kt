@@ -64,6 +64,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
 
 private val THUMB_WIDTH = 48.dp
 private val THUMB_HEIGHT = 68.dp
@@ -262,21 +266,25 @@ internal fun SettingsPanel(
     anyHidden: Boolean = false,
 ) {
     Surface(
-        modifier.testTag(TAG_SETTINGS).widthIn(max = 560.dp).fillMaxWidth(),
+        // Higher than the screen on most phones: it ends below the status bar, and some of the page stays in sight.
+        modifier
+            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .padding(top = 40.dp)
+            .testTag(TAG_SETTINGS)
+            .widthIn(max = 560.dp)
+            .fillMaxWidth(),
         color = palette.chrome,
         contentColor = palette.onBackground,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         shadowElevation = 8.dp,
         border = BorderStroke(1.dp, palette.outline.copy(alpha = 0.4f)),
     ) {
-        Column(
-            Modifier
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+            // The way out does not scroll away.
+            Row(
+                Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     stringResource(R.string.comic_settings),
                     Modifier.weight(1f),
@@ -286,93 +294,101 @@ internal fun SettingsPanel(
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.comic_close))
                 }
             }
-            ChoiceRow(
-                stringResource(R.string.comic_direction),
-                listOf(
-                    ReadingDirection.LTR to stringResource(R.string.comic_direction_ltr),
-                    ReadingDirection.RTL to stringResource(R.string.comic_direction_rtl),
-                    ReadingDirection.WEBTOON to stringResource(R.string.comic_direction_webtoon),
-                ),
-                settings.direction,
-            ) { onChange(settings.copy(direction = it)) }
-            ChoiceRow(
-                stringResource(R.string.comic_layout),
-                listOf(
-                    PageLayout.SINGLE to stringResource(R.string.comic_layout_single),
-                    PageLayout.DOUBLE to stringResource(R.string.comic_layout_double),
-                    PageLayout.AUTO to stringResource(R.string.comic_layout_auto),
-                ),
-                settings.layout,
-            ) { onChange(settings.copy(layout = it)) }
-            ChoiceRow(
-                stringResource(R.string.comic_fit),
-                listOf(
-                    PageFit.SCREEN to stringResource(R.string.comic_fit_screen),
-                    PageFit.WIDTH to stringResource(R.string.comic_fit_width),
-                    PageFit.HEIGHT to stringResource(R.string.comic_fit_height),
-                    PageFit.ORIGINAL to stringResource(R.string.comic_fit_original),
-                ),
-                settings.fit,
-            ) { onChange(settings.copy(fit = it)) }
-            // A webtoon is one strip: nothing of it is cut or split.
-            if (settings.direction != ReadingDirection.WEBTOON) {
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ChoiceRow(
+                    stringResource(R.string.comic_direction),
+                    listOf(
+                        ReadingDirection.LTR to stringResource(R.string.comic_direction_ltr),
+                        ReadingDirection.RTL to stringResource(R.string.comic_direction_rtl),
+                        ReadingDirection.WEBTOON to stringResource(R.string.comic_direction_webtoon),
+                    ),
+                    settings.direction,
+                ) { onChange(settings.copy(direction = it)) }
+                ChoiceRow(
+                    stringResource(R.string.comic_layout),
+                    listOf(
+                        PageLayout.SINGLE to stringResource(R.string.comic_layout_single),
+                        PageLayout.DOUBLE to stringResource(R.string.comic_layout_double),
+                        PageLayout.AUTO to stringResource(R.string.comic_layout_auto),
+                    ),
+                    settings.layout,
+                ) { onChange(settings.copy(layout = it)) }
+                ChoiceRow(
+                    stringResource(R.string.comic_fit),
+                    listOf(
+                        PageFit.SCREEN to stringResource(R.string.comic_fit_screen),
+                        PageFit.WIDTH to stringResource(R.string.comic_fit_width),
+                        PageFit.HEIGHT to stringResource(R.string.comic_fit_height),
+                        PageFit.ORIGINAL to stringResource(R.string.comic_fit_original),
+                    ),
+                    settings.fit,
+                ) { onChange(settings.copy(fit = it)) }
+                // A webtoon is one strip: nothing of it is cut or split.
+                if (settings.direction != ReadingDirection.WEBTOON) {
+                    Column {
+                        SwitchRow(stringResource(R.string.comic_cut_margins), settings.cutMargins) {
+                            onChange(settings.copy(cutMargins = it))
+                        }
+                        SwitchRow(stringResource(R.string.comic_split_wide), settings.splitWide) {
+                            onChange(settings.copy(splitWide = it))
+                        }
+                    }
+                }
+                ChoiceRow(
+                    stringResource(R.string.comic_theme),
+                    listOf(
+                        ReaderTheme.PAPER to stringResource(R.string.comic_theme_paper),
+                        ReaderTheme.SEPIA to stringResource(R.string.comic_theme_sepia),
+                        ReaderTheme.NIGHT to stringResource(R.string.comic_theme_night),
+                    ),
+                    settings.theme,
+                ) { onChange(settings.copy(theme = it)) }
                 Column {
-                    SwitchRow(stringResource(R.string.comic_cut_margins), settings.cutMargins) {
-                        onChange(settings.copy(cutMargins = it))
+                    ToneSlider(
+                        stringResource(R.string.comic_brightness, settings.brightness),
+                        settings.brightness,
+                        BRIGHTNESS_MIN..BRIGHTNESS_MAX,
+                    ) { onChange(settings.copy(brightness = it)) }
+                    ToneSlider(stringResource(R.string.comic_warmth, settings.warmth), settings.warmth, 0..100) {
+                        onChange(settings.copy(warmth = it))
                     }
-                    SwitchRow(stringResource(R.string.comic_split_wide), settings.splitWide) {
-                        onChange(settings.copy(splitWide = it))
+                    SwitchRow(stringResource(R.string.comic_grey), settings.grey) { onChange(settings.copy(grey = it)) }
+                }
+                SwitchRow(stringResource(R.string.comic_cover_alone), settings.coverAlone) {
+                    onChange(settings.copy(coverAlone = it))
+                }
+                SwitchRow(stringResource(R.string.comic_keep_screen_on), settings.keepScreenOn) {
+                    onChange(settings.copy(keepScreenOn = it))
+                }
+                SwitchRow(stringResource(R.string.comic_volume_keys), settings.volumeKeys) {
+                    onChange(settings.copy(volumeKeys = it))
+                }
+                val reading = LocalComicReading.current
+                reading.onShowTimeLeft?.let { set ->
+                    SwitchRow(stringResource(R.string.comic_show_time_left), reading.showTimeLeft, set)
+                }
+                if (anyHidden) {
+                    SwitchRow(stringResource(R.string.comic_show_hidden_pages), settings.showHidden) {
+                        onChange(settings.copy(showHidden = it))
                     }
                 }
-            }
-            ChoiceRow(
-                stringResource(R.string.comic_theme),
-                listOf(
-                    ReaderTheme.PAPER to stringResource(R.string.comic_theme_paper),
-                    ReaderTheme.SEPIA to stringResource(R.string.comic_theme_sepia),
-                    ReaderTheme.NIGHT to stringResource(R.string.comic_theme_night),
-                ),
-                settings.theme,
-            ) { onChange(settings.copy(theme = it)) }
-            Column {
-                ToneSlider(
-                    stringResource(R.string.comic_brightness, settings.brightness),
-                    settings.brightness,
-                    BRIGHTNESS_MIN..BRIGHTNESS_MAX,
-                ) { onChange(settings.copy(brightness = it)) }
-                ToneSlider(stringResource(R.string.comic_warmth, settings.warmth), settings.warmth, 0..100) {
-                    onChange(settings.copy(warmth = it))
+                if (onUseForAll != null) {
+                    // Said until something is changed again.
+                    var used by remember(settings) { mutableStateOf(false) }
+                    TextButton(
+                        onClick = {
+                            used = true
+                            onUseForAll()
+                        },
+                        enabled = !used,
+                    ) { Text(stringResource(if (used) R.string.comic_used_for_all else R.string.comic_use_for_all)) }
                 }
-                SwitchRow(stringResource(R.string.comic_grey), settings.grey) { onChange(settings.copy(grey = it)) }
-            }
-            SwitchRow(stringResource(R.string.comic_cover_alone), settings.coverAlone) {
-                onChange(settings.copy(coverAlone = it))
-            }
-            SwitchRow(stringResource(R.string.comic_keep_screen_on), settings.keepScreenOn) {
-                onChange(settings.copy(keepScreenOn = it))
-            }
-            SwitchRow(stringResource(R.string.comic_volume_keys), settings.volumeKeys) {
-                onChange(settings.copy(volumeKeys = it))
-            }
-            val reading = LocalComicReading.current
-            reading.onShowTimeLeft?.let { set ->
-                SwitchRow(stringResource(R.string.comic_show_time_left), reading.showTimeLeft, set)
-            }
-            if (anyHidden) {
-                SwitchRow(stringResource(R.string.comic_show_hidden_pages), settings.showHidden) {
-                    onChange(settings.copy(showHidden = it))
-                }
-            }
-            if (onUseForAll != null) {
-                // Said until something is changed again.
-                var used by remember(settings) { mutableStateOf(false) }
-                TextButton(
-                    onClick = {
-                        used = true
-                        onUseForAll()
-                    },
-                    enabled = !used,
-                ) { Text(stringResource(if (used) R.string.comic_used_for_all else R.string.comic_use_for_all)) }
             }
         }
     }

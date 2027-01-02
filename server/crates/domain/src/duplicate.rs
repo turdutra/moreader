@@ -10,7 +10,8 @@
 //! - Small typing differences count, more of them the longer the title: none under 8 letters, one
 //!   under 20, two from there. Only inside a word of five letters or more, whose first and last
 //!   letter agree: "Tower" is not "Power", "Witch" is not "Witches".
-//! - At least one author in common.
+//! - At least one author in common, who may be credited in full on one and in short on the other
+//!   ("Machado de Assis", "Joaquim Maria Machado de Assis"; "H. G. Wells", "Herbert George Wells").
 //!
 //! # Never one book
 //! Different numbers (in the title or in the series), two languages, an abridged and a full
@@ -422,7 +423,12 @@ impl Candidate {
         if self.placeholder || self.collected {
             return Vec::new();
         }
-        self.authors.iter().map(|a| format!("{first}{a}")).collect()
+        // By surname: the rest of a name may be written in several ways.
+        let surnames: BTreeSet<&str> = self.authors.iter().map(|a| surname(a)).collect();
+        surnames
+            .into_iter()
+            .map(|a| format!("{first}{a}"))
+            .collect()
     }
 
     fn number(&self) -> Option<f64> {
@@ -472,7 +478,10 @@ impl Candidate {
             return true;
         }
         !(self.placeholder || other.placeholder || self.collected || other.collected)
-            && !self.authors.is_disjoint(&other.authors)
+            && self
+                .authors
+                .iter()
+                .any(|a| other.authors.iter().any(|b| same_person(a, b)))
             && nearly(&self.main, &other.main)
     }
 
@@ -482,6 +491,42 @@ impl Candidate {
         let only = |c: &Self, ebook: bool| !c.comic && c.ebook == ebook && c.audio != ebook;
         (only(self, true) && only(other, false)) || (only(self, false) && only(other, true))
     }
+}
+
+/// The last word of a folded name.
+fn surname(name: &str) -> &str {
+    name.rsplit(' ').next().unwrap_or(name)
+}
+
+/// One name, or one in full and the other in short: the surname is the same, and the other words
+/// of the shorter one are in the longer one in their order, as they are or as initials. A surname
+/// alone says too little.
+fn same_person(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if surname(a) != surname(b) {
+        return false;
+    }
+    let given = |name: &str| -> Vec<String> {
+        let mut words: Vec<String> = name.split(' ').map(ToOwned::to_owned).collect();
+        words.pop();
+        words
+    };
+    let (a, b) = (given(a), given(b));
+    // "JK Rowling" and "J. K. Rowling".
+    if !a.is_empty() && a.concat() == b.concat() {
+        return true;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if short.is_empty() {
+        return false;
+    }
+    let initial = |one: &str, other: &str| one.chars().count() == 1 && other.starts_with(one);
+    let mut rest = long.iter();
+    short
+        .iter()
+        .all(|word| rest.any(|w| w == word || initial(w, word) || initial(word, w)))
 }
 
 /// Equal, but for spaces ("Spider Man", "Spiderman") or small typing differences.
@@ -860,6 +905,46 @@ mod tests {
             !titled("Circe").nearly_the_same(&other),
             "no author in common"
         );
+    }
+
+    #[test]
+    fn an_author_in_full_and_in_short() {
+        let by = |author: &str| {
+            Candidate::new(&Facts {
+                title: "Dom Casmurro",
+                authors: &[author.to_owned()],
+                ebook: true,
+                ..Facts::default()
+            })
+        };
+        for (a, b) in [
+            ("Machado de Assis", "Joaquim Maria Machado de Assis"),
+            ("Assis, Machado de", "Joaquim Maria Machado de Assis"),
+            ("Mary Shelley", "Mary Wollstonecraft Shelley"),
+            ("H. G. Wells", "Herbert George Wells"),
+            ("JK Rowling", "J. K. Rowling"),
+        ] {
+            let (a, b) = (by(a), by(b));
+            assert!(
+                a.nearly_the_same(&b) && b.nearly_the_same(&a),
+                "{a:?} {b:?}"
+            );
+            // And they are compared at all.
+            let keys = a.block_keys();
+            assert!(b.block_keys().iter().any(|k| keys.contains(k)), "{keys:?}");
+        }
+        for (a, b) in [
+            ("Percy Shelley", "Mary Shelley"),
+            ("Assis", "Machado de Assis"),
+            ("George H. Wells", "Herbert George Wells"),
+            ("Machado de Assis", "Machado de Castro"),
+        ] {
+            let (a, b) = (by(a), by(b));
+            assert!(
+                !a.nearly_the_same(&b) && !b.nearly_the_same(&a),
+                "{a:?} {b:?}"
+            );
+        }
     }
 
     #[test]
