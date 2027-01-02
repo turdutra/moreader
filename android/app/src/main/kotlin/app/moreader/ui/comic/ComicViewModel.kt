@@ -3,6 +3,8 @@ package app.moreader.ui.comic
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.ahead.NextVolumeAhead
+import app.moreader.ahead.PreparedVolume
 import app.moreader.audio.ProgressBodies
 import app.moreader.audio.ProgressSaver
 import app.moreader.comic.ApiPageSource
@@ -28,6 +30,7 @@ import app.moreader.data.sync.Bookmark
 import app.moreader.data.sync.BookmarkRepository
 import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.comic.ComicSettings
+import app.moreader.feature.comic.ComicWindow
 import app.moreader.feature.comic.PageSource
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.marks.mark
@@ -128,7 +131,14 @@ class ComicViewModel(
     private val reading: ReadingTimer? = null,
     /** Where the switch "Show time left" is kept. */
     private val prefsStore: ReaderPrefsStore? = null,
+    /** Makes the volume that follows ready near the end of this one; null: it is not. */
+    private val nextVolume: NextVolumeAhead? = null,
 ) : ViewModel() {
+    /** What the reader is shown in, for the pages of the next volume. */
+    var window: ComicWindow? = null
+
+    private var pageCount = 0
+
     /** The first and last page on screen and the page count. */
     private val screen = MutableStateFlow<Triple<Int, Int, Int>?>(null)
 
@@ -265,6 +275,7 @@ class ComicViewModel(
                 mark { "comic.ready item=$itemId page=${comic.startPage} local=${opened != null}" }
                 openedPage = comic.startPage
                 shownPage = comic.startPage
+                nearTheEnd(comic.startPage)
                 moved = false
                 _state.value = ComicLoadState.Ready(comic)
                 opened?.let { refreshLocal(it.row) }
@@ -310,9 +321,38 @@ class ComicViewModel(
         val dir = downloads?.directory(itemId)
         val manifest = if (dir != null) downloads?.manifest(itemId)?.takeIf { it.kind == "comic" && it.pages.isNotEmpty() } else null
         if (manifest != null && dir != null) return openLocal(manifest, dir, spot)
+        nextVolume?.take(itemId)?.let { return openPrepared(it, spot) }
         // Without the server there are no pages to show: then it is asked first, and the screen says that it is away.
         val here = if (series.reachability?.online?.value == false) null else known?.find(itemId)
         return here?.let { openKnown(it, spot) } ?: openRemote(spot)
+    }
+
+    /** Got ready while the volume before was read: nothing is waited for, and a later place of another device is offered. */
+    private suspend fun openPrepared(
+        prepared: PreparedVolume,
+        spot: Int?,
+    ): ComicReady {
+        val work = prepared.work
+        val row = progress?.startReading(itemId)
+        if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
+        val seriesDetail = work.series?.let { series.cachedDetail(it.id) }
+        val key = ComicSettingsStore.key(work.series?.id, work.id)
+        settingsKey = key
+        val own = settingsStore.load(key)
+        val page = (spot ?: startPage(row)).coerceAtMost(prepared.pages.size)
+        pageCount = prepared.pages.size
+        opened = StoredPlace(row)
+        seriesToAsk = work.series?.let { it.id to work.id }
+        val source = ApiPageSource(api, itemId).apply { have(prepared.pages) }
+        closeWhenAway()
+        asks.launch { keep(work) }
+        return ComicReady(
+            title = work.title,
+            source = source,
+            settings = own ?: settingsStore.start(work.readingDirection ?: seriesDetail?.readingDirection),
+            startPage = page,
+            next = seriesDetail?.let { nextOf(it, work.id) },
+        )
     }
 
     /**
@@ -329,6 +369,7 @@ class ComicViewModel(
         val local = progress?.local(itemId) ?: return null
         val page = spot ?: startPage(local)
         if (page > pages) return null
+        pageCount = pages
         val row = timed({ "comic.begin" }) { progress.startReading(itemId) }
         if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
         val seriesDetail = comic.seriesId?.let { series.cachedDetail(it) }
@@ -345,7 +386,7 @@ class ComicViewModel(
         return ComicReady(
             title = comic.title,
             source = source,
-            settings = own ?: ComicSettingsStore.initial(direction),
+            settings = own ?: settingsStore.start(direction),
             startPage = page,
             next = seriesDetail?.let { nextOf(it, comic.workId) },
         )
@@ -381,7 +422,21 @@ class ComicViewModel(
      * is said again: page 100 of 100 is a comic that was finished, and the next opening begins it anew.
      */
     private fun recount(pages: Int) {
+        pageCount = pages
+        nearTheEnd(shownPage)
         if (moved && shownPages != pages && shownPage <= pages) onPage(shownPage, pages)
+    }
+
+    /** With [END_PAGES] pages left the next volume is made ready, after the page on screen. */
+    private fun nearTheEnd(page: Int) {
+        val ahead = nextVolume ?: return
+        val size = window ?: return
+        if (pageCount <= 0 || pageCount - page > END_PAGES) return
+        asks.launch {
+            afterThePage()
+            val next = (_state.value as? ComicLoadState.Ready)?.comic?.next ?: return@launch
+            ahead.prepare(next.workId, next.itemId, size)
+        }
     }
 
     /** The question about the place tells first that the server is away: with nothing to see the comic closes and says so. */
@@ -424,9 +479,8 @@ class ComicViewModel(
             }
             val now = work.readingDirection ?: return@launch
             if (!follow || now == was || moved || pageShown.value) return@launch
-            _state.update {
-                if (it is ComicLoadState.Ready) ComicLoadState.Ready(it.comic.copy(settings = ComicSettingsStore.initial(now))) else it
-            }
+            val chosen = settingsStore.start(now)
+            _state.update { if (it is ComicLoadState.Ready) ComicLoadState.Ready(it.comic.copy(settings = chosen)) else it }
         }
     }
 
@@ -504,12 +558,13 @@ class ComicViewModel(
             val page = spot ?: startPage(row)
             // With the number of pages the list can wait; without, the reader asks for it and says so when it fails.
             val item = work.items.firstOrNull { it.id == itemId }
+            pageCount = item?.pages?.toInt() ?: 0
             source.expect(item?.pages?.toInt(), page)
             askList(source)
             ComicReady(
                 title = work.title,
                 source = source,
-                settings = own ?: ComicSettingsStore.initial(work.readingDirection ?: seriesDetail?.readingDirection),
+                settings = own ?: settingsStore.start(work.readingDirection ?: seriesDetail?.readingDirection),
                 startPage = page,
                 next = seriesDetail?.let { nextOf(it, work.id) },
             )
@@ -538,7 +593,8 @@ class ComicViewModel(
         val workId = manifest.workId
         val key = ComicSettingsStore.key(work?.series?.id, workId)
         settingsKey = key
-        val settings = settingsStore.load(key) ?: ComicSettingsStore.initial(work?.readingDirection ?: seriesDetail?.readingDirection)
+        val settings = settingsStore.load(key) ?: settingsStore.start(work?.readingDirection ?: seriesDetail?.readingDirection)
+        pageCount = manifest.pages.size
         seriesToAsk = work?.series?.let { it.id to workId }
         opened = StoredPlace(progress)
         return ComicReady(
@@ -630,6 +686,11 @@ class ComicViewModel(
         saveScope.launch { settingsStore.save(key, settings) }
     }
 
+    /** "Use for all comics". */
+    fun useForAll(settings: ComicSettings) {
+        saveScope.launch { settingsStore.saveDefault(settings) }
+    }
+
     /** The reader moved to [page] (1-based). Saved now: the page reporter in the UI already debounced it. */
     fun onPage(
         page: Int,
@@ -643,6 +704,8 @@ class ComicViewModel(
         }
         shownPage = page
         shownPages = pages
+        pageCount = pages
+        nearTheEnd(page)
         if (!moved && page == openedPage) return
         moved = true
         saver.offer(ProgressBodies.comic(page, pages, clock() / 1000))
@@ -655,6 +718,9 @@ class ComicViewModel(
 
     companion object {
         private const val RETRY_MS = 15_000L
+
+        /** Pages left at which the next volume is made ready. */
+        private const val END_PAGES = 3
 
         /** How long what can wait does wait for the first page. */
         private const val PAGE_FIRST_MS = 3_000L

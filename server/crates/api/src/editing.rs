@@ -84,7 +84,7 @@ pub struct WorkEdit {
     /// All the narrators, in order.
     pub narrators: Option<Vec<String>>,
     /// Comics: how the reader turns pages (`ltr`, `rtl`, or `webtoon` for one long scroll).
-    /// Not locked: a rescan never changes it.
+    /// Locked when set: neither a rescan nor a match replaces it.
     pub reading_direction: Option<crate::series::ReadingDirection>,
     /// The genres, as slugs, at most 5. Replaces the list.
     pub genres: Option<Vec<String>>,
@@ -92,7 +92,8 @@ pub struct WorkEdit {
     pub tags: Option<Vec<String>>,
     /// Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,
     /// `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
-    /// `narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request.
+    /// `narrators`, `cover`, `genres`, `tags`,
+    /// `reading_direction` (which also drops the chosen value: the match and the file say it again). Wins over a lock caused by editing the same field in this request.
     pub unlock: Option<Vec<String>>,
 }
 

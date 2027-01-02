@@ -1603,6 +1603,7 @@ fun SignedInRoot(
                                                 visit = visit,
                                                 reading = deps.readingTimer(itemId, "comic"),
                                                 prefsStore = deps.readerPrefs,
+                                                nextVolume = deps.account?.nextVolume,
                                             )
                                         }
                                     },

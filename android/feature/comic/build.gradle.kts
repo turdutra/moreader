@@ -60,6 +60,8 @@ kotlin {
 tasks.withType<Test>().configureEach {
     maxHeapSize = "1g"
     maxParallelForks = 1
+    // The same table of borders, halves and colours as the web reader's test.
+    inputs.file(rootProject.file("../fixtures/comic-view.json")).withPropertyName("comicViewFixture")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

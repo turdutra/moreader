@@ -1000,6 +1000,21 @@
     <string name="car_resume">Continue</string>
     <string name="car_signed_out">Sign in to moreader on your phone</string>
     <string name="car_empty">Nothing here yet</string>
+    <plurals name="completeness_volumes">
+        <item quantity="one">%1$d volume</item>
+        <item quantity="other">%1$d volumes</item>
+    </plurals>
+    <plurals name="completeness_chapters">
+        <item quantity="one">%1$d chapter</item>
+        <item quantity="other">%1$d chapters</item>
+    </plurals>
+    <string name="completeness_have">%1$s of %2$s</string>
+    <string name="completeness_missing">missing %1$s</string>
+    <string name="completeness_list_last">%1$s and %2$s</string>
+    <string name="completeness_finished">finished</string>
+    <string name="completeness_ongoing">ongoing</string>
+    <string name="completeness_hiatus">on hiatus</string>
+    <string name="completeness_cancelled">cancelled</string>
     <string name="stats_hours_read">Hours read</string>
     <string name="stats_calendar_title">Days of %1$s</string>
     <string name="stats_calendar_hint">Time read and listened. Choose a day to see it.</string>

@@ -278,6 +278,7 @@ object ApiSchemas {
             "SeriesPage" to SeriesPageDto.serializer().descriptor,
             "SeriesWork" to SeriesWorkDto.serializer().descriptor,
             "SeriesDetail" to SeriesDetailDto.serializer().descriptor,
+            "Completeness" to CompletenessDto.serializer().descriptor,
             "DeviceInfo" to DeviceInfoDto.serializer().descriptor,
             "ReviewInfo" to ReviewInfoDto.serializer().descriptor,
             "ReviewChange" to ReviewChangeDto.serializer().descriptor,

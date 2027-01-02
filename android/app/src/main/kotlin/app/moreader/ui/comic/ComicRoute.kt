@@ -5,9 +5,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
@@ -15,6 +18,7 @@ import app.moreader.feature.comic.ComicBookmarks
 import app.moreader.feature.comic.ComicClips
 import app.moreader.feature.comic.ComicReader
 import app.moreader.feature.comic.ComicReading
+import app.moreader.feature.comic.ComicWindow
 import app.moreader.feature.comic.LocalComicReading
 import app.moreader.feature.comic.rememberPageReporter
 import app.moreader.ui.common.CenteredProgress
@@ -38,6 +42,10 @@ fun ComicRoute(
     clips: ComicClips? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current.density
+    // Set before the comic is there: it is what the next volume is made ready for.
+    SideEffect { if (size.width > 0) viewModel.window = ComicWindow(size.width / density, size.height / density, density) }
     when (val current = state) {
         ComicLoadState.Loading -> {
             CenteredProgress()
@@ -88,6 +96,7 @@ fun ComicRoute(
                         bookmarks = bookmarks,
                         clips = clips,
                         onPageShown = viewModel::onPageShown,
+                        onUseForAll = viewModel::useForAll,
                     )
                 }
             }

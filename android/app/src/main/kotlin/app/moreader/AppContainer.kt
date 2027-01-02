@@ -12,6 +12,7 @@ import androidx.room.withTransaction
 import app.moreader.ahead.AheadConditions
 import app.moreader.ahead.AheadLine
 import app.moreader.ahead.ContinueAhead
+import app.moreader.ahead.NextVolumeAhead
 import app.moreader.ahead.PreparedPages
 import app.moreader.audio.AccelerometerShake
 import app.moreader.audio.CarCovers
@@ -511,6 +512,14 @@ class AppContainer(
             progress = progress,
             recentFiles = recentFiles,
             ahead = continueAhead(session, api, progress, downloads, recentFiles),
+            nextVolume =
+                NextVolumeAhead(
+                    api = api,
+                    settings = comicSettings,
+                    allowed = { reachability.online.value && networkPolicy.unmetered() && !context.savesDataOrPower() },
+                    onPhone = { downloads.directory(it) != null },
+                    fetch = { pageImageLoader.enqueue(imageToDisk(context, it)) },
+                ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),

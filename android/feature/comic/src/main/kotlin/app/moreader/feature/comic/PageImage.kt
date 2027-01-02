@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import app.moreader.marks.mark
 import app.moreader.marks.markDrawn
 import coil3.ImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.decode.BlackholeDecoder
+import coil3.request.CachePolicy
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -44,6 +47,8 @@ internal fun pageRequest(
     widthPx: Int,
     page: PageInfo? = null,
     budgetBytes: Long = PageDecode.BUDGET_BYTES,
+    /** Above 0, a tall page is decoded in strips of at most this many bytes in all ([TallDecoder]). */
+    tallLimit: Long = 0,
 ): ImageRequest =
     ImageRequest.Builder(context)
         .data(model)
@@ -51,7 +56,16 @@ internal fun pageRequest(
         .precision(Precision.INEXACT)
         // Fit inside the box whatever the content scale of the view (a cropped thumbnail asks for FILL).
         .scale(Scale.FIT)
+        .apply { if (tallLimit > 0 && mayBeTall(page)) decoderFactory(TallDecoder.Factory(widthPx, tallLimit)) }
         .build()
+
+/** Brings the image to the disk without decoding it. */
+@OptIn(ExperimentalCoilApi::class)
+internal fun ImageRequest.fetchOnly(): ImageRequest =
+    newBuilder().decoderFactory(BlackholeDecoder.Factory()).memoryCachePolicy(CachePolicy.DISABLED).build()
+
+/** Tall, or of a shape nobody knows yet: the decoder reads the size and decides. */
+internal fun mayBeTall(page: PageInfo?): Boolean = page?.aspectRatio?.let { it <= 1f / 3 } ?: true
 
 /**
  * One image with a spinner while it loads and a retry button when it fails. It is not asked for before [mayLoad]; once it
@@ -71,6 +85,7 @@ internal fun PageImage(
     /** The image is there ([shown]) or cannot be had: nothing is on its way any more. */
     onArrived: (shown: Boolean) -> Unit = {},
     mayLoad: Boolean = true,
+    tallLimit: Long = 0,
 ) {
     var started by remember(model) { mutableStateOf(false) }
     if (mayLoad) started = true
@@ -81,7 +96,7 @@ internal fun PageImage(
     val context = LocalContext.current
     var attempt by remember(model, widthPx) { mutableIntStateOf(0) }
     key(attempt) {
-        val request = remember(model, widthPx) { pageRequest(context, model, widthPx, page) }
+        val request = remember(model, widthPx) { pageRequest(context, model, widthPx, page, tallLimit = tallLimit) }
         SubcomposeAsyncImage(
             model = request,
             contentDescription = null,

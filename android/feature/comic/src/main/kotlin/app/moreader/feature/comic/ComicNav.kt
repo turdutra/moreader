@@ -35,6 +35,8 @@ internal fun buildSpreads(
     count: Int,
     double: Boolean,
     coverAlone: Boolean = true,
+    /** A page read in two halves is there twice, one after the other ([halfOf]). Only when one page is shown at a time. */
+    split: (Int) -> Boolean = { false },
     isWide: (Int) -> Boolean = { false },
 ): List<List<Int>> {
     val spreads = ArrayList<List<Int>>()
@@ -46,6 +48,7 @@ internal fun buildSpreads(
             i += 2
         } else {
             spreads.add(listOf(i))
+            if (!double && split(i)) spreads.add(listOf(i))
             i += 1
         }
     }
@@ -58,6 +61,17 @@ internal fun spreadIndexOf(spreads: List<List<Int>>, page: Int): Int {
     val found = spreads.indexOfFirst { page in it }
     if (found >= 0) return found
     return if (page < 0) 0 else spreads.lastIndex
+}
+
+/** Which half of its page the spread at [index] shows: 0 the first in reading order, 1 the second, null the whole. */
+internal fun halfOf(spreads: List<List<Int>>, index: Int): Int? {
+    val here = spreads.getOrNull(index) ?: return null
+    return when {
+        here.size != 1 -> null
+        spreads.getOrNull(index - 1) == here -> 1
+        spreads.getOrNull(index + 1) == here -> 0
+        else -> null
+    }
 }
 
 /** Left-to-right order on screen: a right-to-left book puts the first page on the right. */
@@ -155,18 +169,20 @@ internal fun requestWidthPx(
     across: Int = 1,
     aspect: Float? = null,
     maxWidthDp: Float? = null,
+    /** 2 when a half of the page is shown at a time: the page is then asked for twice as wide. */
+    halves: Int = 1,
 ): Int {
     if (fit == PageFit.ORIGINAL) return 0
     val dpr = if (density.isFinite()) density.coerceIn(1f, 3f) else 1f
     val share = viewportWidthDp / max(1, across)
-    val ratio = aspect?.takeIf { it > 0f } ?: DEFAULT_ASPECT
+    val ratio = aspect?.takeIf { it > 0f }?.let { it / halves } ?: DEFAULT_ASPECT
     var dp =
         when (fit) {
             PageFit.WIDTH -> share
             else -> min(share, viewportHeightDp * ratio)
         }
     if (maxWidthDp != null) dp = min(dp, maxWidthDp)
-    return bucketWidth(dp * dpr)
+    return bucketWidth(dp * dpr * halves)
 }
 
 /** Width over height of a typical comic page, to turn a height into a width. */

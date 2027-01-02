@@ -14,6 +14,8 @@ pub struct ComicInfo {
     /// `Volume`: a number. Western comics put the start year here (`2016`): see
     /// [`ComicInfo::volume_number`].
     pub volume: Option<String>,
+    /// `Count`: how many issues or volumes the series has.
+    pub count: Option<u32>,
     pub summary: Option<String>,
     pub year: Option<u32>,
     pub month: Option<u32>,
@@ -144,6 +146,7 @@ pub fn parse(bytes: &[u8]) -> Result<ComicInfo, String> {
         series: field("Series"),
         number: field("Number"),
         volume: field("Volume"),
+        count: number("Count").filter(|c| (1..10_000).contains(c)),
         summary: field("Summary"),
         year: number("Year"),
         month: number("Month"),
@@ -197,6 +200,7 @@ mod tests {
   <Series>One Piece</Series>
   <Number>1</Number>
   <Volume>1</Volume>
+  <Count>105</Count>
   <Summary>A boy wants to be king of the pirates.</Summary>
   <Year>1997</Year><Month>12</Month><Day>24</Day>
   <Writer>Eiichiro Oda</Writer>
@@ -228,6 +232,7 @@ mod tests {
             Some("A boy wants to be king of the pirates.")
         );
         assert_eq!(i.published().as_deref(), Some("1997-12-24"));
+        assert_eq!(i.count, Some(105));
         assert_eq!(i.writers, ["Eiichiro Oda"]);
         assert_eq!(i.pencillers, ["Eiichiro Oda", "Assistant"]);
         assert_eq!(i.publisher.as_deref(), Some("Shueisha"));

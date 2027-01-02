@@ -12539,6 +12539,65 @@
           }
         }
       },
+      "Completeness": {
+        "type": "object",
+        "description": "What there is of a series and what is missing (ADR 0039).",
+        "required": [
+          "missing"
+        ],
+        "properties": {
+          "have": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many different whole numbers you have; null when that is not certain."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Numbers (`5`) and ranges (`7–9`) you do not have: between the first and the last one, and\nfrom 1 to the total of a finished series. Empty when that is not certain."
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_chapters": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "total_volumes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "unit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesUnit",
+                "description": "What the numbers count; null when that is not certain."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ContinueEntry": {
         "type": "object",
         "description": "One entry of the Continue row.",
@@ -16309,6 +16368,17 @@
             },
             "description": "The people credited as authors of its works (each once)."
           },
+          "completeness": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Completeness",
+                "description": "What there is of the series and what is missing, from the works you may see; null when\nnothing certain can be said. Absent from older servers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cover_url": {
             "type": [
               "string",
@@ -16473,6 +16543,16 @@
           }
         }
       },
+      "SeriesStatus": {
+        "type": "string",
+        "description": "How a series stands as a whole.",
+        "enum": [
+          "ongoing",
+          "finished",
+          "hiatus",
+          "cancelled"
+        ]
+      },
       "SeriesSummary": {
         "type": "object",
         "description": "A series as the grid shows it.",
@@ -16529,6 +16609,15 @@
           }
         }
       },
+      "SeriesUnit": {
+        "type": "string",
+        "description": "What `missing`, `have` count.",
+        "enum": [
+          "volume",
+          "chapter",
+          "book"
+        ]
+      },
       "SeriesWork": {
         "type": "object",
         "description": "One work of a series.",
@@ -16540,6 +16629,13 @@
           "hidden"
         ],
         "properties": {
+          "chapter_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "chapter_number": {
             "type": [
               "number",
@@ -16629,6 +16725,14 @@
           },
           "title": {
             "type": "string"
+          },
+          "volume_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The last volume and chapter of a file that holds a range. Absent from older servers."
           },
           "volume_number": {
             "type": [
@@ -17819,6 +17923,13 @@
             "type": "boolean",
             "description": "May you identify this book (ADR 0022): search the providers, apply a candidate, mark it\nas having no match? Use it to offer \"Identify\"."
           },
+          "chapter_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "chapter_number": {
             "type": [
               "number",
@@ -18004,6 +18115,14 @@
             "format": "int64",
             "description": "Unix seconds."
           },
+          "volume_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The last volume and chapter of a file that holds a range (`v01-03`). Absent from older\nservers."
+          },
           "volume_number": {
             "type": [
               "number",
@@ -18087,7 +18206,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReadingDirection",
-                "description": "Comics: how the reader turns pages (`ltr`, `rtl`, or `webtoon` for one long scroll).\nNot locked: a rescan never changes it."
+                "description": "Comics: how the reader turns pages (`ltr`, `rtl`, or `webtoon` for one long scroll).\nLocked when set: neither a rescan nor a match replaces it."
               },
               {
                 "type": "null"
@@ -18135,7 +18254,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,\n`description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,\n`narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request."
+            "description": "Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,\n`description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,\n`narrators`, `cover`, `genres`, `tags`,\n`reading_direction` (which also drops the chosen value: the match and the file say it again). Wins over a lock caused by editing the same field in this request."
           }
         },
         "additionalProperties": false
@@ -18271,6 +18390,13 @@
             },
             "description": "Everyone credited (authors, narrators, translators), in credit order."
           },
+          "chapter_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "chapter_number": {
             "type": [
               "number",
@@ -18384,6 +18510,14 @@
           },
           "title": {
             "type": "string"
+          },
+          "volume_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The last volume and chapter of a file that holds a range (`v01-03`). Absent from older\nservers."
           },
           "volume_number": {
             "type": [
