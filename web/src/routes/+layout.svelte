@@ -142,7 +142,13 @@
 			</button>
 		{/if}
 		<a class="brand" href={resolve('/')}>
-			<img src="/logo.png" alt="" width="30" height="30" />
+			<img
+				src="/favicon-64.png"
+				srcset="/favicon-64.png 2x, /logo.png 3x"
+				alt=""
+				width="30"
+				height="30"
+			/>
 			<span class="wordmark">moreader</span>
 		</a>
 		{#if !bare && session.user}
