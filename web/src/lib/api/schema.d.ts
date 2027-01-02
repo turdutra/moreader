@@ -3581,6 +3581,16 @@ export interface components {
 			 */
 			fonts?: boolean;
 			/**
+			 * @description `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
+			 *     Always sent; optional here because older servers do not have it.
+			 */
+			import?: boolean;
+			/**
+			 * @description `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
+			 *     older servers do not have it (absent means false).
+			 */
+			in_step?: boolean;
+			/**
 			 * @description `GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one
 			 *     list (ADR 0034). Always sent; optional here because older servers do not have it (absent
 			 *     means false).
@@ -3607,16 +3617,6 @@ export interface components {
 			 *     optional here because older servers do not have it.
 			 */
 			words?: boolean;
-			/**
-			 * @description `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
-			 *     Always sent; optional here because older servers do not have it.
-			 */
-			import?: boolean;
-			/**
-			 * @description `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
-			 *     older servers do not have it (absent means false).
-			 */
-			in_step?: boolean;
 		};
 		/** @description One file of an item. */
 		FileInfo: {
@@ -3754,36 +3754,6 @@ export interface components {
 			 */
 			total: number;
 		};
-		/** @description An ebook and its audiobook in step. */
-		InStep: {
-			/**
-			 * @description `[seconds on the whole audiobook, index into chapters, progression in that file]`, in
-			 *     order. Between two anchors a place is estimated in proportion; before the first and after
-			 *     the last the two formats are not in step.
-			 */
-			anchors: number[][];
-			/** Format: int64 */
-			audio_item_id: number;
-			/** @description The `href` of every file of the EPUB's spine. */
-			chapters: string[];
-			/** Format: int64 */
-			ebook_item_id: number;
-			/**
-			 * Format: int64
-			 * @description 1: an anchor for each chapter. 2: for each sentence.
-			 */
-			level: number;
-			/** Format: int64 */
-			made_at: number;
-			/** @description The words of the places. */
-			titles: components['schemas']['InStepTitle'][];
-		};
-		/** @description The words of a place, from a moment on. */
-		InStepTitle: {
-			/** Format: double */
-			seconds: number;
-			title: string;
-		};
 		ImportCounts: {
 			/** Format: int64 */
 			age_limit: number;
@@ -3899,6 +3869,36 @@ export interface components {
 			reviews: number;
 			/** Format: int64 */
 			shelved: number;
+		};
+		/** @description An ebook and its audiobook in step. */
+		InStep: {
+			/**
+			 * @description `[seconds on the whole audiobook, index into chapters, progression in that file]`, in
+			 *     order. Between two anchors a place is estimated in proportion; before the first and after
+			 *     the last the two formats are not in step.
+			 */
+			anchors: number[][];
+			/** Format: int64 */
+			audio_item_id: number;
+			/** @description The `href` of every file of the EPUB's spine. */
+			chapters: string[];
+			/** Format: int64 */
+			ebook_item_id: number;
+			/**
+			 * Format: int64
+			 * @description 1: an anchor for each chapter. 2: for each sentence.
+			 */
+			level: number;
+			/** Format: int64 */
+			made_at: number;
+			/** @description The words of the places. */
+			titles: components['schemas']['InStepTitle'][];
+		};
+		/** @description The words of a place, from a moment on. */
+		InStepTitle: {
+			/** Format: double */
+			seconds: number;
+			title: string;
 		};
 		/** @description The code can be used. */
 		InviteCheckResponse: {

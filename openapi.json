@@ -15593,6 +15593,14 @@
             "type": "boolean",
             "description": "`/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because\nolder servers do not have it."
           },
+          "import": {
+            "type": "boolean",
+            "description": "`/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).\nAlways sent; optional here because older servers do not have it."
+          },
+          "in_step": {
+            "type": "boolean",
+            "description": "`GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because\nolder servers do not have it (absent means false)."
+          },
           "library_entries": {
             "type": "boolean",
             "description": "`GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one\nlist (ADR 0034). Always sent; optional here because older servers do not have it (absent\nmeans false)."
@@ -15612,14 +15620,6 @@
           "words": {
             "type": "boolean",
             "description": "`/api/v1/me/words`: the words that are looked up are kept (ADR 0039 slice 7). Always sent;\noptional here because older servers do not have it."
-          },
-          "import": {
-            "type": "boolean",
-            "description": "`/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).\nAlways sent; optional here because older servers do not have it."
-          },
-          "in_step": {
-            "type": "boolean",
-            "description": "`GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because\nolder servers do not have it (absent means false)."
           }
         }
       },
@@ -15933,80 +15933,6 @@
           }
         }
       },
-      "InStep": {
-        "type": "object",
-        "description": "An ebook and its audiobook in step.",
-        "required": [
-          "level",
-          "ebook_item_id",
-          "audio_item_id",
-          "anchors",
-          "chapters",
-          "titles",
-          "made_at"
-        ],
-        "properties": {
-          "anchors": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "number",
-                "format": "double"
-              }
-            },
-            "description": "`[seconds on the whole audiobook, index into chapters, progression in that file]`, in\norder. Between two anchors a place is estimated in proportion; before the first and after\nthe last the two formats are not in step."
-          },
-          "audio_item_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "chapters": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The `href` of every file of the EPUB's spine."
-          },
-          "ebook_item_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "level": {
-            "type": "integer",
-            "format": "int64",
-            "description": "1: an anchor for each chapter. 2: for each sentence."
-          },
-          "made_at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "titles": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/InStepTitle"
-            },
-            "description": "The words of the places."
-          }
-        }
-      },
-      "InStepTitle": {
-        "type": "object",
-        "description": "The words of a place, from a moment on.",
-        "required": [
-          "seconds",
-          "title"
-        ],
-        "properties": {
-          "seconds": {
-            "type": "number",
-            "format": "double"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
       "ImportCounts": {
         "type": "object",
         "required": [
@@ -16287,6 +16213,80 @@
           "shelved": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "InStep": {
+        "type": "object",
+        "description": "An ebook and its audiobook in step.",
+        "required": [
+          "level",
+          "ebook_item_id",
+          "audio_item_id",
+          "anchors",
+          "chapters",
+          "titles",
+          "made_at"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "`[seconds on the whole audiobook, index into chapters, progression in that file]`, in\norder. Between two anchors a place is estimated in proportion; before the first and after\nthe last the two formats are not in step."
+          },
+          "audio_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `href` of every file of the EPUB's spine."
+          },
+          "ebook_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1: an anchor for each chapter. 2: for each sentence."
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InStepTitle"
+            },
+            "description": "The words of the places."
+          }
+        }
+      },
+      "InStepTitle": {
+        "type": "object",
+        "description": "The words of a place, from a moment on.",
+        "required": [
+          "seconds",
+          "title"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

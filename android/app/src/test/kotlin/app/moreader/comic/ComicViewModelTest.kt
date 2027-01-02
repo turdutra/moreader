@@ -287,7 +287,8 @@ class ComicViewModelTest {
 
         val deadline = System.currentTimeMillis() + 10_000
         while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
-        val sent = fake.requests.first { it.method == "PUT" }.body!!.utf8()
+        val put = fake.requests.first { it.method == "PUT" }
+        val sent = put.body!!.utf8()
         assertTrue(sent, sent.contains("\"percent\":100"))
     }
 
