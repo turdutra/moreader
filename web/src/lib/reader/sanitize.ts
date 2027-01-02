@@ -48,18 +48,20 @@ export interface ElementTree {
 	querySelectorAll(selectors: string): ArrayLike<ElementLike>;
 }
 
-const MARKUP_TYPES = [
-	'application/xhtml+xml',
-	'text/html',
-	'image/svg+xml',
-	'application/xml',
-	'text/xml'
-];
+// The lists of this file, and the types here, are the same in the app (SanitizerParityTest).
+export function isMarkupType(type: string): boolean {
+	return (
+		type === 'application/xhtml+xml' ||
+		type === 'text/html' ||
+		type === 'image/svg+xml' ||
+		type === 'application/xml'
+	);
+}
 
 /** `type` as a browser reads it, without parameters and capitals, when it is one of markup. */
 export function markupType(type: string | undefined): string | null {
 	const bare = (type ?? '').split(';')[0].trim().toLowerCase();
-	return MARKUP_TYPES.includes(bare) ? bare : null;
+	return isMarkupType(bare) || bare === 'text/xml' ? bare : null;
 }
 
 /** `onclick`, `onload`, ...: an event handler attribute. */
@@ -76,8 +78,8 @@ export function isScriptUrl(value: string | null | undefined): boolean {
 	return compact.startsWith('javascript:') || compact.startsWith('vbscript:');
 }
 
-/** The attributes that hold a URL, also with a prefix (`xlink:href`, whatever a book calls it). */
-const URL_ATTRIBUTES = ['href', 'src', 'action', 'formaction', 'data', 'poster'];
+/** The attributes that hold a URL, also under another prefix than `xlink`: that is the book's to choose. */
+const URL_ATTRIBUTES = ['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster'];
 
 const withoutPrefix = (name: string) => name.slice(name.lastIndexOf(':') + 1).toLowerCase();
 
