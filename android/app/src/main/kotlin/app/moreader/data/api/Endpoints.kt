@@ -12,6 +12,8 @@ data class Endpoint(
     val query: Set<String> = emptySet(),
 )
 
+private val IMPORT_OPTIONS = setOf("reviews", "shelves", "to_read")
+
 object Endpoints {
     val info = Endpoint("info", "GET", "/api/v1/info")
     val login = Endpoint("login", "POST", "/api/v1/auth/login")
@@ -109,6 +111,12 @@ object Endpoints {
     val putReadingGoal = Endpoint("put_reading_goal", "PUT", "/api/v1/me/reading-goals/{year}")
     val exportMyJournal = Endpoint("export_my_journal", "GET", "/api/v1/me/journal/export.md", setOf("year"))
 
+    // ---- import of a reading history (ADR 0039) ----
+    val previewImport = Endpoint("preview_import", "POST", "/api/v1/me/imports/preview", IMPORT_OPTIONS)
+    val createImport = Endpoint("create_import", "POST", "/api/v1/me/imports", IMPORT_OPTIONS)
+    val listImports = Endpoint("list_imports", "GET", "/api/v1/me/imports")
+    val undoImport = Endpoint("undo_import", "DELETE", "/api/v1/me/imports/{id}")
+
     // ---- deleting books and the trash (ADR 0030) ----
     val listTrash = Endpoint("list_trash", "GET", "/api/v1/trash")
     val deleteItems = Endpoint("delete_items", "POST", "/api/v1/trash")
@@ -203,6 +211,10 @@ object Endpoints {
             createPastReadReview,
             putReadingGoal,
             exportMyJournal,
+            previewImport,
+            createImport,
+            listImports,
+            undoImport,
             listTrash,
             deleteItems,
             restoreTrashEntry,
@@ -327,5 +339,11 @@ object ApiSchemas {
             "PastReadResponse" to PastReadResponseDto.serializer().descriptor,
             "ReadingGoal" to ReadingGoalDto.serializer().descriptor,
             "ReadingGoalRequest" to ReadingGoalRequestDto.serializer().descriptor,
+            "ImportCounts" to ImportCountsDto.serializer().descriptor,
+            "ImportLine" to ImportLineDto.serializer().descriptor,
+            "ImportPreview" to ImportPreviewDto.serializer().descriptor,
+            "ImportResult" to ImportResultDto.serializer().descriptor,
+            "ImportInfo" to ImportInfoDto.serializer().descriptor,
+            "ImportUndone" to ImportUndoneDto.serializer().descriptor,
         )
 }

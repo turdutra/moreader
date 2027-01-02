@@ -33,6 +33,11 @@ fun serverErrorRes(code: String?): Int? =
         "translator_unavailable" -> R.string.server_error_translator_unavailable
         "unsupported_format" -> R.string.server_error_unsupported_format
         "too_large" -> R.string.server_error_too_large
+        "unknown_format" -> R.string.server_error_unknown_format
+        "too_many_lines" -> R.string.server_error_too_many_lines
+        "import_too_large" -> R.string.server_error_import_too_large
+        "import_running" -> R.string.server_error_import_running
+        "too_late" -> R.string.server_error_too_late
         "send_disabled" -> R.string.server_error_send_disabled
         "send_failed" -> R.string.server_error_send_failed
         "setup_complete" -> R.string.server_error_setup_complete

@@ -3,6 +3,7 @@
 pub mod age;
 pub mod author;
 pub mod genre;
+pub mod import;
 pub mod link;
 pub mod manga;
 pub mod similar;

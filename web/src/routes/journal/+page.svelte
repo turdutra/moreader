@@ -34,6 +34,8 @@
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import BookRow from '../../lib/components/BookRow.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
+	import ImportDialog from '../../lib/components/journal/ImportDialog.svelte';
+	import Menu from '../../lib/components/Menu.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
 	import { errorMessage } from '../../lib/format';
@@ -79,6 +81,8 @@
 	let years = $state<number[]>([]);
 	let loading = $state(true);
 	let loadingMore = $state(false);
+	/** The import dialog is open. */
+	let importing = $state(false);
 	let error = $state<string | null>(null);
 	let generation = 0;
 	/** Counted again after a review is saved. */
@@ -581,9 +585,40 @@
 		/>
 		{t('web.journal.withReview')}
 	</label>
-	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an API download -->
-	<a class="export" href={journalExportUrl(params.year)} download>{t('common.export')}</a>
+	<div class="more">
+		<Menu
+			label={t('common.more')}
+			end
+			sections={[
+				{
+					id: 'journal',
+					items: [
+						{
+							id: 'export',
+							label: t('common.export'),
+							href: journalExportUrl(params.year),
+							download: true
+						},
+						{ id: 'import', label: t('common.imports.menu') }
+					]
+				}
+			]}
+			onselect={(id) => {
+				if (id === 'import') importing = true;
+			}}
+		/>
+	</div>
 </form>
+
+{#if importing}
+	<ImportDialog
+		onclose={() => (importing = false)}
+		onchanged={() => {
+			version += 1;
+			void load(null);
+		}}
+	/>
+{/if}
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
 
@@ -820,9 +855,8 @@
 		align-items: center;
 	}
 
-	.export {
+	.more {
 		margin-left: auto;
-		font-size: var(--text-sm);
 	}
 
 	.fresh {

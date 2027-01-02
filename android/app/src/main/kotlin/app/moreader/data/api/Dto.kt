@@ -31,6 +31,8 @@ data class FeaturesDto(
     @SerialName("library_entries") val libraryEntries: Boolean = false,
     /** Shelves and one filter (ADR 0036). */
     val shelves: Boolean = false,
+    /** A reading history from Goodreads or StoryGraph can be imported (ADR 0039). */
+    @SerialName("import") val imports: Boolean = false,
 )
 
 @Serializable

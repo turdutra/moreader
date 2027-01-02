@@ -170,6 +170,14 @@ impl ScanWorker {
                 Err(format!("the scan task failed: {e}"))
             }
         };
+        // Books that arrived may be ones somebody had imported (ADR 0039).
+        if outcome.is_ok() {
+            match db::imports::join_arrived(&self.db, unix_now()).await {
+                Ok(0) => {}
+                Ok(books) => tracing::info!(books, "imported books joined with the library's"),
+                Err(e) => tracing::warn!(error = %e, "cannot join imported books"),
+            }
+        }
         self.finish(library_id, outcome);
     }
 
@@ -429,6 +437,66 @@ mod tests {
             "nothing is left queued for a library that does not exist"
         );
         assert!(!handle.is_finished());
+        handle.abort();
+    }
+
+    /// A book somebody had imported is joined with the library's after a scan (ADR 0039).
+    #[tokio::test]
+    async fn a_scan_joins_imported_books_with_those_that_arrived() {
+        let (rig, worker, queue) = Rig::new().await;
+        let user = db::users::create(&rig.db, "u", "h", db::UserRole::User)
+            .await
+            .unwrap();
+        let access = db::access::for_user(&rig.db, &user).await.unwrap();
+        let file = b"Title,Author,Book Id,Exclusive Shelf,Date Read\nDune,Frank Herbert,1,read,2024/01/02\n";
+        let (source, rows) = domain::import::parse(file).unwrap();
+        let books: Vec<_> = rows
+            .into_iter()
+            .filter_map(|row| match row {
+                domain::import::Row::Book(book) => Some(*book),
+                domain::import::Row::Unreadable { .. } => None,
+            })
+            .collect();
+        db::imports::run(&rig.db, &access, source, &books, Default::default(), 1)
+            .await
+            .unwrap();
+        // The book arrives, and a scan ends.
+        let folder = tempfile::tempdir().unwrap();
+        let library = db::libraries::create(&rig.db, "L", folder.path().to_str().unwrap(), None)
+            .await
+            .unwrap();
+        let work = db::works::insert(
+            &rig.db,
+            &db::works::NewWork {
+                title: "Dune".into(),
+                authors: vec![db::works::NewContributor::new(
+                    "Frank Herbert",
+                    db::ContributorRole::Author,
+                )],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        db::items::insert(
+            &rig.db,
+            &db::items::NewItem {
+                library_id: library.id,
+                work_id: work,
+                kind: db::ItemKind::Epub,
+                root_path: "dune.epub".into(),
+                duration_s: None,
+                pages: None,
+                files: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        rig.trigger.request_scan(library.id);
+        let handle = worker.spawn(queue);
+        assert_eq!(rig.finished(library.id).await.last_error, None);
+        let reads = db::reads::for_work(&rig.db, user.id, work).await.unwrap();
+        assert_eq!(reads.len(), 1);
         handle.abort();
     }
 

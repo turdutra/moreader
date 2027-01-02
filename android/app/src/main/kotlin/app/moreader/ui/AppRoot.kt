@@ -200,6 +200,8 @@ import app.moreader.ui.identify.IdentifyScreen
 import app.moreader.ui.identify.IdentifyViewModel
 import app.moreader.ui.identify.forget
 import app.moreader.ui.journal.BookClippingsScreen
+import app.moreader.ui.journal.ImportDialog
+import app.moreader.ui.journal.ImportViewModel
 import app.moreader.ui.journal.JournalActions
 import app.moreader.ui.journal.JournalIcons
 import app.moreader.ui.journal.JournalScreen
@@ -1748,6 +1750,12 @@ private fun JournalRoute(
     val unlisted by viewModel.unlisted.collectAsStateWithLifecycle()
     val pictures = rememberClippingPictures(deps, account)
     LaunchedEffect(viewModel) { viewModel.refresh() }
+    val importer: ImportViewModel =
+        viewModel(
+            key = "import-${account.session.serverId}",
+            factory = viewModelFactory { initializer { ImportViewModel(account.api, viewModel::refresh) } },
+        )
+    var importing by rememberSaveable { mutableStateOf(false) }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding)) {
             OfflineLine()
@@ -1755,7 +1763,14 @@ private fun JournalRoute(
                 state = state,
                 actions =
                     journalActions(viewModel, state, onOpenClipping)
-                        .copy(onOpenBook = onOpenBook, onOpenClippings = onOpenClippings),
+                        .copy(
+                            onOpenBook = onOpenBook,
+                            onOpenClippings = onOpenClippings,
+                            onImport = {
+                                importer.open()
+                                importing = true
+                            },
+                        ),
                 target = target,
                 loadImage = pictures::load,
                 onBack = onBack,
@@ -1766,6 +1781,10 @@ private fun JournalRoute(
         }
     }
     ExportDialog(exporting, viewModel::dismissExport)
+    if (importing) {
+        val state by importer.state.collectAsStateWithLifecycle()
+        ImportDialog(importer, state, onDismiss = { importing = false })
+    }
 }
 
 @Composable

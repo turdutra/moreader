@@ -34,6 +34,7 @@ data class JournalActions(
     /** The page of one book's clippings, at [clipping] when given. */
     val onOpenClippings: (workId: Long, clipping: String?) -> Unit = { _, _ -> },
     val onExport: () -> Unit = {},
+    val onImport: () -> Unit = {},
 )
 
 /** Where a link into the journal leads: an entry, with its editor or not. */
@@ -49,6 +50,7 @@ object JournalTags {
     const val FILTER = "journal-filter"
     const val MENU = "journal-menu"
     const val EXPORT = "journal-export"
+    const val IMPORT = "journal-import"
     const val STATS = "journal-stats"
     const val CHART = "journal-chart"
     const val GOAL = "journal-goal"

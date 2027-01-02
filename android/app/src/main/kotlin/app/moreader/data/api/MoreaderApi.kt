@@ -861,6 +861,42 @@ class MoreaderApi(
         downloadUrl(path, destination, null, MAX_EXPORT_BYTES) { _, _ -> }
     }
 
+    // ---- import of a reading history (ADR 0039) ----
+
+    /** What importing [file] would do. */
+    suspend fun previewImport(
+        file: ByteArray,
+        options: Map<String, String>,
+    ): ImportPreviewDto = upload(Endpoints.previewImport, ImportPreviewDto.serializer(), file, options)
+
+    suspend fun createImport(
+        file: ByteArray,
+        options: Map<String, String>,
+    ): ImportResultDto = upload(Endpoints.createImport, ImportResultDto.serializer(), file, options)
+
+    suspend fun imports(): List<ImportInfoDto> = get(Endpoints.listImports, ListSerializer(ImportInfoDto.serializer()))
+
+    suspend fun undoImport(id: Long): ImportUndoneDto =
+        execute(request(Endpoints.undoImport, idArg(id))) { decode(it, ImportUndoneDto.serializer()) }
+
+    /** A CSV file as the body; the server takes its time over a long one. */
+    private suspend fun <T> upload(
+        endpoint: Endpoint,
+        serializer: kotlinx.serialization.KSerializer<T>,
+        file: ByteArray,
+        query: Map<String, String>,
+    ): T {
+        require(query.keys.all { it in endpoint.query }) { "undeclared query parameter for ${endpoint.operationId}" }
+        val request =
+            Request
+                .Builder()
+                .url(resolveOnBase(baseUrl, endpoint.path, query))
+                .header("Accept", "application/json")
+                .method(endpoint.method, file.toRequestBody(CSV_MEDIA))
+                .build()
+        return execute(request, client.forTransfers()) { decode(it, serializer) }
+    }
+
     private fun idArg(id: String) = mapOf("id" to id)
 
     /** An operation whose answer is `204` (or has no body worth reading). */
@@ -1028,6 +1064,7 @@ class MoreaderApi(
 
     private companion object {
         val JSON_MEDIA = "application/json".toMediaType()
+        val CSV_MEDIA = "text/csv".toMediaType()
 
         /** The server resizes to 1..4096 pixels. */
         const val MAX_PAGE_WIDTH = 4096
