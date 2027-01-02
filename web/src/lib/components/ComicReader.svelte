@@ -685,13 +685,14 @@
 		const target = event.target as HTMLElement | null;
 		// A clipping dialog has its own keys, wherever the focus fell.
 		if (clippingDialogOpen()) return;
-		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
-		// Space on a focused button presses it; it must not also turn the page.
-		if (event.key === ' ' && target?.closest('button, a')) return;
+		// Also from a switch or slider of the panel.
 		if (event.key === 'Escape') {
 			closePanel();
 			return;
 		}
+		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+		// Space on a focused button presses it; it must not also turn the page.
+		if (event.key === ' ' && target?.closest('button, a')) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		if ((event.key === 'b' || event.key === 'B') && bookmarksOn && phase === 'ready') {
 			event.preventDefault();
@@ -1947,6 +1948,33 @@
 	@media (max-width: 30rem) {
 		.pct {
 			min-width: 3.5rem;
+		}
+
+		/* Six buttons, and the last one opens the settings: all of them on a phone. */
+		.bar.top {
+			gap: 0.3rem;
+			padding-inline: 0.4rem;
+		}
+
+		.bar.top .btn {
+			padding-inline: 0.45rem;
+			font-size: 0.85rem;
+		}
+
+		/* The one that grows with its number gives way first. */
+		.bar.top .btn[aria-controls] {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.bar.top .btn:last-child {
+			flex-shrink: 0;
+		}
+
+		.bar.top .title {
+			min-width: 0;
 		}
 	}
 </style>
