@@ -120,6 +120,22 @@ describe('the Read button', () => {
 			'finished'
 		);
 	});
+
+	it('offers "Just look" for the primary format, alone when there is one format', () => {
+		const one = formatsOf([loaded(1, 'epub')]);
+		expect(formatSections(one, (id) => `/read/${id}`, one[0])).toEqual([
+			{
+				id: 'look',
+				items: [{ id: 'look:1', label: 'Just look', disabled: false, href: '/read/1?look=1' }]
+			}
+		]);
+		const two = formatsOf([loaded(1, 'epub'), loaded(3, 'audio')]);
+		const audio = two.find((f) => f.audio)!;
+		const sections = formatSections(two, (id) => `/read/${id}`, audio);
+		expect(sections.map((s) => s.id)).toEqual(['formats', 'look']);
+		// The player opens an audiobook itself.
+		expect(sections[1].items[0].href).toBeUndefined();
+	});
 });
 
 describe('the Download menu', () => {

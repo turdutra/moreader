@@ -25,6 +25,7 @@ mod editing;
 mod error;
 mod export;
 mod files;
+mod fonts;
 mod genres;
 mod hidden;
 mod invites;
@@ -58,6 +59,7 @@ mod token;
 mod translate;
 mod trash;
 mod users;
+mod words;
 mod works;
 
 use axum::extract::State;
@@ -96,6 +98,7 @@ pub use dictionary_jobs::{
 pub use editing::{MergeRequest, SeriesEdit, SplitResponse, WorkEdit};
 pub use error::{ApiError, ApiJson, ApiPath, ApiQuery, ErrorBody};
 pub use files::{Binary, FileInfo};
+pub use fonts::FontInfo;
 pub use genres::{Facets, FormatCount, GenreCount, GenreList, LanguageCount};
 pub use hidden::{HideRequest, HideResponse, MyLibraries, ShowResponse};
 pub use invites::{
@@ -156,6 +159,7 @@ pub use users::{
     CreateUserRequest, LibraryAccess, ResetPasswordRequest, SignOutRequest, SignedOut,
     UpdateUserRequest, UserDetail,
 };
+pub use words::{CreateWordRequest, UpdateWordRequest, WordInfo, WordPage};
 pub use works::{
     CollectionRef, ContributorInfo, ContributorRole, IdList, ItemInfo, ItemKind, SeriesRef,
     ValidateFilterRequest, ValidateFilterResponse, WorkDetail, WorkPage, WorkSummary,
@@ -202,6 +206,14 @@ pub struct Features {
     /// admin. Always sent; optional here because older servers do not have it.
     #[schema(required = false)]
     pub shelves: bool,
+    /// `/api/v1/me/words`: the words that are looked up are kept (ADR 0039 slice 7). Always sent;
+    /// optional here because older servers do not have it.
+    #[schema(required = false)]
+    pub words: bool,
+    /// `/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because
+    /// older servers do not have it.
+    #[schema(required = false)]
+    pub fonts: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -225,6 +237,8 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             translate: state.translator().is_some(),
             library_entries: true,
             shelves: true,
+            words: true,
+            fonts: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -389,6 +403,15 @@ impl Modify for SecurityAddon {
         me::changes,
         settings::get,
         settings::update,
+        words::list,
+        words::save,
+        words::update,
+        words::delete,
+        words::export,
+        fonts::list,
+        fonts::upload,
+        fonts::delete,
+        fonts::file,
         item::get,
         item::by_fingerprint,
         item::deleted,
@@ -447,6 +470,7 @@ impl Modify for SecurityAddon {
         JournalEntry, JournalPage, JournalProgress, JournalSummary, UnreadReview,
         PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest,
         GenreCount, GenreList, FormatCount, LanguageCount, Facets, LibraryFilter, FilterStatus,
+        WordInfo, WordPage, CreateWordRequest, UpdateWordRequest, FontInfo, fonts::FontUpload,
         me::GenreBooks, journal::ClippingPreview, journal::ClippedBook, clippings::ClippingOrder
     )),
     modifiers(&SecurityAddon),
@@ -456,6 +480,8 @@ impl Modify for SecurityAddon {
         (name = "invites", description = "One-time links to create an account (ADR 0021)"),
         (name = "libraries", description = "Library folders and scan requests (admin only), and the folder-less summary for everyone"),
         (name = "trash", description = "Deleting books, and the trash they stay in for 30 days (admin only, ADR 0030)"),
+        (name = "words", description = "The words you looked up (ADR 0039). Private"),
+        (name = "fonts", description = "Fonts of your own for the reader (ADR 0039)"),
         (name = "works", description = "Browse books and their covers"),
         (name = "items", description = "The files of a book and their content"),
         (name = "reviews", description = "Your ratings, reviews, reads and statistics"),
@@ -686,6 +712,20 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/me/stats", get(me::my_stats))
         .route("/api/v1/me/activity", get(me::my_activity))
         .route("/api/v1/me/changes", get(me::changes))
+        .route("/api/v1/me/words", get(words::list).post(words::save))
+        .route("/api/v1/me/words/export", get(words::export))
+        .route(
+            "/api/v1/me/words/{id}",
+            patch(words::update).delete(words::delete),
+        )
+        .route(
+            "/api/v1/me/fonts",
+            get(fonts::list)
+                .post(fonts::upload)
+                .layer(fonts::upload_limit()),
+        )
+        .route("/api/v1/me/fonts/{id}", delete(fonts::delete))
+        .route("/api/v1/me/fonts/{id}/file", get(fonts::file))
         .route(
             "/api/v1/me/settings",
             get(settings::get).patch(settings::update),

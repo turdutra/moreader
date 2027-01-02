@@ -37,6 +37,7 @@ pub mod devices;
 pub mod edit;
 pub mod ereaders;
 pub mod filter;
+pub mod fonts;
 pub mod genres;
 pub mod hidden;
 pub mod hidden_libraries;
@@ -59,6 +60,7 @@ pub mod similar;
 pub mod stats;
 pub mod trash;
 pub mod users;
+pub mod words;
 pub mod works;
 
 pub use domain::{ContributorRole, ItemKind, LibraryKind, MediaKind, ReadingDirection, UserRole};

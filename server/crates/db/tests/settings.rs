@@ -90,6 +90,7 @@ async fn a_patch_changes_only_what_it_names_and_goes_with_the_account() {
             translation_target: Some("pt".into()),
             dictionaries: vec!["en".into(), "fr".into()],
             setup_done: true,
+            keep_words: true,
         }
     );
     assert_eq!(settings::get(&db, id).await.unwrap(), all);

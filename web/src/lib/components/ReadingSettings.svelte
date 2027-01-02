@@ -1,7 +1,13 @@
 <script lang="ts">
 	// Settings > Reading: the language translations are shown in and the dictionaries wanted on
 	// your devices. Saved with the account (ADR 0025).
-	import { account, chooseDictionaries, chooseTranslationTarget } from '../account.svelte';
+	import {
+		account,
+		chooseDictionaries,
+		chooseKeepWords,
+		chooseTranslationTarget
+	} from '../account.svelte';
+	import { session } from '../session.svelte';
 	import { loadTargetLanguage, safeStorage } from '../dictionary/language';
 	import { t } from '../i18n/index.svelte';
 	import { browserStorage, setShowTimeLeft, showTimeLeft } from '../reading/pace';
@@ -36,6 +42,19 @@
 			void chooseTranslationTarget(language);
 		}}
 	/>
+	{#if account.settings && session.info?.features?.words}
+		<label class="check">
+			<input
+				type="checkbox"
+				checked={account.settings.keep_words !== false}
+				onchange={(e) => void chooseKeepWords(e.currentTarget.checked)}
+			/>
+			<span>
+				{t('common.keepWords')}
+				<span class="muted hint">{t('common.keepWordsHelp')}</span>
+			</span>
+		</label>
+	{/if}
 	{#if account.settings}
 		<DictionaryChoices
 			selected={account.settings.dictionaries}

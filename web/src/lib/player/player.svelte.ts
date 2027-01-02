@@ -17,7 +17,16 @@ import { fileContentUrl, listItemFiles } from '../api/works';
 import { basename, errorMessage, sortTracks } from '../format';
 import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 import { audioLocator, audioPercent } from '../reader/locator';
-import { endVisit, goBack, startVisit, visiting } from '../reader/visit.svelte';
+import {
+	endVisit,
+	goBack,
+	keepPlace,
+	leaveItem,
+	looking,
+	startLook,
+	startVisit,
+	visiting
+} from '../reader/visit.svelte';
 import { ListeningTracker, type ListeningChunk } from './listening';
 import {
 	AFTER_MS,
@@ -189,12 +198,17 @@ export interface Moment {
  */
 export async function openAudio(
 	itemId: number,
-	options: { autoplay?: boolean; moment?: Moment } = {}
+	options: { autoplay?: boolean; moment?: Moment; look?: boolean } = {}
 ): Promise<void> {
 	el();
 	const moment = options.moment;
 	if (player.itemId === itemId && player.status === 'ready') {
-		if (moment) visitMoment(itemId, moment);
+		if (options.look && !visiting(itemId)) {
+			// What was heard until now is kept; from here on nothing is.
+			flushListening();
+			saveNow();
+			startLook(itemId);
+		} else if (moment) visitMoment(itemId, moment);
 		else if (visiting(itemId)) goBack(itemId);
 		if (options.autoplay) await play();
 		return;
@@ -246,6 +260,7 @@ export async function openAudio(
 			momentEnd = start + moment.span;
 			playContinues = false;
 		}
+		if (options.look) startLook(itemId);
 		player.position = start;
 		player.marks = loadMarks(itemId);
 		// The pause that ended the last time: play goes back a little from it.
@@ -298,6 +313,14 @@ function returnTo(position: number, resume: boolean): void {
 	if (resume) void play();
 }
 
+/** "Keep this place": what was "Just look" is listening now. */
+export function keepListening(): void {
+	// What was heard while looking is not counted.
+	flushListening();
+	keepPlace(player.itemId);
+	saveNow();
+}
+
 /** Listen on from here: the visit is over and the position counts again. */
 export function continueFromHere(): void {
 	endVisit(player.itemId);
@@ -346,7 +369,7 @@ async function closeCurrent(): Promise<void> {
 	tracker = null;
 	momentEnd = null;
 	// After the last save: nothing of a visit was stored.
-	endVisit(player.itemId);
+	leaveItem(player.itemId);
 	clearSleep();
 	player.playing = false;
 	player.buffering = false;
@@ -840,7 +863,7 @@ function saveNow(finished = false): void {
 // ---- listening sessions ----
 
 function queueListening(chunk: ListeningChunk): void {
-	if (player.itemId === null) return;
+	if (player.itemId === null || looking(player.itemId)) return;
 	outbox.push({
 		itemId: player.itemId,
 		body: { seconds: chunk.seconds, started_at: chunk.started_at, client_id: chunk.client_id }

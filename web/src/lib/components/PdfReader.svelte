@@ -32,7 +32,7 @@
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
-	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
 	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import VisitBanner from './VisitBanner.svelte';
 
@@ -47,6 +47,8 @@
 		workLanguage?: string | null;
 		/** Opened from a clipping: go there instead of the saved position. */
 		spot?: Spot | null;
+		/** "Just look" (ADR 0039): nothing is kept until "Keep this place". */
+		look?: boolean;
 	}
 
 	let {
@@ -57,8 +59,12 @@
 		initial,
 		workId,
 		workLanguage = null,
-		spot = null
+		spot = null,
+		look = false
 	}: Props = $props();
+
+	// Before anything can be saved or timed.
+	if (untrack(() => look && !spot)) startLook(untrack(() => itemId));
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let scroller: HTMLElement | undefined = $state();
@@ -453,6 +459,13 @@
 		});
 	}
 
+	/** "Keep this place" after "Just look". */
+	function keepHere() {
+		tracking = true;
+		savePosition();
+		void saver?.flush();
+	}
+
 	function zoomBy(dir: 1 | -1) {
 		zoom = nextZoom(scale, dir);
 		fit = 'custom';
@@ -613,7 +626,7 @@
 		clearTimeout(selectionTimer);
 		saver?.dispose();
 		timer.dispose();
-		endVisit(itemId);
+		leaveItem(itemId);
 		void engine?.destroy();
 	});
 </script>
@@ -835,7 +848,7 @@
 		</div>
 
 		<SelectionPopup {tools} width={stageWidth} height={stageHeight} />
-		<div class="visit-slot"><VisitBanner {itemId} /></div>
+		<div class="visit-slot"><VisitBanner {itemId} onkeep={keepHere} /></div>
 		{#if tools.message && !tools.open}
 			<p class="toast" role="status">{tools.message}</p>
 		{/if}

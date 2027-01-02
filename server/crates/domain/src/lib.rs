@@ -3,10 +3,12 @@
 pub mod age;
 pub mod author;
 pub mod completeness;
+pub mod font;
 pub mod genre;
 pub mod link;
 pub mod manga;
 pub mod similar;
+pub mod words;
 pub mod xpointer;
 
 use std::fmt;

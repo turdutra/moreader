@@ -93,7 +93,7 @@
 	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
 	import { createReadingTimer } from '../reading/timer';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
-	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
+	import { endVisit, leaveItem, startLook, startVisit, visiting } from '../reader/visit.svelte';
 	import ComicThumbs from './ComicThumbs.svelte';
 	import ComicWebtoon from './ComicWebtoon.svelte';
 	import CropDialog from './CropDialog.svelte';
@@ -118,6 +118,8 @@
 		seriesHref?: string | null;
 		/** Opened from a clipping: its page instead of the saved position. */
 		spot?: Spot | null;
+		/** "Just look" (ADR 0039): nothing is kept until "Keep this place". */
+		look?: boolean;
 	}
 
 	let {
@@ -130,8 +132,12 @@
 		direction: workDirection = null,
 		next = null,
 		seriesHref = null,
-		spot = null
+		spot = null,
+		look: justLook = false
 	}: Props = $props();
+
+	// Before anything can be saved or timed.
+	if (untrack(() => justLook && !spot)) startLook(untrack(() => itemId));
 
 	function storage(): Storage | null {
 		try {
@@ -484,6 +490,19 @@
 		}
 	}
 
+	/** "Keep this place" after "Just look". */
+	function keepHere() {
+		tracking = true;
+		const total = count;
+		if (phase !== 'ready' || total === 0) return;
+		saver?.save({
+			locator: comicLocator(shownPage, total),
+			percent: comicPercent(shownPage, total),
+			updated_at: nowSeconds()
+		});
+		void saver?.flush();
+	}
+
 	// Save the position when it changes, once the reader has acted.
 	$effect(() => {
 		const page = shownPage;
@@ -798,7 +817,7 @@
 			motion.removeEventListener('change', onMotion);
 			saver?.dispose();
 			timer.dispose();
-			endVisit(itemId);
+			leaveItem(itemId);
 			preloaded.clear();
 		};
 	});
@@ -1044,7 +1063,7 @@
 			</div>
 		{/if}
 
-		<div class="visit-slot"><VisitBanner {itemId} /></div>
+		<div class="visit-slot"><VisitBanner {itemId} onkeep={keepHere} /></div>
 
 		{#if conflict}
 			<div class="banner" role="status">

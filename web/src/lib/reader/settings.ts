@@ -5,6 +5,8 @@
 export type Flow = 'paginated' | 'scrolled';
 export type Theme = 'auto' | 'light' | 'dark' | 'sepia';
 export type Margin = 'narrow' | 'normal' | 'wide';
+/** The book's own font, one of ours, or one the user uploaded (`own:<id>`). */
+export type FontChoice = 'book' | 'serif' | 'sans' | 'dyslexic' | `own:${number}`;
 
 export interface ReaderSettings {
 	flow: Flow;
@@ -14,6 +16,9 @@ export interface ReaderSettings {
 	lineHeight: number;
 	margin: Margin;
 	theme: Theme;
+	font: FontChoice;
+	/** Both edges straight, with hyphenation. Off: as the book has it. */
+	justified: boolean;
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -21,7 +26,9 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
 	fontPercent: 100,
 	lineHeight: 1.5,
 	margin: 'normal',
-	theme: 'auto'
+	theme: 'auto',
+	font: 'book',
+	justified: false
 };
 
 export const FONT_PERCENT_MIN = 70;
@@ -67,8 +74,70 @@ export function normalizeSettings(raw: unknown): ReaderSettings {
 			d.lineHeight
 		),
 		margin: o.margin === 'narrow' || o.margin === 'wide' ? o.margin : d.margin,
-		theme: o.theme === 'light' || o.theme === 'dark' || o.theme === 'sepia' ? o.theme : d.theme
+		theme: o.theme === 'light' || o.theme === 'dark' || o.theme === 'sepia' ? o.theme : d.theme,
+		font: isFontChoice(o.font) ? o.font : d.font,
+		justified: o.justified === true
 	};
+}
+
+function isFontChoice(value: unknown): value is FontChoice {
+	return typeof value === 'string' && /^(book|serif|sans|dyslexic|own:[1-9]\d{0,15})$/.test(value);
+}
+
+/** The id of an uploaded font, when one is chosen. */
+export function ownFontId(font: FontChoice): number | null {
+	return font.startsWith('own:') ? Number(font.slice(4)) : null;
+}
+
+// --- "Only for this book" ---
+
+/** The settings about type, which a book can have for itself; the theme and the layout stay general. */
+export const BOOK_KEYS = ['font', 'fontPercent', 'lineHeight', 'margin', 'justified'] as const;
+export type BookSettings = Pick<ReaderSettings, (typeof BOOK_KEYS)[number]>;
+
+const BOOKS_KEY = 'moreader.reader.books';
+/** Books with settings of their own that are remembered; the one unused longest goes first. */
+export const MAX_BOOK_SETTINGS = 200;
+
+function bookEntries(storage: Pick<Storage, 'getItem'> | null): [number, unknown][] {
+	try {
+		const parsed: unknown = JSON.parse(storage?.getItem(BOOKS_KEY) ?? '[]');
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter(
+			(e): e is [number, unknown] => Array.isArray(e) && typeof e[0] === 'number'
+		);
+	} catch {
+		return [];
+	}
+}
+
+export function bookPart(s: ReaderSettings): BookSettings {
+	const { font, fontPercent, lineHeight, margin, justified } = s;
+	return { font, fontPercent, lineHeight, margin, justified };
+}
+
+/** The settings a book has for itself, or `null`. */
+export function loadBookSettings(
+	storage: Pick<Storage, 'getItem'> | null,
+	book: number
+): BookSettings | null {
+	const found = bookEntries(storage).find(([id]) => id === book);
+	return found ? bookPart(normalizeSettings(found[1])) : null;
+}
+
+/** Keep (`settings`) or drop (`null`) the settings of a book. */
+export function saveBookSettings(
+	storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+	book: number,
+	settings: BookSettings | null
+): void {
+	const others = bookEntries(storage).filter(([id]) => id !== book);
+	const all = settings ? [[book, settings], ...others] : others;
+	try {
+		storage?.setItem(BOOKS_KEY, JSON.stringify(all.slice(0, MAX_BOOK_SETTINGS)));
+	} catch {
+		// private mode or a full disk
+	}
 }
 
 export function loadSettings(storage: Pick<Storage, 'getItem'> | null): ReaderSettings {
@@ -127,7 +196,11 @@ export function marginMaxInline(margin: Margin): number {
  * A footnote is hidden because its link shows it (notes.ts). Endnotes and other notes stay on their
  * page: a chapter of notes would be empty without them.
  */
-export function epubCss(settings: ReaderSettings, systemDark: boolean): string {
+export function epubCss(
+	settings: ReaderSettings,
+	systemDark: boolean,
+	faces: FontFace[] = []
+): string {
 	const c = themeColors(settings.theme, systemDark);
 	return `
     @namespace epub "http://www.idpf.org/2007/ops";
@@ -149,5 +222,65 @@ export function epubCss(settings: ReaderSettings, systemDark: boolean): string {
     img, svg, video { max-width: 100%; }
     pre { white-space: pre-wrap !important; }
     aside[epub|type~="footnote"] { display: none; }
-`;
+${fontCss(settings.font, faces)}${settings.justified ? JUSTIFY_CSS : ''}`;
 }
+
+/** One file of a font the book's frame loads. The URL is absolute: a chapter is a `blob:` page. */
+export interface FontFace {
+	url: string;
+	weight?: number;
+	style?: 'normal' | 'italic';
+}
+
+const LOADED_FAMILY = 'moreader-chosen';
+/** Everything but code and formulas, which need their own letters. */
+const TEXT = 'body, body :not(pre, pre *, code, code *, kbd, samp, tt, math, math *)';
+
+function fontCss(font: FontChoice, faces: FontFace[]): string {
+	let family: string;
+	let css = '';
+	if (font === 'book') return '';
+	if (font === 'serif')
+		family = "Georgia, 'Times New Roman', serif"; // i18n-ignore
+	else if (font === 'sans') family = 'system-ui, -apple-system, Roboto, Arial, sans-serif';
+	else {
+		// A font that cannot be loaded (deleted, or no address yet) leaves the book's own.
+		if (faces.length === 0) return '';
+		family = `'${LOADED_FAMILY}', ${font === 'dyslexic' ? 'sans-serif' : 'serif'}`;
+		css = faces
+			.map(
+				(f) =>
+					`    @font-face { font-family: '${LOADED_FAMILY}'; src: url("${f.url.replace(/["\\\n]/g, '')}");` +
+					` font-weight: ${f.weight ?? '100 900'}; font-style: ${f.style ?? 'normal'}; font-display: swap; }\n`
+			)
+			.join('');
+	}
+	return `${css}    ${TEXT} { font-family: ${family} !important; }\n`;
+}
+
+// Verse, headings, code, tables and what a book centres or sets right are never justified.
+const NOT_JUSTIFIED = [
+	'[epub|type~="z3998:verse"] *',
+	'[epub|type~="z3998:poem"] *',
+	'[class*="verse" i]',
+	'[class*="verse" i] *',
+	'[class*="poem" i]',
+	'[class*="poem" i] *',
+	'[class*="poetry" i] *',
+	'[class*="center" i]',
+	'[class*="centre" i]',
+	'[class*="right" i]',
+	'[align="center"]',
+	'[align="right"]',
+	'[style*="center"]',
+	'table *',
+	'pre *',
+	'nav *'
+].join(', ');
+
+const JUSTIFY_CSS = `    :is(p, li, dd):not(${NOT_JUSTIFIED}) {
+        text-align: justify !important;
+        -webkit-hyphens: auto !important;
+        hyphens: auto !important;
+    }
+`;
