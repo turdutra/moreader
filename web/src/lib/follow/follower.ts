@@ -118,6 +118,12 @@ export class Follower {
 		}
 	}
 
+	/** When the next sentence of this chapter starts; null when that is not known. */
+	startAfter(t: number): number | null {
+		const list = this.chapter === null ? null : this.cache.get(this.chapter);
+		return Array.isArray(list) ? (list[sentenceAt(list, t) + 1]?.start ?? null) : null;
+	}
+
 	/** A page was turned by hand. */
 	letGo(): void {
 		if (!this.attached) return;

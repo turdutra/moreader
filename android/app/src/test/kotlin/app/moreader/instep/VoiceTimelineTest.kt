@@ -7,6 +7,7 @@ import app.moreader.data.instep.firstFrom
 import app.moreader.data.instep.holding
 import app.moreader.data.instep.isSure
 import app.moreader.data.instep.spoken
+import app.moreader.data.instep.startAfter
 import app.moreader.feature.reader.VoiceSentence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,13 @@ class VoiceTimelineTest {
         assertEquals("He went out at last.", sentences.at(20.9)?.sentence?.text)
         assertNull(sentences.at(21.5))
         assertEquals(30.0, sentences.at(30.0)?.start)
+    }
+
+    @Test fun `when the next sentence starts`() {
+        assertEquals(10.0, sentences.startAfter(0.0))
+        assertEquals(14.0, sentences.startAfter(10.0))
+        assertEquals(30.0, sentences.startAfter(20.0))
+        assertNull(sentences.startAfter(30.0))
     }
 
     @Test fun `a sentence is told apart by its neighbours, and a short one without any is not marked`() {

@@ -122,6 +122,11 @@ class PlaybackManager(
      * client ([DefaultDataSource] hands http(s) to the factory it is given).
      */
     private val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+    private val audioSources =
+        DefaultMediaSourceFactory(
+            NoChapterTitles.Factory(dataSourceFactory),
+            DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true),
+        )
     private var exo: ExoPlayer? = null
     private val exoState = MutableStateFlow<ExoPlayer?>(null)
 
@@ -200,9 +205,8 @@ class PlaybackManager(
     fun player(): ExoPlayer =
         exo ?: ExoPlayer
             .Builder(context)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(dataSourceFactory, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)),
-            ).setAudioAttributes(
+            .setMediaSourceFactory(audioSources)
+            .setAudioAttributes(
                 AudioAttributes
                     .Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -534,9 +538,8 @@ class PlaybackManager(
         val source =
             ConcatenatingMediaSource2
                 .Builder()
-                .setMediaSourceFactory(
-                    DefaultMediaSourceFactory(dataSourceFactory, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)),
-                ).setMediaItem(whole)
+                .setMediaSourceFactory(audioSources)
+                .setMediaItem(whole)
                 .apply {
                     for (track in loaded.tracks) {
                         val item = MediaItem

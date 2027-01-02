@@ -508,6 +508,9 @@ class Session:
                 "the next volume to be made ready (is the place near the end, and the network unmetered?)",
             )
             time.sleep(3)
+            # Nobody can open a comic over another: the page on screen would be taken along.
+            self.phone.steer(what="back")
+            self.pause()
             marks, drawn = self.tapped(self.options.next, "comic")
             tap = first(marks, "open.tap")
             self.results.add("comic next", "tap to page drawn", drawn.at - tap.at)
@@ -619,6 +622,7 @@ def main():
         phone.listen()
         try:
             if options.items:
+                phone.stop()
                 begin, _ = phone.start()
                 phone.steer(what="items")
                 phone.wait(lambda m: m.name == "steer.listed", begin, 15, "the list")

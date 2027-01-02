@@ -32,7 +32,10 @@ The phone was tried again after #98: the place stays through three sizes up and 
 chapter for up to 2 s a sentence; a long import made other people's saves fail; the website loads a third less script than before the audit, and less than 0.4.1. The runs to make
 on the phone are in #104. **Security and stability audit (the same day):** server #106, data #108 (migration 0036), website #109, app #107, together in #110.
 No serious hole in a released version of the server or the website; lost places were the worst of it (also in 0.4.1). Left for the owner: the aligner in a tighter box (Landlock, a new
-dependency), a limit of imports for each account. **Next:** the phone in the morning ("Listen" with sound, the runs of #104, the list of #107), then one pull request to `main`.
+dependency), a limit of imports for each account. **On the phone (2027-01-02, Pixel 9, #112):** "Listen" heard by Arthur; an M4B began 30 s after "play" (Media3 reads every chapter title first; 6 s now) and the mark came up
+to half a second late (now 0.05 s). Good: page turns and chapter change with the voice, "Back to the voice", "Listen from here", text size, screen off, headset play with the app
+gone (server there and away), "Keep this place" after Android ended the app, a saved moment, a picture far into a chapter. Times: start 0.15 s, comic 0.19 s, next volume 0.13 s, ebook
+0.77 s, PDF 0.29 s. Not tried there: a clipping and a turned phone, MOBI/AZW3, Android Auto, shaking. **Next:** Arthur merges #111.
 
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which

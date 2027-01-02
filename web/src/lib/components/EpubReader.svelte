@@ -31,7 +31,7 @@
 	import type { InStep } from '../api/inStep';
 	import { chapterOf, placeAt } from '../inStep/map';
 	import { Follower, type FollowView } from '../follow/follower';
-	import { openAudio, pause, player, seek } from '../player/player.svelte';
+	import { openAudio, pause, player, positionNow, seek } from '../player/player.svelte';
 	import InStepBanner from './InStepBanner.svelte';
 	import { ReturnPoint } from '../reader/returnPoint.svelte';
 	import { actionForKey, type PageAction } from '../reader/pageActions';
@@ -498,6 +498,22 @@
 				follower = null;
 			} else if (player.status === 'ready') void f.update(seconds);
 		});
+		// The browser says where it is four times a second only: a sentence is marked when it starts.
+		const next = gone || !player.playing ? null : f.startAfter(seconds);
+		if (next === null) return;
+		let timer = 0;
+		const arm = (from: number) => {
+			timer = window.setTimeout(
+				() => {
+					const at = positionNow();
+					if (at < next) arm(at);
+					else void f.update(at);
+				},
+				Math.max(10, ((next - from) / player.rate) * 1000)
+			);
+		};
+		arm(seconds);
+		return () => clearTimeout(timer);
 	});
 
 	// A pause: both places are of this moment.

@@ -52,11 +52,15 @@ fun VoiceSentence.isSure(): Boolean = text.isNotBlank() && (text.length >= SURE_
 
 /** The sentence spoken at [seconds] of a list in the order of its starts; null before, after, and in what has none. */
 fun List<Spoken>.at(seconds: Double): Spoken? {
-    // Never "found": the place is where the first sentence that starts later would be.
-    val later = -binarySearch { if (it.start <= seconds) -1 else 1 } - 1
-    val last = getOrNull(later - 1) ?: return null
+    val last = getOrNull(firstAfter(seconds) - 1) ?: return null
     return last.takeIf { seconds < it.end + HOLD_S }
 }
+
+/** When the next sentence after [seconds] starts; null when there is none. */
+fun List<Spoken>.startAfter(seconds: Double): Double? = getOrNull(firstAfter(seconds))?.start
+
+/** Never "found": the place is where the first sentence that starts later would be. */
+private fun List<Spoken>.firstAfter(seconds: Double) = -binarySearch { if (it.start <= seconds) -1 else 1 } - 1
 
 /** The first sentence of these that starts at [progression] of its file or later. */
 fun List<Spoken>.firstFrom(progression: Double): Spoken? = firstOrNull { it.sentence.progression >= progression - SAME_PLACE }
