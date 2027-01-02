@@ -11,6 +11,7 @@ import app.moreader.data.download.LocalDownloads
 import app.moreader.data.export.AnnotationExporter
 import app.moreader.data.fonts.FontRepository
 import app.moreader.data.instep.InStepPort
+import app.moreader.data.instep.VoiceSource
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.library.LibraryFilters
@@ -80,6 +81,8 @@ class AccountServices(
     val recentFiles: RecentFiles = RecentFiles(),
     /** The other format's place (ADR 0040); null in tests that need none. */
     val inStep: InStepPort? = null,
+    /** "Listen" in the ebook reader (ADR 0040, level 2); null in tests that need none. */
+    val voice: VoiceSource? = null,
     /** Makes the books that are read at the moment ready (ADR 0035); null in tests that need none. */
     val ahead: ContinueAhead? = null,
     /** Makes the next volume of a comic ready near the end of one (ADR 0039 slice 8); null in tests that need none. */

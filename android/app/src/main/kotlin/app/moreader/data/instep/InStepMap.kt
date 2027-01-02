@@ -109,7 +109,8 @@ class InStepMap(
     /** The words of the place read at [seconds]. */
     fun titleAt(seconds: Double): String = titles.lastOrNull { it.seconds <= seconds }?.title.orEmpty()
 
-    private fun chapterOf(href: String): Int? {
+    /** The index in [chapters] of the file [href] names. */
+    fun chapterOf(href: String): Int? {
         val wanted = plain(href)
         if (wanted.isEmpty()) return null
         val exact = chapters.indexOfFirst { plain(it) == wanted }

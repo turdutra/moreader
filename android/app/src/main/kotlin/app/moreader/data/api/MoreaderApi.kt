@@ -345,6 +345,66 @@ class MoreaderApi(
             }
         }
 
+    /**
+     * The sentences of the pair with [itemId] (ADR 0040, level 2): of one [chapter], or the whole book. Null when there
+     * is no such list.
+     */
+    suspend fun sentences(
+        workId: Long,
+        itemId: Long,
+        chapter: Int? = null,
+    ): SentencesDto? =
+        if (reachability?.failsFast() == true) {
+            throw ServerUnreachableException("The server could not be reached just now")
+        } else {
+            val query = mapOf("item" to itemId.toString()) + listOfNotNull(chapter?.let { "chapter" to it.toString() })
+            try {
+                // The whole list can be a megabyte.
+                val client = if (chapter == null) client.forTransfers() else client
+                execute(request(Endpoints.inStepSentences, idArg(workId), query), client) {
+                    if (it.code == 204) null else decode(it, SentencesDto.serializer())
+                }
+            } catch (e: ApiException) {
+                if (e.status != 404) throw e
+                null
+            }
+        }
+
+    // ---- preparing a book for following the voice (admins) ----
+
+    suspend fun voiceModels(): List<VoiceModelDto> = get(Endpoints.listVoiceModels, ListSerializer(VoiceModelDto.serializer()))
+
+    /** [language] comes from the server's own list, and goes into a path. */
+    private fun languageArg(language: String): Map<String, String> {
+        require(LANGUAGE_CODE.matches(language)) { "not a language code" }
+        return mapOf("language" to language)
+    }
+
+    suspend fun installVoiceModel(language: String) {
+        execute(request(Endpoints.installVoiceModel, languageArg(language), body = "")) { }
+    }
+
+    suspend fun removeVoiceModel(language: String) = sendNoContent(Endpoints.removeVoiceModel, languageArg(language))
+
+    /** Null from a server without the route, and for a book that is gone. */
+    suspend fun alignment(workId: Long): AlignmentDto? =
+        try {
+            get(Endpoints.getAlignment, AlignmentDto.serializer(), pathArgs = idArg(workId))
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+            null
+        }
+
+    suspend fun startAlignment(workId: Long) {
+        execute(request(Endpoints.startAlignment, idArg(workId), body = "")) { }
+    }
+
+    suspend fun acceptAlignment(workId: Long) {
+        execute(request(Endpoints.acceptAlignment, idArg(workId), body = "")) { }
+    }
+
+    suspend fun removeAlignment(workId: Long) = sendNoContent(Endpoints.removeAlignment, idArg(workId))
+
     suspend fun chapters(id: Long): List<ChapterDto> =
         get(Endpoints.listItemChapters, ListSerializer(ChapterDto.serializer()), pathArgs = idArg(id))
 
