@@ -264,6 +264,8 @@ export interface GearState {
 	deletable: boolean;
 	/** Files of this book the scanner set aside (admins). */
 	quarantined: { id: number; path: string }[];
+	/** The ebook can be prepared to follow the audiobook (admins, ADR 0040). */
+	followVoice?: boolean;
 }
 
 /**
@@ -286,6 +288,7 @@ export function gearSections(state: GearState): MenuSection[] {
 	if (state.admin) {
 		const admin: MenuItem[] = [{ id: 'edit', label: t('common.editDetails') }];
 		if (state.formats > 1) admin.push({ id: 'split', label: t('web.book.splitFormat') });
+		if (state.followVoice) admin.push({ id: 'follow', label: t('web.follow.menu') });
 		admin.push(
 			{ id: 'merge', label: t('web.book.mergeInto') },
 			{ id: 'rematch', label: t('common.matchAgain') }
