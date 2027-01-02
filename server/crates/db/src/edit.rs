@@ -610,6 +610,12 @@ async fn repoint_work_data(
         .bind(old)
         .execute(&mut **tx)
         .await?;
+    // Words with an item follow it by themselves; these are the ones whose file is gone.
+    sqlx::query("UPDATE user_words SET work_id = ? WHERE work_id = ?")
+        .bind(into)
+        .bind(old)
+        .execute(&mut **tx)
+        .await?;
     link::repoint_splits_tx(tx, old, into).await?;
     reviews::move_reviews_and_reads_tx(tx, old, into, now).await
 }

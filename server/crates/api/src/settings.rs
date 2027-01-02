@@ -209,6 +209,10 @@ pub struct AccountSettings {
     pub library_filter: Option<LibraryFilter>,
     /// The default sort of the Library, as `sort` of `GET /api/v1/works`; null: by title.
     pub library_sort: Option<String>,
+    /// Keep the words that are looked up (on by default). Always sent; optional here because
+    /// older servers do not have it.
+    #[schema(required = false)]
+    pub keep_words: bool,
 }
 
 impl AccountSettings {
@@ -244,6 +248,7 @@ impl AccountSettings {
             translation_target: s.translation_target,
             dictionaries: s.dictionaries,
             setup_done: s.setup_done,
+            keep_words: s.keep_words,
         })
     }
 }
@@ -273,6 +278,9 @@ pub struct UpdateSettingsRequest {
     #[serde(default, deserialize_with = "crate::reviews::double_option")]
     #[schema(value_type = Option<String>)]
     pub library_sort: Option<Option<String>>,
+    /// Keep the words that are looked up.
+    #[serde(default)]
+    pub keep_words: Option<bool>,
 }
 
 fn language_code(code: &str) -> Result<(), ApiError> {
@@ -355,6 +363,7 @@ pub(crate) async fn update(
         dictionaries,
         setup_done: req.setup_done,
         library_sort: req.library_sort,
+        keep_words: req.keep_words,
         library_filter: match req.library_filter {
             None => None,
             Some(None) => Some(None),
