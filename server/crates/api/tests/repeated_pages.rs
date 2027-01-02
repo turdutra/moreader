@@ -44,19 +44,20 @@ fn volume(n: u8, second: Option<&[u8]>, last: Option<&[u8]>) -> Vec<(String, Vec
 /// `write_zip` or `write_tar`.
 type Writer = fn(&std::path::Path, &[(&str, &[u8])]);
 
-fn write(lib: &Library, name: &str, pages: &[(String, Vec<u8>)], writer: Writer) {
+fn write(dir: &std::path::Path, name: &str, pages: &[(String, Vec<u8>)], writer: Writer) {
     let entries: Vec<(&str, &[u8])> = pages
         .iter()
         .map(|(n, d)| (n.as_str(), d.as_slice()))
         .collect();
-    writer(&lib.dir.path().join(name), &entries);
+    writer(&dir.join(name), &entries);
 }
 
 async fn scan(lib: &Library) {
-    let library = db::libraries::get(lib.app.db(), lib.library_id)
-        .await
-        .unwrap()
-        .unwrap();
+    scan_library(lib, lib.library_id).await;
+}
+
+async fn scan_library(lib: &Library, id: i64) {
+    let library = db::libraries::get(lib.app.db(), id).await.unwrap().unwrap();
     let sink = FsCoverSink::new(lib.app.config.path());
     let options = ScanOptions {
         min_file_age: Duration::ZERO,
@@ -91,7 +92,7 @@ async fn saga(lib: &Library) -> (Vec<i64>, i64) {
     for n in 1..=6u8 {
         let advert = (n <= 3).then_some(ADVERT);
         write(
-            lib,
+            lib.dir.path(),
             &format!("Saga v0{n}.cbz"),
             &volume(n, Some(CREDITS), advert),
             write_zip,
@@ -196,7 +197,7 @@ async fn a_series_suggests_what_repeats_and_hiding_reaches_every_volume() {
 
     // A volume that arrives later.
     write(
-        &lib,
+        lib.dir.path(),
         "Saga v07.cbz",
         &volume(7, Some(CREDITS), None),
         write_zip,
@@ -206,7 +207,12 @@ async fn a_series_suggests_what_repeats_and_hiding_reaches_every_volume() {
     assert_eq!(hidden(&lib, seventh).await, [1]);
 
     // A file that was replaced: its new page 1 is another picture.
-    write(&lib, "Saga v02.cbz", &volume(2, None, None), write_zip);
+    write(
+        lib.dir.path(),
+        "Saga v02.cbz",
+        &volume(2, None, None),
+        write_zip,
+    );
     assert!(hidden(&lib, items[1]).await.is_empty());
     scan(&lib).await;
     assert_eq!(groups(&lib, series).await[0]["count"], 6);
@@ -251,7 +257,7 @@ async fn without_a_checksum_only_that_page_of_that_file_is_hidden() {
     let lib = Library::new().await;
     for n in 1..=3u8 {
         write(
-            &lib,
+            lib.dir.path(),
             &format!("Tape v0{n}.cbt"),
             &volume(n, Some(CREDITS), None),
             write_tar,
@@ -272,7 +278,12 @@ async fn without_a_checksum_only_that_page_of_that_file_is_hidden() {
     assert_eq!(shape(&found), [(true, 1, 1)]);
 
     // Another file at the same place: what was decided was about the old one.
-    write(&lib, "Tape v01.cbt", &volume(9, None, None), write_tar);
+    write(
+        lib.dir.path(),
+        "Tape v01.cbt",
+        &volume(9, None, None),
+        write_tar,
+    );
     scan(&lib).await;
     let now = item_at(&lib, "Tape v01.cbt").await;
     assert!(hidden(&lib, now).await.is_empty());
@@ -283,7 +294,7 @@ async fn hidden_in_one_series_is_only_suggested_in_another() {
     let lib = Library::new().await;
     let (items, _) = saga(&lib).await;
     write(
-        &lib,
+        lib.dir.path(),
         "Other v01.cbz",
         &volume(8, Some(CREDITS), None),
         write_zip,
@@ -300,20 +311,24 @@ async fn hidden_in_one_series_is_only_suggested_in_another() {
 #[tokio::test]
 async fn only_who_may_identify_and_only_what_they_may_see() {
     let lib = Library::new().await;
-    let (items, series) = saga(&lib).await;
-    // Two of the volumes move to a library the reader does not get.
-    let other = tempfile::tempdir().unwrap();
-    let other = db::libraries::create(lib.app.db(), "Other", other.path().to_str().unwrap(), None)
+    // Volumes 1 and 2 are in a library the reader will not get.
+    let away = tempfile::tempdir().unwrap();
+    let other = db::libraries::create(lib.app.db(), "Other", away.path().to_str().unwrap(), None)
         .await
         .unwrap();
-    for &item in &items[..2] {
-        sqlx::query("UPDATE items SET library_id = ? WHERE id = ?")
-            .bind(other.id)
-            .bind(item)
-            .execute(lib.app.db().pool())
-            .await
-            .unwrap();
+    for n in 1..=6u8 {
+        let dir = if n <= 2 { away.path() } else { lib.dir.path() };
+        let advert = (n <= 3).then_some(ADVERT);
+        let pages = volume(n, Some(CREDITS), advert);
+        write(dir, &format!("Saga v0{n}.cbz"), &pages, write_zip);
     }
+    scan(&lib).await;
+    scan_library(&lib, other.id).await;
+    let mut items = Vec::new();
+    for n in 1..=6 {
+        items.push(item_at(&lib, &format!("Saga v0{n}.cbz")).await);
+    }
+    let series = series_of(&lib, items[2]).await;
     let reader: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'reader'")
         .fetch_one(lib.app.db().pool())
         .await
@@ -368,7 +383,12 @@ async fn only_who_may_identify_and_only_what_they_may_see() {
 async fn the_background_pass_notes_the_ends_of_every_comic() {
     let lib = Library::new().await;
     let (items, _) = saga(&lib).await;
-    write(&lib, "Tape v01.cbt", &volume(1, None, None), write_tar);
+    write(
+        lib.dir.path(),
+        "Tape v01.cbt",
+        &volume(1, None, None),
+        write_tar,
+    );
     scan(&lib).await;
     api::fill_page_marks(lib.app.db()).await.unwrap();
     let marks: Vec<i64> =
