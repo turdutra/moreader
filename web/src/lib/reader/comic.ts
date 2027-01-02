@@ -284,27 +284,29 @@ export class PreloadCache<T> {
 export const WEBTOON_READ_LINE = 0.4;
 
 /**
- * The page in view in a continuous scroll. `tops` and `heights` are each page's offset and
- * height inside the scroll content. The page under the reading line (40% down the viewport) is the
+ * The page in view in a continuous scroll of `count` pages. `top` and `height` give a page's offset and
+ * height inside the scroll content; the browser is asked for those of a few pages only, as this runs
+ * with every frame of a scroll. The page under the reading line (40% down the viewport) is the
  * current one; at the very top it is the first and when the end of the last page is visible, the
  * last.
  */
 export function visiblePage(
-	tops: number[],
-	heights: number[],
+	count: number,
+	top: (page: number) => number,
+	height: (page: number) => number,
 	scrollTop: number,
 	viewportHeight: number
 ): number {
-	const n = tops.length;
-	if (n === 0) return 0;
+	if (count === 0) return 0;
 	if (scrollTop <= 0) return 0;
-	if (scrollTop + viewportHeight >= tops[n - 1] + (heights[n - 1] ?? 0) - 1) return n - 1;
+	const last = count - 1;
+	if (scrollTop + viewportHeight >= top(last) + height(last) - 1) return last;
 	const line = scrollTop + viewportHeight * WEBTOON_READ_LINE;
 	let lo = 0;
-	let hi = n - 1;
+	let hi = last;
 	while (lo < hi) {
 		const mid = (lo + hi + 1) >> 1;
-		if (tops[mid] <= line) lo = mid;
+		if (top(mid) <= line) lo = mid;
 		else hi = mid - 1;
 	}
 	return lo;

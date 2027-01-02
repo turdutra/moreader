@@ -167,7 +167,7 @@
 
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let failure = $state<string | null>(null);
-	let pages = $state<ComicPage[]>([]);
+	let pages = $state.raw<ComicPage[]>([]);
 	let settings = $state<ComicSettings>(
 		untrack(() => loadComicSettings(storage(), scope, workDirection))
 	);
