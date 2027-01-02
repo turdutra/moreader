@@ -42,6 +42,7 @@ mod me;
 mod opds;
 mod pages;
 mod password;
+mod places;
 mod progress;
 mod resize;
 mod reviews;

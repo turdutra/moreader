@@ -19,7 +19,29 @@ import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/p
 import { audioLocator, audioPercent } from '../reader/locator';
 import { endVisit, goBack, startVisit, visiting } from '../reader/visit.svelte';
 import { ListeningTracker, type ListeningChunk } from './listening';
-import { sleepDue, startSleep, type SleepSpec, type SleepTimer } from './sleepTimer';
+import {
+	AFTER_MS,
+	FADE_MS,
+	OFFER_MS,
+	SERIES_MS,
+	backFrom,
+	chapterStartAt,
+	isJump,
+	restartEnd,
+	rewindTarget
+} from './playbackRules';
+import {
+	addMark,
+	chooseSpeed,
+	loadChapterKeys,
+	loadMarks,
+	loadRewindAfterPause,
+	speedFor,
+	storeChapterKeys,
+	storeRewindAfterPause,
+	type PlayMark
+} from './playerStore';
+import { sleepDue, sleepVolume, startSleep, type SleepSpec, type SleepTimer } from './sleepTimer';
 import {
 	buildTimeline,
 	chapterIndexAt,
@@ -39,7 +61,6 @@ import {
 export const REWIND_S = 15;
 export const FORWARD_S = 30;
 export const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5] as const;
-const RATE_KEY = 'moreader.player.rate';
 
 export type PlayerStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -70,7 +91,15 @@ export const player = $state({
 	trackCount: 0,
 	sleep: null as SleepTimer | null,
 	/** Ticks every second while a sleep timer runs, so its label counts down. */
-	clock: Date.now()
+	clock: Date.now(),
+	/** Where "Back to ..." leads after a jump, or null. */
+	undo: null as number | null,
+	/** "Where I was": the book's newest jumps and pauses. */
+	marks: [] as PlayMark[],
+	/** Go back a little after a pause. */
+	rewindAfterPause: true,
+	/** "Next" and "previous" of a headset or keyboard change chapter instead of skipping. */
+	chapterKeys: false
 });
 
 // ---- module state (not reactive) ----
@@ -99,6 +128,28 @@ let sleepInterval: ReturnType<typeof setInterval> | undefined;
 let lastPositionStateAt = 0;
 const deviceKey = randomKey();
 
+// ---- pauses and jumps ----
+
+/** The pause that has not been resumed yet. */
+let pauseMark: PlayMark | null = null;
+/** Playing was heard since the last pause was noted. */
+let wasPlaying = false;
+/**
+ * Set after going back by itself: nothing is saved until playing passes this place again, so that
+ * other devices never take the step back for the listener's wish.
+ */
+let heldUntil: number | null = null;
+let undoAt = 0;
+/** Listening since the undo was offered, and the last time it was counted. */
+let undoHeard = 0;
+let undoTick: number | null = null;
+let sleepSpec: SleepSpec | null = null;
+/**
+ * The sleep timer that "play" starts again: from the start of its fade until a while after it fired.
+ * `until` is null while the timer runs and playing goes on.
+ */
+let again: { spec: SleepSpec; until: number | null } | null = null;
+
 function randomKey(): string {
 	try {
 		return crypto.randomUUID();
@@ -107,30 +158,13 @@ function randomKey(): string {
 	}
 }
 
-function loadRate(): number {
-	try {
-		const v = Number(localStorage.getItem(RATE_KEY));
-		return SPEEDS.includes(v as (typeof SPEEDS)[number]) ? v : 1;
-	} catch {
-		return 1;
-	}
-}
-
-function storeRate(rate: number): void {
-	try {
-		localStorage.setItem(RATE_KEY, String(rate));
-	} catch {
-		// ignore: the speed just resets next time
-	}
-}
-
 function el(): HTMLAudioElement {
 	if (audio) return audio;
 	audio = new Audio();
 	audio.preload = 'metadata';
 	audio.preservesPitch = true;
-	player.rate = loadRate();
-	audio.playbackRate = player.rate;
+	player.rewindAfterPause = loadRewindAfterPause();
+	player.chapterKeys = loadChapterKeys();
 	wire(audio);
 	if (typeof window !== 'undefined') {
 		window.addEventListener('pagehide', onPageHide);
@@ -157,7 +191,7 @@ export async function openAudio(
 	itemId: number,
 	options: { autoplay?: boolean; moment?: Moment } = {}
 ): Promise<void> {
-	const a = el();
+	el();
 	const moment = options.moment;
 	if (player.itemId === itemId && player.status === 'ready') {
 		if (moment) visitMoment(itemId, moment);
@@ -213,6 +247,10 @@ export async function openAudio(
 			playContinues = false;
 		}
 		player.position = start;
+		player.marks = loadMarks(itemId);
+		// The pause that ended the last time: play goes back a little from it.
+		pauseMark = !moment && player.marks[0]?.kind === 'pause' ? player.marks[0] : null;
+		setSpeed(speedFor(itemId, SPEEDS));
 		refreshTimelineState();
 		saver = createProgressSaver(itemId, { delayMs: 15_000, maxWaitMs: 15_000 });
 		tracker = new ListeningTracker({
@@ -221,7 +259,6 @@ export async function openAudio(
 		const where = locate(timeline, start);
 		loadTrack(where.index, where.offset, false);
 		player.status = 'ready';
-		a.playbackRate = player.rate;
 		setupMediaSession();
 		updateMediaPosition(true);
 		if (options.autoplay) await play();
@@ -241,10 +278,12 @@ function visitMoment(itemId: number, moment: Moment): void {
 		if (player.playing) saveNow();
 		else void saver?.flush();
 		const from = player.position;
-		const wasPlaying = player.playing;
-		startVisit(itemId, () => returnTo(from, wasPlaying));
+		const resume = player.playing;
+		startVisit(itemId, () => returnTo(from, resume));
 	}
-	seek(moment.at);
+	// A visit has its own way back.
+	player.undo = null;
+	jumpTo(moment.at);
 	momentEnd = clampPosition(timeline, moment.at) + moment.span;
 	playContinues = false;
 }
@@ -255,7 +294,7 @@ function returnTo(position: number, resume: boolean): void {
 		quietPause = true;
 		pause();
 	}
-	seek(position);
+	jumpTo(position);
 	if (resume) void play();
 }
 
@@ -292,6 +331,8 @@ function loadTrack(index: number, offset: number, autoplay: boolean): void {
 async function closeCurrent(): Promise<void> {
 	// Save the position first: stopping the element resets its clock.
 	if (player.status === 'ready') {
+		// Closed while playing: that is a pause too.
+		notePause();
 		audio?.pause();
 		flushListening();
 		await finishSaving();
@@ -314,6 +355,12 @@ async function closeCurrent(): Promise<void> {
 	player.chapters = [];
 	player.chapterIndex = -1;
 	player.trackCount = 0;
+	player.undo = null;
+	player.marks = [];
+	pauseMark = null;
+	wasPlaying = false;
+	heldUntil = null;
+	again = null;
 	pendingOffset = null;
 }
 
@@ -344,7 +391,10 @@ async function finishSaving(): Promise<void> {
 export async function play(): Promise<void> {
 	const a = audio;
 	if (!a || player.status !== 'ready') return;
-	if (player.total > 0 && player.position >= player.total - 0.5) seek(0);
+	if (player.total > 0 && player.position >= player.total - 0.5) jumpTo(0);
+	// During the sleep timer's fade and just after it, "play" means "give me that time again".
+	restartSleep();
+	rewindForResume();
 	try {
 		await a.play();
 	} catch (e) {
@@ -373,7 +423,6 @@ export async function togglePlay(): Promise<void> {
 	else await userPlay();
 }
 
-/** Go to `position` seconds on the whole-book timeline (changes file when needed). */
 /**
  * "Listen" on a book's page: from where I was, or pause and resume when it is the loaded one.
  * While a moment of it is being listened to, "Listen" means from where I was.
@@ -383,31 +432,127 @@ export function listenTo(itemId: number): void {
 	else void openAudio(itemId, { autoplay: true });
 }
 
-export function seek(position: number): void {
-	const a = audio;
-	if (!a || player.status !== 'ready') return;
-	const target = clampPosition(timeline, position);
-	const { index, offset } = locate(timeline, target);
+/**
+ * The listener moves by hand to `position` seconds on the whole-book timeline. `explicit`: to a
+ * chapter, a bookmark or along the bar, which can be undone however short.
+ */
+export function seek(position: number, explicit = true): void {
+	if (!audio || player.status !== 'ready') return;
+	const from = positionNow();
+	const to = clampPosition(timeline, position);
+	// A visit has its own way back.
+	if (!visiting(player.itemId) && isJump(from, to, explicit)) {
+		mark('jump', from);
+		offerUndo(from);
+	}
+	jumpTo(to);
+}
+
+/** "Back to ...": to where the jump began. */
+export function undoJump(): void {
+	const to = player.undo;
+	if (to === null) return;
+	player.undo = null;
+	jumpTo(to);
+}
+
+function offerUndo(from: number): void {
+	const now = Date.now();
+	const series = player.undo !== null && now - undoAt < SERIES_MS;
+	undoAt = now;
+	undoHeard = 0;
+	if (!series) player.undo = from;
+}
+
+/** Move to a chosen place: nothing is taken back from it, and it is saved. */
+function jumpTo(position: number): void {
+	if (!audio || player.status !== 'ready') return;
 	// The listener moved: the moment no longer ends playback. (The visit's own moves set this
 	// back, or end the visit.)
 	momentEnd = null;
 	playContinues = true;
+	pauseMark = null;
+	heldUntil = null;
+	place(clampPosition(timeline, position));
+	saveSoon();
+	updateMediaPosition(true);
+}
+
+/** Point the element at `target`, changing file when needed. */
+function place(target: number): void {
+	const a = el();
+	const { index, offset } = locate(timeline, target);
 	player.position = target;
 	player.chapterIndex = chapterIndexAt(player.chapters, target);
 	tracker?.reset();
 	if (index === trackIndex && a.readyState > 0) {
 		a.currentTime = offset;
+		pendingOffset = null;
 	} else if (index === trackIndex) {
 		pendingOffset = offset;
 	} else {
 		loadTrack(index, offset, player.playing);
 	}
-	saveSoon();
-	updateMediaPosition(true);
+}
+
+/** Where the element is on the whole book (or is about to be). */
+function positionNow(): number {
+	const offset = pendingOffset ?? audio?.currentTime;
+	return offset === undefined || Number.isNaN(offset)
+		? player.position
+		: toPosition(timeline, trackIndex, offset);
 }
 
 export function skipBy(delta: number): void {
-	seek(skip(timeline, player.position, delta));
+	seek(skip(timeline, positionNow(), delta), false);
+}
+
+// ---- pauses ----
+
+/** Remember a pause or a jump in "Where I was". */
+function mark(kind: PlayMark['kind'], position: number, back = 0): PlayMark {
+	const made: PlayMark = { kind, position_s: position, at: Date.now(), back_s: back };
+	if (player.itemId !== null) player.marks = addMark(player.itemId, made);
+	return made;
+}
+
+/** Playing stopped: remember where and when. */
+function notePause(): void {
+	if (!wasPlaying) return;
+	wasPlaying = false;
+	// A paused fade: "play" can still start the timer again for a while.
+	if (again && player.sleep) again.until = Date.now() + AFTER_MS + FADE_MS;
+	if (player.status !== 'ready' || visiting(player.itemId)) return;
+	pauseMark = mark('pause', positionNow());
+}
+
+/** Goes back a little after a pause, once; never saved as a move backwards (`heldUntil`). */
+function rewindForResume(): void {
+	const noted = pauseMark;
+	pauseMark = null;
+	if (!noted || !player.rewindAfterPause || visiting(player.itemId)) return;
+	const position = clampPosition(timeline, positionNow());
+	const target = rewindTarget(
+		position,
+		noted.position_s,
+		noted.back_s,
+		Date.now() - noted.at,
+		chapterStartAt(player.chapters, position)
+	);
+	if (target === null) return;
+	heldUntil = position;
+	place(target);
+	updateMediaPosition(true);
+}
+
+export function setRewindAfterPause(on: boolean): void {
+	player.rewindAfterPause = on;
+	storeRewindAfterPause(on);
+}
+
+export function setChapterKeys(on: boolean): void {
+	player.chapterKeys = on;
+	storeChapterKeys(on);
 }
 
 /** The file playing now (stored in a bookmark next to the time). */
@@ -443,20 +588,32 @@ export function nextChapter(): void {
 
 export function setRate(rate: number): void {
 	if (!SPEEDS.includes(rate as (typeof SPEEDS)[number])) return;
-	player.rate = rate;
-	if (audio) audio.playbackRate = rate;
-	storeRate(rate);
+	setSpeed(rate);
+	chooseSpeed(player.itemId, rate);
 	updateMediaPosition(true);
+}
+
+function setSpeed(rate: number): void {
+	player.rate = rate;
+	if (!audio) return;
+	// Loading the next file sets the speed back to the default one.
+	audio.defaultPlaybackRate = rate;
+	audio.playbackRate = rate;
 }
 
 // ---- sleep timer ----
 
 export function setSleep(spec: SleepSpec | null): void {
 	clearSleep();
+	again = null;
 	if (!spec) return;
-	const end = currentSectionEnd(timeline, player.chapters, player.position);
-	const timer = startSleep(spec, Date.now(), end);
+	startTimer(spec, currentSectionEnd(timeline, player.chapters, player.position));
+}
+
+function startTimer(spec: SleepSpec, sectionEnd: number): void {
+	const timer = startSleep(spec, Date.now(), sectionEnd);
 	if (!timer) return;
+	sleepSpec = spec;
 	player.sleep = timer;
 	player.clock = Date.now();
 	if (timer.kind === 'minutes') {
@@ -467,17 +624,55 @@ export function setSleep(spec: SleepSpec | null): void {
 	}
 }
 
+/** The same timer again, from here: "play" during the fade or just after. */
+function restartSleep(): void {
+	const open = again;
+	if (!open) return;
+	again = null;
+	if (open.until !== null && Date.now() > open.until) return;
+	clearSleep();
+	const position = clampPosition(timeline, positionNow());
+	startTimer(open.spec, restartEnd(timeline, player.chapters, position, player.rate));
+}
+
 function clearSleep(): void {
 	player.sleep = null;
 	if (sleepInterval !== undefined) clearInterval(sleepInterval);
 	sleepInterval = undefined;
+	if (audio) audio.volume = 1;
 }
 
+/** Fade, and stop when the timer is due; true when it fired. */
 function checkSleep(): boolean {
-	if (!sleepDue(player.sleep, Date.now(), player.position)) return false;
-	clearSleep();
-	pause();
+	const timer = player.sleep;
+	if (!timer) return false;
+	const position = positionNow();
+	if (!sleepDue(timer, Date.now(), position)) {
+		const volume = sleepVolume(timer, Date.now(), position, player.rate);
+		if (volume < 1 && player.playing && sleepSpec) again = { spec: sleepSpec, until: null };
+		if (audio) audio.volume = volume;
+		return false;
+	}
+	if (player.playing) sleepFired(position, chapterStartAt(player.chapters, position));
+	// Ran out while paused: nothing to stop and nothing to go back over.
+	else clearSleep();
 	return true;
+}
+
+/** The timer ran out: the place goes back by the length of the fade, and the book stops. */
+function sleepFired(from: number, chapterStart: number): void {
+	const spec = sleepSpec;
+	clearSleep();
+	again = spec ? { spec, until: Date.now() + AFTER_MS } : null;
+	const to = backFrom(from, player.rate, chapterStart);
+	// This pause is noted here, with what it already took back.
+	wasPlaying = false;
+	heldUntil = null;
+	place(to);
+	pause();
+	player.playing = false;
+	if (!visiting(player.itemId)) pauseMark = mark('pause', to, from - to);
+	saveNow();
 }
 
 // ---- the audio element ----
@@ -502,22 +697,37 @@ function wire(a: HTMLAudioElement): void {
 			void a.play().catch(() => undefined);
 		}
 	});
-	a.addEventListener('play', () => (player.playing = true));
+	a.addEventListener('play', () => {
+		player.playing = true;
+		// Playing that did not come through `play()` (the browser resumed by itself).
+		rewindForResume();
+	});
 	a.addEventListener('playing', () => {
 		player.playing = true;
 		player.buffering = false;
+		wasPlaying = true;
 		tracker?.reset();
 		updateMediaPosition(true);
 		setMediaPlaybackState();
 	});
-	a.addEventListener('waiting', () => (player.buffering = true));
+	a.addEventListener('waiting', () => {
+		player.buffering = true;
+		undoTick = null;
+	});
 	a.addEventListener('canplay', () => (player.buffering = false));
 	a.addEventListener('pause', () => {
 		player.playing = false;
 		player.buffering = false;
 		flushListening();
-		if (quietPause) quietPause = false;
-		else saveNow();
+		undoTick = null;
+		if (quietPause) {
+			quietPause = false;
+			wasPlaying = false;
+		} else {
+			// The end of a file is not a pause of the listener's.
+			if (!a.ended) notePause();
+			saveNow();
+		}
 		updateMediaPosition(true);
 		setMediaPlaybackState();
 	});
@@ -542,6 +752,7 @@ function onTime(): void {
 	if (player.playing) {
 		const chunk = tracker?.tick(Date.now()) ?? null;
 		if (chunk) queueListening(chunk);
+		countUndo();
 		if (checkSleep()) return;
 		if (momentEnd !== null && position >= momentEnd) {
 			momentEnd = null;
@@ -554,6 +765,16 @@ function onTime(): void {
 	updateMediaPosition(false);
 }
 
+/** The offer of "Back to ..." goes after a minute of listening. */
+function countUndo(): void {
+	const now = Date.now();
+	if (player.undo !== null && undoTick !== null) {
+		undoHeard += Math.min(Math.max(0, now - undoTick), 5000);
+		if (undoHeard >= OFFER_MS) player.undo = null;
+	}
+	undoTick = now;
+}
+
 function onEnded(): void {
 	const a = audio;
 	if (!a) return;
@@ -562,11 +783,8 @@ function onEnded(): void {
 	player.position = Math.max(player.position, endOfTrack);
 	if (trackIndex + 1 < tracks.length) {
 		if (sleepDue(player.sleep, Date.now(), player.position)) {
-			clearSleep();
-			// Park at the start of the next file so "play" continues from here.
-			loadTrack(trackIndex + 1, 0, false);
-			player.playing = false;
-			saveNow();
+			// The chapter that ended with the file, not the one that starts at this very second.
+			sleepFired(player.position, chapterStartAt(player.chapters, player.position - 0.01));
 			return;
 		}
 		loadTrack(trackIndex + 1, 0, true);
@@ -574,6 +792,9 @@ function onEnded(): void {
 	}
 	// The end of the book.
 	player.playing = false;
+	wasPlaying = false;
+	pauseMark = null;
+	again = null;
 	player.position = timeline.total;
 	flushListening();
 	saveNow(true);
@@ -589,6 +810,11 @@ function currentBody(finished = false) {
 	const offset =
 		pendingOffset ?? (audio && !Number.isNaN(audio.currentTime) ? audio.currentTime : 0);
 	const position = finished && total !== null ? total : player.position;
+	if (heldUntil !== null) {
+		// Gone back by itself and not yet heard again: the stored place stays.
+		if (position < heldUntil - 0.5) return null;
+		heldUntil = null;
+	}
 	return {
 		locator: audioLocator(fileId, position, offset, total),
 		percent: finished ? 100 : audioPercent(position, total),
@@ -600,12 +826,14 @@ function currentBody(finished = false) {
 /** Queue the position for a save (the saver sends it every ~15 seconds at most). */
 function saveSoon(): void {
 	if (!saver || player.status !== 'ready') return;
-	saver.save(currentBody());
+	const body = currentBody();
+	if (body) saver.save(body);
 }
 
 function saveNow(finished = false): void {
 	if (!saver || player.status !== 'ready') return;
-	saver.save(currentBody(finished));
+	const body = currentBody(finished);
+	if (body) saver.save(body);
 	void saver.flush();
 }
 
@@ -650,8 +878,9 @@ async function drainOutbox(): Promise<void> {
 }
 
 function onPageHide(): void {
+	notePause();
 	flushListening();
-	if (saver && player.status === 'ready') saver.save(currentBody());
+	saveSoon();
 	for (const { itemId, body } of outbox.splice(0)) addListeningKeepalive(itemId, body);
 }
 
@@ -686,8 +915,9 @@ function setupMediaSession(): void {
 	set('seekto', (d) => {
 		if (typeof d.seekTime === 'number') seek(d.seekTime);
 	});
-	set('previoustrack', () => previousChapter());
-	set('nexttrack', () => nextChapter());
+	// A wrong press on a headset must not lose the place: skip, unless chapters were asked for.
+	set('previoustrack', () => (player.chapterKeys ? previousChapter() : rewind()));
+	set('nexttrack', () => (player.chapterKeys ? nextChapter() : forward()));
 	set('stop', () => pause());
 }
 

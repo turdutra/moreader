@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 csv = "1.4"
+# One chapter of an EPUB, for KOReader's places (`xpointer`).
+quick-xml = { version = "0.42", features = ["escape-html"] }
 unicode-normalization = "0.1.26"
 
 [lints]

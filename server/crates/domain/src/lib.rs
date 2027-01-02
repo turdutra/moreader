@@ -7,6 +7,7 @@ pub mod import;
 pub mod link;
 pub mod manga;
 pub mod similar;
+pub mod xpointer;
 
 use std::fmt;
 
