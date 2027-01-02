@@ -147,8 +147,20 @@ Decided while building it:
 - **The next volume** is got ready near the end of this one.
 
 ### 9. PDF in the app
-Google's `androidx.pdf` (beta) where the phone supports it: select, highlight, search, look up, clip, read aloud. The present viewer stays for older phones and as the
-switch "Simple PDF view". Until it was tried on a phone, the new one is the option, not the default.
+Google's `androidx.pdf` (beta) where the phone supports it: select, highlight, search, look up, clip, read aloud. **The present viewer stays the default**: it turns
+pages, and the new one only scrolls (the owner's decision, 2027-01-02, after the new one had been the default for an hour). The switch "New PDF view" in the reading
+settings of a PDF, where the phone supports it, is for those who want to select, highlight or listen.
+
+- **Which phones.** Android 15, or Android 11 to 14 with SDK extension 13 of Android 12. Below that `androidx.pdf` 1.0.0-beta01 only draws pages
+  (`areCorePdfApisAvailableInSdk` in `pdf-document-service`), so those phones keep the present reader and see no switch. Its manifests ask for API 28:
+  `overrideLibrary`, and one check (`PdfSupport`) before any of its classes is used.
+- **Nobody is locked out.** A failure to open, or the death of the parsing process, opens the present reader at the same page, once, and is noted in the crash reports
+  (not for a locked or broken file, which gets the present messages). A small marker on the disk is written while a book is on screen in the new view and removed when it
+  is left or goes to the background; found at the next opening, that file opens in the simple view, which is said once, with "Try the new view again".
+- **Places** are the same in both views and on the web; highlights are stored as the web's PDF reader stores them and found again by their words.
+- **The isolated process** creates the app's `Application` too: it does nothing there.
+- **What the library cannot do** (beta01): turn pages sideways (it scrolls; a tap on the left or right side moves a page), give the outline (the contents come from
+  Readium), say where in a page's text a selection is (found by searching for its first line), or be told to keep its own selection menu away (its entries are removed).
 
 ### 10. Voices
 `MOREADER_TTS_URL` names a speech server of one's own with OpenAI's interface (`/v1/audio/speech`), for example Kokoro. Web and app then offer its voices beside those of the
