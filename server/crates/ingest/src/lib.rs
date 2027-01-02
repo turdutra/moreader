@@ -124,6 +124,8 @@ pub struct IngestSummary {
     /// being written, symlinked folder, nested too deep). What the database has under them was
     /// left as it was.
     pub not_read: usize,
+    /// Of those, the files and folders left because they changed a moment ago.
+    pub still_writing: usize,
     pub errors: Vec<IngestError>,
 }
 
@@ -407,6 +409,9 @@ pub async fn ingest(
     // The database rows under them stay as they are: they may well still be there.
     let mut unreadable = Vec::new();
     for (path, message) in report.errors {
+        if message.ends_with("is still being written") {
+            s.still_writing += 1;
+        }
         if let Some((rel, _)) = plan::relative_path(root, &path) {
             unreadable.push(rel);
         }
@@ -669,6 +674,21 @@ async fn apply_item(
     {
         db::items::set_pages(db, item_id, i64::from(pages), now).await?;
     }
+    // Chapters follow the files that were read (ADR 0039). That a file has none any more is
+    // believed only when one of them changed.
+    if p.item.kind == MediaKind::Audio {
+        let chapters = scanned_chapters(&p.item);
+        let edited = outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::Changed(_) | Outcome::New));
+        if !chapters.is_empty() || edited {
+            let files: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+            let titles = chapters.iter().map(|(title, _)| title.as_str());
+            let title = p.item.metadata.title.as_deref().unwrap_or_default();
+            let named = !domain::chapters::unnamed(titles, &files, title);
+            db::chapters::set_file_chapters(db, item_id, &chapters, named, now).await?;
+        }
+    }
     if reread.contains(&item_id) && p.item.metadata.comic.is_some() {
         let said = work::describe(&p.item);
         db::comics::reread(db, item_id, &said.work, said.series.as_deref(), now).await?;
@@ -803,17 +823,7 @@ async fn create_item(
     s.new_items += 1;
     s.new_files += entries.len();
 
-    let chapters: Vec<(String, f64)> = item
-        .metadata
-        .chapters
-        .iter()
-        .take(MAX_CHAPTERS)
-        .map(|c| {
-            let title = work::clip(c.title.clone(), MAX_CHAPTER_CHARS);
-            (title, c.start.as_secs_f64())
-        })
-        .collect();
-    db::items::insert_chapters(db, item_id, &chapters).await?;
+    db::items::insert_chapters(db, item_id, &scanned_chapters(item)).await?;
 
     if let Some(cover) = &item.cover
         && (created || db::covers::get(db, work_id).await?.is_none())
@@ -822,6 +832,19 @@ async fn create_item(
         s.error(p.rel_path.clone(), format!("cover not stored: {message}"));
     }
     Ok(())
+}
+
+/// The chapters the files have, bounded.
+fn scanned_chapters(item: &scanner::ScannedItem) -> Vec<(String, f64)> {
+    item.metadata
+        .chapters
+        .iter()
+        .take(MAX_CHAPTERS)
+        .map(|c| {
+            let title = work::clip(c.title.clone(), MAX_CHAPTER_CHARS);
+            (title, c.start.as_secs_f64())
+        })
+        .collect()
 }
 
 /// Read one cover and store it. The image lives only here: the scan report names where it is,

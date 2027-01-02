@@ -1,6 +1,6 @@
 # 0040: An ebook and its audiobook in step
 
-Status: accepted in outline (2027-01-01; the owner asked for it). Built last; details are settled here before it starts.
+Status: accepted (2027-01-01, the owner asked for it; details settled 2027-01-02).
 
 ## Context
 Since ADR 0006 an ebook and its audiobook are one book with one rating, but two places: who listens on the way home has to look for the page in
@@ -8,22 +8,59 @@ the evening. It is the feature most asked for at Audiobookshelf that fits moread
 aligner: a speech model gives the probable letters for every moment of the audio, and the text of the book is laid over them. It needs no
 transcription, but a model, a lot of memory and minutes to hours of a processor: nothing for the server itself (ADR 0018: 31 MB idle).
 
+**What the owner decided (2027-01-02):** one container, as today; moreader's licence may change if it has to.
+
 ## Decision
-**Two levels; the first needs nothing extra.**
+**One map, two levels.** What joins the two formats is a list of **anchors** in order: a moment of the audio (seconds on the whole book) and a place
+in the text (`href`, `progression`). Between two anchors everything is estimated in proportion. Level 1 has an anchor for each chapter, level 2 one
+for each sentence. The clients know one format and one rule.
 
-1. **Chapters.** The server pairs the chapters of the audiobook with those of the ebook: by their titles and numbers, and by length (the share of
-   the text against the share of the time), in order. Inside a chapter it estimates. It offers "Continue at about here" in the other format, always
-   as an offer and with the word "about", and only when the pairing is sound (enough chapters paired, a steady number of letters per second).
-2. **Sentences, optional.** A second container, `moreader-align`, off by default, aligns the pair with `@storyteller/align` (MIT) and sends back
-   **only the times**: for each sentence its chapter, its place in the text and its moment. Some tens of KB per book, in the database. It reads the library
-   read-only, writes no book, has no way to the internet but for the model, and runs one job at a time. An admin starts it per book, from the
-   gear. With times, the place moves in both formats, and the reader can follow the voice: the sentence that is spoken is highlighted and the page turns.
+### Level 1: chapters, by the server, for every pair
+- For a book with an ebook (EPUB) and an audiobook that has chapters, the server pairs the chapters of both: by titles and numbers ("Chapter Twelve",
+  "12", "XII", "Capítulo 12"), and by length, the share of the text against the share of the time. Both are in order; front matter, credits and an
+  introduction on one side only are left out. It is pure code over the contents, the lengths of the text and the chapters, in `domain`.
+- **Only when it is sound:** at least 5 chapters paired, at least 70% of the text and of the time covered, and a steady number of letters per
+  second from chapter to chapter. Otherwise there is no map, and nothing is offered. Rather none than a wrong one.
+- It is made when a book with both formats is opened, and kept (migration 0031) with the fingerprints of both files; a changed file or chapter
+  list makes it anew.
 
-**Places.** The two formats keep a place each. Moving one never moves the other silently: the other one offers "Continue where you stopped listening", as it does for
-another device.
+### Level 2: sentences, in the same container, when an admin asks for it
+- **The aligner is ours, in Rust, in the same binary** (`moreader align`, as `moreader dict build`): the audio is decoded with what the scanner uses, a small speech
+  model (a CTC model such as QuartzNet, some tens of MB per language) runs with `tract` (pure Rust, MIT/Apache-2.0), and the known text is laid over its answer
+  chapter by chapter, between the anchors of level 1. No Node, no ffmpeg, no second image; moreader stays MIT and its image small.
+- **It runs as a process of its own** that the server starts for one job and that ends with it, so the server is as small as before afterwards. At low priority, one job at a time, with a
+  limit of memory it keeps to; the audio is read and answered piece by piece, never as a whole. It can be stopped and goes on where it was after a restart.
+- **The model is not in the image.** An admin installs the voice model of a language as they install a dictionary (ADR 0020): downloaded once, checked, kept in the config folder, removable. Only
+  models whose licence allows it; the licence is shown.
+- It keeps **only times**: some tens of KB per book, in the database. No book is written, no audio copied.
+- An admin starts it in the book's gear ("Follow the voice…"), sees the progress, and can stop or remove it. A result that matches less than 80% of the sentences is shown as
+  doubtful and not used before the admin says so.
+- **First a trial** on public domain books (LibriVox, in English and Portuguese): exactness (at least 90% of the sentences within one second), time (an hour of audio in at most
+  10 minutes on four cores) and memory (at most 1.5 GB). If it fails these, the fallback is `@storyteller/align` in the same container. That brings Node and `@storyteller/ghost-story`, which
+  is GPL-3.0: moreader would then become GPL-3.0, which the owner allows, and its image several hundred MB larger.
 
-**The times belong to the two files** (their fingerprints). When one changes, they are dropped and level 1 takes over.
+### Places
+- The two formats keep a place each. Moving one never moves the other silently.
+- Opening one format when the other was used later and is somewhere else offers "You listened on, to about here" / "You read on, to about here", with
+  the words of the place, in the same bar that speaks of another device. With sentences the word "about" goes.
+- The answer is remembered: declined once, it is not offered again until the other place moves.
+- The map travels with a download: the offer works offline.
+- "Another device is further" (ADR 0015) comes first; only one question at a time.
+
+### Following the voice (level 2)
+In the ebook reader, "Listen" plays the audiobook of the book from the page on screen. The sentence being spoken is marked and the page turns with it. Turning a page by
+hand lets go of the voice until "Back to the voice". The player is the audiobook's own (speed, sleep timer, headset, notification).
+
+## API (additions)
+- `GET /api/v1/works/{id}/in-step` -> `{level, ebook_item_id, audio_item_id, anchors: [[seconds, chapter, progression]], chapters: [href], made_at}`, `404 no_map`. `ETag`.
+- Admin: `POST`, `GET`, `DELETE /api/v1/works/{id}/alignment`; the voice models beside the dictionaries (`/api/v1/voice-models…`).
+- `info.features.in_step`.
+
+## Order
+First level 1 in server, web and app. At the same time the trial of the aligner. Then level 2 and "Listen" in the reader.
 
 ## Rejected
 - Whisper on the server or on the phone: slower and less exact than aligning a text that is known.
 - EPUBs with audio inside (media overlays) as a result: a second copy of the audio, and a file in the library.
+- A second container for the aligner (the plan of 2027-01-01): the owner wants one.
+- Estimating over the whole book without chapters: an introduction or credits move everything by minutes.

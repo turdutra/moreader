@@ -131,9 +131,9 @@ class BookOpeningTest {
     @Test fun `an EPUB is ready when its directory is here, with the chapter it opens at on its way`() {
         told(11)
         val parts = open().book.arriving!!
-        assertEquals("the beginning and the end", 2, ranges.asked.size.coerceAtMost(2))
+        // All are asked for at once, and only the end is waited for: the server may hear of the beginning after it.
         runBlocking { withTimeout(10_000) { while (ranges.asked.size < 3) delay(10) } }
-        assertEquals("the chapter, and no picture", 3, ranges.asked.size)
+        assertEquals("the beginning, the end and the chapter, and no picture", 3, ranges.asked.size)
         assertTrue("sent ${ranges.sent.get()}", ranges.sent.get() < 60_000)
         assertEquals("not in the cache yet", emptyList<Long>(), BookCache.items(booksDir).toList())
 
