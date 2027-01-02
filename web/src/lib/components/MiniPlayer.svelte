@@ -364,7 +364,7 @@
 				<span class="title">{t('common.loading')}</span>
 			{/if}
 			<span class="sub muted">
-				{#if player.status === 'error'}
+				{#if player.error}
 					<span class="error" role="alert">{player.error}</span>
 				{:else if chapter}
 					{chapter}

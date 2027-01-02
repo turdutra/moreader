@@ -30,6 +30,7 @@ const DEFAULT_RETRY_DELAYS_MS = [5_000, 15_000, 60_000];
 export class SaveQueue<T> {
 	#opts: SaveQueueOptions<T>;
 	#pending: { value: T } | null = null;
+	#sending: { value: T } | null = null;
 	#firstChangeAt = 0;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#inFlight: Promise<void> | null = null;
@@ -66,15 +67,12 @@ export class SaveQueue<T> {
 	}
 
 	/**
-	 * For `pagehide`: take the waiting value out of the queue so the caller can send it with a
-	 * `keepalive` request (nothing can be awaited while the page unloads). Returns undefined when
-	 * nothing is waiting.
+	 * For `pagehide`: the value that may not have arrived, waiting or on its way (the browser ends a
+	 * request of a page that closes). The caller sends it with a `keepalive` request; twice does no
+	 * harm. It stays here: a page that comes back from the browser's cache goes on.
 	 */
-	takePending(): T | undefined {
-		this.#clearTimer();
-		const pending = this.#pending;
-		this.#pending = null;
-		return pending?.value;
+	get unsent(): T | undefined {
+		return (this.#pending ?? this.#sending)?.value;
 	}
 
 	/** The connection is back: skip the retry wait. */
@@ -111,12 +109,14 @@ export class SaveQueue<T> {
 		if (this.#pending === null) return;
 		const sending = this.#pending;
 		this.#pending = null;
+		this.#sending = sending;
 		const job = this.#send(sending.value);
 		this.#inFlight = job;
 		try {
 			await job;
 		} finally {
 			this.#inFlight = null;
+			this.#sending = null;
 		}
 	}
 

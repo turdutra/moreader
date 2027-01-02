@@ -67,10 +67,13 @@
 	let error = $state<string | null>(null);
 	let notFound = $state(false);
 	let loading = $state(true);
+	/** Grows with every "Try again". */
+	let attempt = $state(0);
 	/** `?look=1`: "Just look" (ADR 0039), nothing is kept. */
 	const look = $derived(page.url.searchParams.get('look') === '1');
 
 	$effect(() => {
+		void attempt;
 		const id = Number(page.params.itemId);
 		// `?annotation=<id>`: open at that highlight or bookmark instead of the saved position.
 		const wanted = page.url.searchParams.get('annotation');
@@ -100,7 +103,8 @@
 				const [detail, files, saved, marks, linked] = await Promise.all([
 					getItem(id),
 					listItemFiles(id),
-					getProgress(id).catch(() => null),
+					// Without the place nothing opens: a page turned at the start would be saved over it.
+					getProgress(id),
 					wanted ? listAnnotations(id).catch(() => []) : Promise.resolve([]),
 					// A link to a clipping that is gone opens the book where it was left.
 					clip ? getClipping(clip).catch(() => null) : Promise.resolve(null)
@@ -209,7 +213,12 @@
 		<a class="btn" href={resolve('/')}>{t('web.reader.backToLibrary')}</a>
 	</div>
 {:else if error}
-	<p class="alert" role="alert">{error}</p>
+	<p class="alert" role="alert">
+		{error}
+		<button class="btn small" type="button" onclick={() => (attempt += 1)}>
+			{t('common.retry')}
+		</button>
+	</p>
 {:else if item && !file}
 	<div class="card">
 		<h1>{item.work_title}</h1>
