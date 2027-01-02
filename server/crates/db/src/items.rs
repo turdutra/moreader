@@ -636,6 +636,15 @@ pub async fn forget_stats(db: &Db, library_id: i64, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// SQL: no file of library `?1` has one of the paths `?2` (a JSON list) or is under `?3` (a folder
+/// went). `0` is the character after `/`. Asked for up to 200 paths in a row, so from the index.
+const NOTHING_AT: &str = "SELECT NOT EXISTS (SELECT 1 FROM item_files
+         WHERE library_id = ?1 AND missing_since IS NULL
+           AND path IN (SELECT value FROM json_each(?2)))
+     AND NOT EXISTS (SELECT 1 FROM item_files
+         WHERE library_id = ?1 AND missing_since IS NULL
+           AND path > ?3 || '/' AND path < ?3 || '0')";
+
 /// Does the database agree with what is at `path` (relative to the library root) already, so that
 /// a scan would find nothing new there? With `stat` (`size, mtime_ns, inode` of a file that is
 /// there): a file stored like that. Without (nothing is there): no file at or under it.
@@ -659,18 +668,16 @@ pub async fn agrees_with_disk(
             .fetch_one(db.pool())
             .await?
         }
-        // At it, under it (a folder went), or above it (a picture left a folder of images).
         None => {
-            sqlx::query_scalar(
-                "SELECT NOT EXISTS (SELECT 1 FROM item_files WHERE library_id = ?1
-                     AND missing_since IS NULL
-                     AND (path = ?2 OR substr(path, 1, length(?2) + 1) = ?2 || '/'
-                          OR substr(?2, 1, length(path) + 1) = path || '/'))",
-            )
-            .bind(library_id)
-            .bind(path)
-            .fetch_one(db.pool())
-            .await?
+            // It, and the folders above it (a picture left a folder of images).
+            let above = path.match_indices('/').map(|(at, _)| &path[..at]);
+            let named: Vec<&str> = above.chain([path]).collect();
+            sqlx::query_scalar(NOTHING_AT)
+                .bind(library_id)
+                .bind(serde_json::to_string(&named).unwrap_or_else(|_| "[]".to_owned()))
+                .bind(path)
+                .fetch_one(db.pool())
+                .await?
         }
     };
     Ok(agrees)
@@ -845,4 +852,63 @@ pub(crate) async fn purge_items(
     .await?
     .rows_affected();
     Ok(Purged { items, works })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::works::plan_tests::plan;
+
+    /// The watcher asks this for each of up to 200 paths that are gone: going through the files of
+    /// the library for each took seconds.
+    #[tokio::test]
+    async fn what_is_at_a_path_that_is_gone_is_looked_up_in_the_index() {
+        let db = Db::open_in_memory().await.unwrap();
+        let steps = plan(&db, NOTHING_AT).await;
+        let files: Vec<&str> = steps
+            .iter()
+            .map(|s| s.what.as_str())
+            .filter(|s| s.contains("item_files"))
+            .collect();
+        assert_eq!(files.len(), 2, "{steps:#?}");
+        assert!(
+            files.iter().all(|s| s.contains("library_id=? AND path")),
+            "{steps:#?}"
+        );
+
+        for sql in [
+            "INSERT INTO libraries (id, name, root) VALUES (1, 'a', '/a'), (2, 'b', '/b')",
+            "INSERT INTO works (id, title, title_key, sort_title) VALUES (1, 'a', 'a', 'a')",
+            "INSERT INTO items (id, library_id, work_id, kind, root_path) VALUES (1, 1, 1, 'epub', 'x')",
+            "INSERT INTO item_files (item_id, library_id, path, fingerprint, size, missing_since)
+             VALUES (1, 1, 'Author/Book/1.mp3', 'a', 1, NULL), (1, 1, 'Comic', 'b', 1, NULL),
+                    (1, 1, 'Gone/1.mp3', 'c', 1, 5)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let agrees =
+            async |library, path| agrees_with_disk(&db, library, path, None).await.unwrap();
+        for news in [
+            "Author/Book/1.mp3",
+            "Author/Book",
+            "Author",
+            // A picture of a folder that is a comic.
+            "Comic/3.png",
+            "Comic",
+        ] {
+            assert!(!agrees(1, news).await, "{news}");
+            assert!(agrees(2, news).await, "another library: {news}");
+        }
+        for known in [
+            "Author/Book/1.mp3.part",
+            "Author/Boo",
+            "Author/Book 2",
+            "Comic 2/3.png",
+            "Gone/1.mp3",
+            "Gone",
+            "%",
+        ] {
+            assert!(agrees(1, known).await, "{known}");
+        }
+    }
 }
