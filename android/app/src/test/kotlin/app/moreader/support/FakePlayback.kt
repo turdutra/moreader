@@ -27,6 +27,13 @@ class FakePlayback(
         calls += "open $itemId $play"
     }
 
+    override fun playFrom(
+        itemId: Long,
+        positionS: Double,
+    ) {
+        calls += "playFrom $itemId $positionS"
+    }
+
     override fun play() {
         calls += "play"
     }

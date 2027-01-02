@@ -1,0 +1,236 @@
+package app.moreader.ui.reader
+
+import app.moreader.audio.PlaybackPort
+import app.moreader.audio.PlayerChoices
+import app.moreader.audio.PlayerStatus
+import app.moreader.data.instep.Spoken
+import app.moreader.data.instep.VoiceBook
+import app.moreader.data.instep.VoiceSource
+import app.moreader.data.instep.at
+import app.moreader.data.instep.firstFrom
+import app.moreader.data.instep.holding
+import app.moreader.data.instep.isSure
+import app.moreader.feature.reader.VoiceFollow
+import app.moreader.feature.reader.VoiceState
+import app.moreader.feature.reader.locator.BookPosition
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private const val TICK_MS = 250L
+
+/** A chapter whose sentences could not be had is asked for again after this long. */
+private const val RETRY_MS = 5_000L
+
+/** A page before the text begins (the cover, the contents) is looked past, this many files at most. */
+private const val LOOK_AHEAD = 4
+
+/**
+ * "Listen" from an ebook's page (ADR 0040, level 2): the audiobook's own player plays, and this says which sentence it
+ * speaks, and saves the place in the text while the page goes with it. It touches no view: the reader marks and turns
+ * when it is on screen.
+ */
+class VoiceFollower(
+    private val ebookId: Long,
+    private val scope: CoroutineScope,
+    private val source: VoiceSource,
+    private val player: PlaybackPort,
+    /** The place in the text while following, for the reader's own saver. */
+    private val save: (BookPosition) -> Unit,
+) : VoiceFollow {
+    private val _state = MutableStateFlow(VoiceState(speeds = PlayerChoices.SPEEDS))
+    override val state: StateFlow<VoiceState> = _state.asStateFlow()
+
+    private var book: VoiceBook? = null
+    private var allowed = false
+    private var placeOf: ((String, Double) -> BookPosition?)? = null
+    private val chapters = HashMap<Int, List<Spoken>>()
+    private val loading = HashSet<Int>()
+    private var opening: Job? = null
+    private var starting: Job? = null
+    private var ticking: Job? = null
+
+    /** The sentence whose place was saved last. */
+    private var saved: Spoken? = null
+
+    /** Whether there is a "Listen" at all: not while just looking, nor on a visit to a clipping. */
+    fun allow(on: Boolean) {
+        if (on == allowed) return
+        allowed = on
+        if (!on) {
+            opening?.cancel()
+            end()
+            _state.update { it.copy(offered = false) }
+            return
+        }
+        opening =
+            scope.launch {
+                val found = book ?: source.open(ebookId) ?: return@launch
+                book = found
+                _state.update { it.copy(offered = true) }
+                // The audiobook of this book already plays: the page goes with it at once.
+                val now = player.state.value
+                if (now.itemId == found.audioId && now.playing) follow()
+            }
+    }
+
+    override fun opened(placeOf: (href: String, progression: Double) -> BookPosition?) {
+        this.placeOf = placeOf
+        saved = null
+    }
+
+    override fun listen(page: BookPosition?) {
+        val found = book ?: return
+        val chapter = page?.let { found.map.chapterOf(it.href) } ?: return
+        val first = found.map.anchors.firstOrNull() ?: return
+        val from = if (chapter < first.chapter) first.chapter else chapter
+        val progression = if (from == chapter) page.progression ?: 0.0 else 0.0
+        start {
+            for (index in from until from + LOOK_AHEAD) {
+                val sentences = load(index) ?: return@start null
+                val spoken = if (index == from) sentences.firstFrom(progression) else sentences.firstOrNull()
+                if (spoken != null) return@start spoken
+            }
+            null
+        }
+    }
+
+    override fun listenFrom(
+        selected: String,
+        before: String,
+        after: String,
+        at: BookPosition?,
+    ) {
+        val found = book ?: return
+        val chapter = at?.let { found.map.chapterOf(it.href) } ?: return
+        val progression = at.progression ?: 0.0
+        start {
+            val sentences = load(chapter) ?: return@start null
+            sentences.holding(selected, before, after, progression) ?: sentences.firstFrom(progression)
+        }
+    }
+
+    /** Finds a sentence and plays from it. */
+    private fun start(find: suspend () -> Spoken?) {
+        starting?.cancel()
+        ticking?.cancel()
+        saved = null
+        _state.update { it.copy(on = true, following = true, playing = false, sentence = null, failed = false) }
+        starting =
+            scope.launch {
+                val spoken = find()
+                val found = book
+                if (spoken == null || found == null) {
+                    _state.update { it.copy(failed = true) }
+                    return@launch
+                }
+                player.playFrom(found.audioId, spoken.start)
+                tick()
+            }
+    }
+
+    private fun follow() {
+        saved = null
+        _state.update { it.copy(on = true, following = true, failed = false) }
+        tick()
+    }
+
+    override fun letGo() {
+        if (_state.value.on) _state.update { it.copy(following = false) }
+    }
+
+    override fun back() {
+        if (!_state.value.on) return
+        saved = null
+        _state.update { it.copy(following = true) }
+    }
+
+    override fun toggle() {
+        if (book?.audioId == player.state.value.itemId) player.toggle()
+    }
+
+    override fun setSpeed(speed: Float) = player.setSpeed(speed)
+
+    override fun stop() {
+        if (!_state.value.on) return
+        if (book?.audioId == player.state.value.itemId) player.pause()
+        end()
+    }
+
+    /** No longer listening from the page; the player goes on as it is. */
+    private fun end() {
+        starting?.cancel()
+        ticking?.cancel()
+        saved = null
+        _state.update { VoiceState(offered = it.offered, speeds = it.speeds) }
+    }
+
+    private fun tick() {
+        ticking?.cancel()
+        ticking =
+            scope.launch {
+                while (true) {
+                    look()
+                    delay(TICK_MS)
+                }
+            }
+    }
+
+    private fun look() {
+        val found = book ?: return
+        val now = player.state.value
+        when {
+            // Closed, or another book was chosen.
+            now.itemId != found.audioId || now.status == PlayerStatus.Idle -> {
+                end()
+            }
+
+            now.status == PlayerStatus.Error -> {
+                _state.update { it.copy(playing = false, failed = true) }
+            }
+
+            now.status == PlayerStatus.Ready -> {
+                val seconds = player.positionNow()
+                val chapter = found.map.placeAt(seconds)?.let { found.map.chapterOf(it.href) }
+                if (chapter != null) {
+                    want(chapter)
+                    want(chapter + 1)
+                }
+                val spoken =
+                    chapter?.let {
+                        (it - 1..it + 1).flatMap { index -> chapters[index].orEmpty() }.at(seconds)
+                    }
+                _state.update {
+                    it.copy(
+                        playing = now.playing,
+                        speed = now.speed,
+                        failed = false,
+                        sentence = spoken?.sentence?.takeIf { sentence -> sentence.isSure() },
+                    )
+                }
+                if (spoken != null && spoken != saved && now.playing && _state.value.following) {
+                    val place = placeOf?.invoke(spoken.sentence.href, spoken.sentence.progression) ?: return
+                    saved = spoken
+                    save(place)
+                }
+            }
+        }
+    }
+
+    /** Has the sentences of a chapter ready before they are spoken. */
+    private fun want(index: Int) {
+        if (index in chapters || !loading.add(index)) return
+        scope.launch {
+            if (load(index) == null) delay(RETRY_MS)
+            loading.remove(index)
+        }
+    }
+
+    private suspend fun load(index: Int): List<Spoken>? =
+        chapters[index] ?: book?.chapter(index)?.also { chapters[index] = it }
+}
