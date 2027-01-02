@@ -87,4 +87,14 @@ class ReaderSessionTest {
         session.showedPage(3, 10)
         assertEquals(7, session.page!!.bookLeft)
     }
+
+    @Test fun `going back is the user's own move, so the voice lets go`() {
+        session.position = at(0.1)
+        jumpTo(0.5)
+        assertEquals(1, turns)
+        session.wayBack()
+        assertEquals(2, turns)
+        session.wayBack()
+        assertEquals("there is nowhere to go", 2, turns)
+    }
 }

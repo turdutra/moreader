@@ -22,6 +22,7 @@ class FakeServer {
     val server = MockWebServer()
     val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val routes = mutableMapOf<String, (RecordedRequest) -> MockResponse>()
+    private var started = false
 
     /** While set, the server answers nothing the app can use. */
     @Volatile
@@ -59,7 +60,9 @@ class FakeServer {
                     return handler(request)
                 }
             }
-        server.start()
+        // Asked again by a test that opens a second screen over it.
+        if (!started) server.start()
+        started = true
         return this
     }
 
