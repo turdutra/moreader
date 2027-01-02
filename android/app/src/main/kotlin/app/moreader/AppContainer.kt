@@ -483,6 +483,7 @@ class AppContainer(
                 settings = settings,
                 current = { sessions.isCurrent(session.generation) },
                 lost = lost,
+                onHiddenPages = { quietly { downloads.refreshHiddenPages(it) } },
                 leaveItemsAfter = { known ->
                     // The covers and pages are kept by addresses with ids in them.
                     withContext(Dispatchers.IO) { clearPictures { quietly(it) } }

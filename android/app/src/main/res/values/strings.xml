@@ -1043,6 +1043,27 @@
     <string name="time_left_chapter_book">%1$s left in chapter · %2$s in book</string>
     <string name="time_left_chapter">%1$s left in chapter</string>
     <string name="time_left_book">%1$s left in book</string>
+    <string name="hide_page_question">Hide this page?</string>
+    <string name="hide_page_only">Only this page of this file is hidden.</string>
+    <string name="hide_page_more">If the same picture is in other places of the series, it is hidden there too.</string>
+    <string name="hide_page_confirm">Hide</string>
+    <string name="page_hidden">Page hidden.</string>
+    <string name="hide_page_undo">Undo</string>
+    <string name="repeated_pages_menu">Repeated pages…</string>
+    <string name="repeated_pages">Repeated pages</string>
+    <string name="repeated_pages_help">Pages that are the same in several comics of the series. A hidden one is skipped by everyone who reads it; the files do not change.</string>
+    <string name="repeated_none">No page repeats in this series.</string>
+    <string name="repeated_hidden">Hidden page</string>
+    <string name="repeated_show">Show</string>
+    <string name="hide_page_ok">Close</string>
+    <plurals name="hide_page_in">
+        <item quantity="one">It is only in this comic.</item>
+        <item quantity="other">It is in %1$d comics of this series.</item>
+    </plurals>
+    <plurals name="repeated_in">
+        <item quantity="one">In %1$d comic</item>
+        <item quantity="other">In %1$d comics</item>
+    </plurals>
     <string name="in_step_read">You read on, to about here: %1$s.</string>
     <string name="in_step_read_plain">You read on, to about here.</string>
     <string name="in_step_listen_from_reading">Listen from where you stopped reading</string>

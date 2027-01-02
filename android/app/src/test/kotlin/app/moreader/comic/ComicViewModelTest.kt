@@ -275,6 +275,22 @@ class ComicViewModelTest {
         assertTrue(fake.requests.any { it.method == "PUT" })
     }
 
+    @Test fun `a place kept after just looking counts the pages that are not hidden`() {
+        settings = store()
+        val vm = serve(look = true)
+        ready(vm)
+        // The last two pages are credits that were hidden: page 178 is the end.
+        vm.onPages(List(180) { it >= 178 })
+        vm.onPage(178, 180)
+
+        vm.keepPlace()
+
+        val deadline = System.currentTimeMillis() + 10_000
+        while (fake.requests.none { it.method == "PUT" } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        val sent = fake.requests.first { it.method == "PUT" }.body!!.utf8()
+        assertTrue(sent, sent.contains("\"percent\":100"))
+    }
+
     @Test fun `a visit to a clipping leaves the saved page until another page is turned to`() {
         settings = store()
         val vm =

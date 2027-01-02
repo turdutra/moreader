@@ -285,12 +285,54 @@ data class PageInfoDto(
     val name: String,
     val width: Int? = null,
     val height: Int? = null,
+    /** The readers skip it (ADR 0039 slice 13); absent from older servers and older manifests. */
+    val hidden: Boolean = false,
 )
 
 @Serializable
 data class PagesResponseDto(
     val count: Int,
     val pages: List<PageInfoDto>,
+    /** Null: a server that cannot hide pages. */
+    @SerialName("hidden_revision") val hiddenRevision: Long? = null,
+)
+
+/** What hiding or showing a page concerns. */
+@Serializable
+data class PageChangeDto(
+    val comics: Int,
+    val exact: Boolean,
+    @SerialName("page_only") val pageOnly: Boolean,
+)
+
+@Serializable
+data class PageRefDto(
+    @SerialName("item_id") val itemId: Long,
+    val index: Int,
+)
+
+@Serializable
+data class RepeatedPageDto(
+    @SerialName("item_id") val itemId: Long,
+    @SerialName("work_id") val workId: Long,
+    val index: Int,
+    val label: String,
+)
+
+/** A picture that is in several comics of a series, or was hidden in it. */
+@Serializable
+data class RepeatedGroupDto(
+    val hidden: Boolean,
+    val count: Int,
+    val pages: List<RepeatedPageDto>,
+    val sample: PageRefDto,
+    val crc: Long? = null,
+    val size: Long? = null,
+)
+
+@Serializable
+data class RepeatedPagesDto(
+    val groups: List<RepeatedGroupDto>,
 )
 
 @Serializable

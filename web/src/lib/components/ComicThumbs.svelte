@@ -6,6 +6,7 @@
 
 	interface Props {
 		itemId: number;
+		/** The pages that are turned through. */
 		pages: ComicPage[];
 		/** Pages (0-based) on screen now. */
 		current: number[];
@@ -33,14 +34,15 @@
 </script>
 
 <ul class="thumbs" bind:this={strip} dir={rtl ? 'rtl' : 'ltr'} aria-label={t('web.comic.thumbs')}>
-	{#each pages as page, i (page.index)}
+	{#each pages as page (page.index)}
 		<li>
 			<button
-				class="thumb"
-				data-page={i}
-				aria-label={t('web.comic.goTo', { page: i + 1 })}
-				aria-current={current.includes(i) ? 'true' : undefined}
-				onclick={() => onselect(i)}
+				class={['thumb', { 'hidden-page': page.hidden }]}
+				data-page={page.index}
+				aria-label={t('web.comic.goTo', { page: page.index + 1 })}
+				aria-current={current.includes(page.index) ? 'true' : undefined}
+				title={page.hidden ? t('common.hiddenPage') : undefined}
+				onclick={() => onselect(page.index)}
 			>
 				<img
 					src={pageUrl(itemId, page.index, THUMB_WIDTH)}
@@ -49,7 +51,7 @@
 					decoding="async"
 					style:aspect-ratio={aspectRatioOf(page) ?? '2 / 3'}
 				/>
-				<span class="n">{i + 1}</span>
+				<span class="n">{page.index + 1}</span>
 			</button>
 		</li>
 	{/each}
@@ -84,6 +86,10 @@
 
 	.thumb[aria-current='true'] {
 		border-color: var(--reader-link);
+	}
+
+	.hidden-page img {
+		opacity: 0.35;
 	}
 
 	img {

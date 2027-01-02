@@ -57,6 +57,7 @@ pub mod matching;
 pub mod progress;
 pub mod quarantine;
 pub mod reads;
+pub mod repeated;
 pub mod reviews;
 pub mod series;
 pub mod settings;

@@ -48,6 +48,8 @@ data class DownloadManifest(
     /** Comics: the width the pages were fetched at (0 = the original). */
     @SerialName("page_width") val pageWidth: Int = 0,
     @SerialName("saved_at") val savedAt: Long = 0,
+    /** Comics: which state of the hidden pages [pages] has (ADR 0039 slice 13). */
+    @SerialName("hidden_revision") val hiddenRevision: Long = 0,
 ) {
     fun write(dir: File) {
         dir.mkdirs()

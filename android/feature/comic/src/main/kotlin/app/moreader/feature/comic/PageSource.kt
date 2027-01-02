@@ -8,6 +8,8 @@ data class PageInfo(
     /** Pixel size; null when the server did not decode the image to find out. */
     val width: Int? = null,
     val height: Int? = null,
+    /** A person hid it: the reader skips it (ADR 0039 slice 13). */
+    val hidden: Boolean = false,
 ) {
     /** True for a page known to be wider than tall (a double-page spread drawn as one image). */
     val isLandscape: Boolean

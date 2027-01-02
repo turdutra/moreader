@@ -617,6 +617,12 @@ async fn repoint_work_data(
         .execute(&mut **tx)
         .await?;
     link::repoint_splits_tx(tx, old, into).await?;
+    // Pages hidden in a book without a series (ADR 0039 slice 13).
+    sqlx::query("UPDATE OR IGNORE hidden_pages SET work_id = ? WHERE work_id = ?")
+        .bind(into)
+        .bind(old)
+        .execute(&mut **tx)
+        .await?;
     reviews::move_reviews_and_reads_tx(tx, old, into, now).await
 }
 

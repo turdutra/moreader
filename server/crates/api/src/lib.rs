@@ -47,6 +47,7 @@ mod pages;
 mod password;
 mod places;
 mod progress;
+mod repeated;
 mod resize;
 mod reviews;
 mod scan;
@@ -134,6 +135,9 @@ pub use pages::{DEFAULT_CACHE_BYTES, PageInfo, PagesResponse};
 pub use progress::{
     ChapterInfo, ContinueEntry, ListeningInfo, ListeningRequest, ProgressConflict, ProgressInfo,
     ProgressSync, PutProgressRequest,
+};
+pub use repeated::{
+    PageChange, PageRef, RepeatedGroup, RepeatedPage, RepeatedPages, fill_page_marks,
 };
 pub use reviews::{
     CreateReadRequest, DatePrecision, ReadFormat, ReadInfo, ReadStatus, ReviewInfo, ReviewRequest,
@@ -437,6 +441,9 @@ impl Modify for SecurityAddon {
         item::deleted,
         pages::list,
         pages::page,
+        repeated::list,
+        repeated::hide,
+        repeated::show,
         works::ids,
         series::list,
         series::ids,
@@ -779,6 +786,15 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/{id}/chapters", get(progress::chapters))
         .route("/api/v1/items/{id}/pages", get(pages::list))
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
+        .route(
+            "/api/v1/items/{id}/pages/{index}/hide",
+            post(repeated::hide),
+        )
+        .route(
+            "/api/v1/items/{id}/pages/{index}/show",
+            post(repeated::show),
+        )
+        .route("/api/v1/series/{id}/repeated-pages", get(repeated::list))
         .route("/api/v1/series", get(series::list))
         .route("/api/v1/series/ids", get(series::ids))
         .route("/api/v1/series/works", post(series::works))

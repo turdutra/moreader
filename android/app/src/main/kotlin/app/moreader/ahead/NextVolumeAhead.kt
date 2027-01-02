@@ -3,6 +3,7 @@ package app.moreader.ahead
 import android.util.Log
 import app.moreader.comic.ApiPageSource
 import app.moreader.comic.ComicSettingsStore
+import app.moreader.comic.toPageInfo
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.feature.comic.ComicSettings
@@ -48,8 +49,7 @@ class NextVolumeAhead(
             // Downloads first: what is on the phone opens at once as it is.
             if (onPhone(itemId) || !allowed() || !asked.add(itemId)) return
             val work = api.work(workId)
-            val pages =
-                api.pages(itemId).pages.map { PageInfo(index = it.index, name = it.name, width = it.width, height = it.height) }
+            val pages = api.pages(itemId).pages.map { it.toPageInfo() }
             if (pages.isEmpty()) return
             prepared[itemId] = PreparedVolume(work, pages)
             val look: ComicSettings =

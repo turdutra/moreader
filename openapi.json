@@ -4530,6 +4530,187 @@
         ]
       }
     },
+    "/api/v1/items/{id}/pages/{index}/hide": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Hide a page, in every comic of the series that has the same picture.",
+        "operationId": "hide_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Only say what it would concern. Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The first page is the cover and is never hidden (`cover_page`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page, not a comic, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/pages/{index}/show": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Show a hidden page again, in every comic of the series that has the same picture.",
+        "operationId": "show_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChange"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page, not a comic, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/progress": {
       "get": {
         "tags": [
@@ -9086,6 +9267,66 @@
         ]
       }
     },
+    "/api/v1/series/{id}/repeated-pages": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The suggestions and decisions of a series.",
+        "operationId": "get_repeated_pages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeatedPages"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such series, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/series/{id}/similar": {
       "get": {
         "tags": [
@@ -13066,6 +13307,11 @@
               "format": "int64"
             },
             "description": "The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list\nevery time, not only changes. Books only in these are left out of lists."
+          },
+          "hidden_pages_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps\npage lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them\nagain when this is another number. Absent from older servers."
           },
           "hidden_works": {
             "type": "array",
@@ -17160,6 +17406,31 @@
           }
         }
       },
+      "PageChange": {
+        "type": "object",
+        "description": "What hiding or showing a page concerns.",
+        "required": [
+          "comics",
+          "exact",
+          "page_only"
+        ],
+        "properties": {
+          "comics": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comics of the series (or of the book, without one) have the picture.",
+            "minimum": 0
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "False: the page is not among the first or last five, where pictures are counted, so there\nmay be more."
+          },
+          "page_only": {
+            "type": "boolean",
+            "description": "The archive has no checksum for the page: only this page of this file is meant."
+          }
+        }
+      },
       "PageInfo": {
         "type": "object",
         "description": "One page of a comic.",
@@ -17175,6 +17446,10 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "The readers skip this page: a person hid it (ADR 0039 slice 13). It keeps its number and\ncan still be fetched. Absent (also from older servers): false."
           },
           "index": {
             "type": "integer",
@@ -17197,6 +17472,25 @@
           }
         }
       },
+      "PageRef": {
+        "type": "object",
+        "description": "A page to show for a group, and what `.../hide` and `.../show` take.",
+        "required": [
+          "item_id",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PagesResponse": {
         "type": "object",
         "description": "The pages of a comic in reading order.",
@@ -17209,6 +17503,11 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "hidden_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`hidden_pages_revision` of `GET /api/v1/me/changes` when this list was made: a client that\nkeeps the list asks again when that number is another. Absent from older servers, which\ncannot hide pages."
           },
           "pages": {
             "type": "array",
@@ -17870,6 +18169,99 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepeatedGroup": {
+        "type": "object",
+        "description": "A picture that is in several comics of a series, or that was hidden in it.",
+        "required": [
+          "hidden",
+          "count",
+          "pages",
+          "sample"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comics have it among their first or last five pages (a hidden one: at least 1).",
+            "minimum": 0
+          },
+          "crc": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "CRC-32 and size of the picture; null for a single page without a checksum.",
+            "minimum": 0
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepeatedPage"
+            },
+            "description": "Those comics, one page each, in reading order."
+          },
+          "sample": {
+            "$ref": "#/components/schemas/PageRef"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "RepeatedPage": {
+        "type": "object",
+        "description": "One page of a group.",
+        "required": [
+          "item_id",
+          "work_id",
+          "index",
+          "label"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "As in `GET /api/v1/items/{id}/pages`.",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string",
+            "description": "The title of the book."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RepeatedPages": {
+        "type": "object",
+        "required": [
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepeatedGroup"
+            },
+            "description": "Hidden ones first, then by `count`."
+          }
+        }
       },
       "ResetPasswordRequest": {
         "type": "object",

@@ -440,6 +440,55 @@ class ComicReaderTest {
         assertTrue(changes.isEmpty())
     }
 
+    // --- hidden pages (ADR 0039 slice 13) --------------------------------------------------------
+
+    /** Six pages of which the third and the last are hidden. */
+    private fun withHidden() =
+        object : PageSource {
+            override suspend fun pages() =
+                List(PAGES) { PageInfo(it, "page-$it.jpg", 600, 900, hidden = it == 2 || it == 5) }
+
+            override fun imageRequest(index: Int, maxWidthPx: Int): Any = "page/$index?w=$maxWidthPx"
+        }
+
+    @Test
+    fun hiddenPagesAreSkippedAndTheOthersKeepTheirNumbers() {
+        show(source = withHidden(), start = 2)
+        assertShowing("Page 2 of 5")
+        next()
+        assertShowing("Page 4 of 5")
+        next()
+        assertShowing("Page 5 of 5")
+        assertEquals(listOf(4 to 6, 5 to 6), changes.toList())
+        assertTrue(requested.none { it.startsWith("page/2?") || it.startsWith("page/5?") })
+    }
+
+    @Test
+    fun aPlaceThatIsHiddenNowOpensAtTheNextPage() {
+        show(source = withHidden(), start = 3)
+        assertShowing("Page 4 of 5")
+    }
+
+    @Test
+    fun aBookmarkOnAHiddenPageOpensIt() {
+        bookmarkPages.value = listOf(3)
+        show(source = withHidden())
+        rule.onNodeWithTag(TAG_BOOKMARK_LIST).performClick()
+        rule.onNodeWithText("Page 3").performClick()
+        settle()
+        assertShowing("Page 3 of 5")
+        rule.onNodeWithText("Hidden page").assertIsDisplayed()
+        next()
+        assertShowing("Page 4 of 5")
+    }
+
+    @Test
+    fun theSwitchShowsTheHiddenPagesAgain() {
+        show(source = withHidden(), settings = ComicSettings(showHidden = true), start = 3)
+        assertShowing("Page 3 of 6")
+        rule.onNodeWithText("Hidden page").assertIsDisplayed()
+    }
+
     // --- tap zones and swipes --------------------------------------------------------------------
 
     @Test

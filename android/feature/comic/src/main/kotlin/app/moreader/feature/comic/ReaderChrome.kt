@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -139,9 +140,12 @@ internal fun BottomBar(
     onGoTo: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The slider goes over the pages there are to turn to; what it says are their numbers.
     val count = env.pages.size
     var dragging by remember { mutableStateOf<Float?>(null) }
-    val shown = dragging?.roundToInt() ?: (current + 1)
+    val position = dragging?.roundToInt() ?: (current + 1)
+    val shown = (env.pages.getOrNull(position - 1)?.index ?: 0) + 1
+    val last = (env.pages.lastOrNull()?.index ?: 0) + 1
     Surface(
         modifier.testTag(TAG_BOTTOM_BAR).fillMaxWidth(),
         color = env.palette.chrome.copy(alpha = 0.96f),
@@ -159,18 +163,18 @@ internal fun BottomBar(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    stringResource(R.string.comic_position, shown, count),
+                    stringResource(R.string.comic_position, shown, last),
                     style = MaterialTheme.typography.labelLarge,
                 )
                 if (count > 1) {
                     val pageLabel = stringResource(R.string.comic_page_slider)
-                    val position = stringResource(R.string.comic_position, shown, count)
+                    val said = stringResource(R.string.comic_position, shown, last)
                     // The slider follows the reading direction: right to left it grows leftwards.
                     CompositionLocalProvider(
                         LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
                     ) {
                         Slider(
-                            value = shown.toFloat(),
+                            value = position.toFloat(),
                             onValueChange = { dragging = it },
                             onValueChangeFinished = {
                                 dragging?.let { onGoTo(it.roundToInt() - 1) }
@@ -182,7 +186,7 @@ internal fun BottomBar(
                                     .weight(1f)
                                     .semantics {
                                         contentDescription = pageLabel
-                                        stateDescription = position
+                                        stateDescription = said
                                     },
                         )
                     }
@@ -210,9 +214,11 @@ private fun Thumbnails(env: ReaderEnv, current: Int, rtl: Boolean, onGoTo: (Int)
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(env.pages, key = { i, _ -> i }) { i, info ->
+            itemsIndexed(env.pages, key = { _, info -> info.index }) { i, info ->
                 val selected = i == current
-                val goTo = stringResource(R.string.comic_go_to_page, i + 1)
+                val goTo =
+                    stringResource(R.string.comic_go_to_page, info.index + 1) +
+                        if (info.hidden) ". " + stringResource(R.string.comic_hidden_page) else ""
                 Box(
                     Modifier
                         .size(THUMB_WIDTH, THUMB_HEIGHT)
@@ -232,7 +238,7 @@ private fun Thumbnails(env: ReaderEnv, current: Int, rtl: Boolean, onGoTo: (Int)
                         imageLoader = env.imageLoader,
                         palette = env.palette,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(THUMB_WIDTH, THUMB_HEIGHT),
+                        modifier = Modifier.size(THUMB_WIDTH, THUMB_HEIGHT).alpha(if (info.hidden) 0.35f else 1f),
                         mayLoad = env.order.settled,
                     )
                 }
@@ -252,6 +258,8 @@ internal fun SettingsPanel(
     modifier: Modifier = Modifier,
     /** Null: nothing to make these settings the ones of every comic. */
     onUseForAll: (() -> Unit)? = null,
+    /** The comic has hidden pages: the switch that shows them is there. */
+    anyHidden: Boolean = false,
 ) {
     Surface(
         modifier.testTag(TAG_SETTINGS).widthIn(max = 560.dp).fillMaxWidth(),
@@ -349,6 +357,11 @@ internal fun SettingsPanel(
             val reading = LocalComicReading.current
             reading.onShowTimeLeft?.let { set ->
                 SwitchRow(stringResource(R.string.comic_show_time_left), reading.showTimeLeft, set)
+            }
+            if (anyHidden) {
+                SwitchRow(stringResource(R.string.comic_show_hidden_pages), settings.showHidden) {
+                    onChange(settings.copy(showHidden = it))
+                }
             }
             if (onUseForAll != null) {
                 // Said until something is changed again.

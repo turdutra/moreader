@@ -16,9 +16,7 @@ class LocalPageSource(
     private val dir: File,
     private val pages: List<PageInfoDto>,
 ) : PageSource {
-    override suspend fun pages(): List<PageInfo> = pages.map {
-        PageInfo(index = it.index, name = it.name, width = it.width, height = it.height)
-    }
+    override suspend fun pages(): List<PageInfo> = pages.map { it.toPageInfo() }
 
     override fun imageRequest(
         index: Int,

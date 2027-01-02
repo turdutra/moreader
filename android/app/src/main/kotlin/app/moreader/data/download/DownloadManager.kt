@@ -219,6 +219,9 @@ interface LocalDownloads {
 
     /** The directory of a complete download (its files and pages), or null. */
     suspend fun directory(itemId: Long): File?
+
+    /** Asks the server for a downloaded comic's page list again; what the phone has after that. */
+    suspend fun refreshPages(itemId: Long): DownloadManifest? = manifest(itemId)
 }
 
 /** Where the download of a book the server deleted goes (ADR 0030): the books of the phone. */
@@ -832,6 +835,7 @@ class DownloadManager(
             throw ApiException(404, "file_missing", "The server has no file for this item right now.")
         }
         val previous = withContext(Dispatchers.IO) { DownloadManifest.read(dir) }
+        val listed = if (kind == ItemKind.Comic) api.pages(itemId) else null
         val manifest =
             DownloadManifest(
                 itemId = itemId,
@@ -848,7 +852,8 @@ class DownloadManager(
                     } else {
                         emptyList()
                     },
-                pages = if (kind == ItemKind.Comic) api.pages(itemId).pages else emptyList(),
+                pages = listed?.pages.orEmpty(),
+                hiddenRevision = listed?.hiddenRevision ?: 0,
                 pageWidth = row.pageWidth,
                 savedAt = clock(),
             )
@@ -914,6 +919,46 @@ class DownloadManager(
         dao.progress(serverId, userId, itemId, base, total)
         onProgress(base, total)
         return null
+    }
+
+    /**
+     * The hidden pages changed on the server (its [revision] is another): the downloaded comics take their page lists
+     * again. The pages themselves keep their numbers and files. One that cannot be asked now is asked at the next sync.
+     */
+    suspend fun refreshHiddenPages(revision: Long) {
+        for (row in dao.all(serverId, userId)) {
+            if (row.state != DownloadState.COMPLETE) continue
+            val manifest = withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(row.itemId)) } ?: continue
+            if (manifest.kind != ItemKind.Comic.wire || manifest.hiddenRevision == revision) continue
+            try {
+                refreshPages(row.itemId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                return
+            } catch (_: ApiException) {
+                // Gone or not this user's any more: that is for the access check to see to.
+            }
+        }
+    }
+
+    override suspend fun refreshPages(itemId: Long): DownloadManifest? {
+        if (manifest(itemId) == null) return null
+        val listed = api.pages(itemId)
+        return lockOf(itemId).withLock {
+            withContext(Dispatchers.IO) {
+                val dir = dirOf(itemId)
+                val manifest = DownloadManifest.read(dir) ?: return@withContext null
+                // A file that was replaced on the server has other pages than those on the phone.
+                if (listed.pages.size != manifest.pages.size) return@withContext manifest
+                val hidden = listed.pages.associate { it.index to it.hidden }
+                manifest
+                    .copy(
+                        pages = manifest.pages.map { it.copy(hidden = hidden[it.index] == true) },
+                        hiddenRevision = listed.hiddenRevision ?: 0,
+                    ).also { it.write(dir) }
+            }
+        }
     }
 
     // ---- what is on disk ----

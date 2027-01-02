@@ -11,6 +11,7 @@ pub mod import;
 pub mod in_step;
 pub mod link;
 pub mod manga;
+pub mod repeated;
 pub mod similar;
 pub mod words;
 pub mod xpointer;

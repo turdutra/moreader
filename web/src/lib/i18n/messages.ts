@@ -485,6 +485,24 @@ export const en = {
 	'common.yearAuthor': 'Most read author',
 	'common.yearGenre': 'Most read genre',
 	'common.yearMonth': 'Month with most books',
+	'common.hidePage': 'Hide this page',
+	'common.hidePageN': 'Hide page {page}',
+	'common.showPageAgain': 'Show this page again',
+	'common.showPageAgainN': 'Show page {page} again',
+	'common.hidePageQuestion': 'Hide this page?',
+	'common.hidePageIn': '{count, plural, one {It is only in this comic.} other {It is in # comics of this series.}}',
+	'common.hidePageMore': 'If the same picture is in other places of the series, it is hidden there too.',
+	'common.hidePageOnly': 'Only this page of this file is hidden.',
+	'common.hideButton': 'Hide',
+	'common.showButton': 'Show',
+	'common.pageHidden': 'Page hidden.',
+	'common.showHiddenPages': 'Show hidden pages',
+	'common.hiddenPage': 'Hidden page',
+	'common.repeatedPagesMenu': 'Repeated pages…',
+	'common.repeatedPages': 'Repeated pages',
+	'common.repeatedPagesHelp': 'Pages that are the same in several comics of the series. A hidden one is skipped by everyone who reads it; the files do not change.',
+	'common.repeatedNone': 'No page repeats in this series.',
+	'common.repeatedIn': '{count, plural, one {In # comic} other {In # comics}}',
 	'common.inStep.listened': 'You listened on, to about here: {title}.',
 	'common.inStep.read': 'You read on, to about here: {title}.',
 	'common.inStep.listenedPlain': 'You listened on, to about here.',
@@ -1929,6 +1947,24 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.yearAuthor': 'Autor mais lido',
 	'common.yearGenre': 'Gênero mais lido',
 	'common.yearMonth': 'Mês com mais livros',
+	'common.hidePage': 'Ocultar esta página',
+	'common.hidePageN': 'Ocultar a página {page}',
+	'common.showPageAgain': 'Voltar a mostrar esta página',
+	'common.showPageAgainN': 'Voltar a mostrar a página {page}',
+	'common.hidePageQuestion': 'Ocultar esta página?',
+	'common.hidePageIn': '{count, plural, one {Está em # quadrinho: só neste.} other {Está em # quadrinhos desta série.}}',
+	'common.hidePageMore': 'Se a mesma imagem aparecer em outros pontos da série, ela também será ocultada.',
+	'common.hidePageOnly': 'Só esta página deste arquivo será ocultada.',
+	'common.hideButton': 'Ocultar',
+	'common.showButton': 'Mostrar',
+	'common.pageHidden': 'Página ocultada.',
+	'common.showHiddenPages': 'Mostrar páginas ocultas',
+	'common.hiddenPage': 'Página oculta',
+	'common.repeatedPagesMenu': 'Páginas repetidas…',
+	'common.repeatedPages': 'Páginas repetidas',
+	'common.repeatedPagesHelp': 'Páginas iguais em vários quadrinhos da série. Uma página oculta é pulada para todos que leem; os arquivos não mudam.',
+	'common.repeatedNone': 'Nenhuma página se repete nesta série.',
+	'common.repeatedIn': '{count, plural, one {Em # quadrinho} other {Em # quadrinhos}}',
 	'common.inStep.listened': 'Você continuou ouvindo até mais ou menos aqui: {title}.',
 	'common.inStep.read': 'Você continuou lendo até mais ou menos aqui: {title}.',
 	'common.inStep.listenedPlain': 'Você continuou ouvindo até mais ou menos aqui.',
@@ -2982,6 +3018,10 @@ export interface MessageArgs {
 	'common.currentStreak': 'count';
 	'common.days': 'count';
 	'common.yourYear': 'year';
+	'common.hidePageN': 'page';
+	'common.showPageAgainN': 'page';
+	'common.hidePageIn': 'count';
+	'common.repeatedIn': 'count';
 	'common.inStep.listened': 'title';
 	'common.inStep.read': 'title';
 	'common.imports.linesInFile': 'count';

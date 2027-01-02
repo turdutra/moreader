@@ -158,6 +158,8 @@ data class ChangesInfoDto(
     @SerialName("hidden_libraries") val hiddenLibraries: List<Long>? = null,
     /** The account's settings (ADR 0025), the current ones every time; null from a server that does not send them. */
     val settings: AccountSettingsDto? = null,
+    /** Counts up when a comic page is hidden or shown (ADR 0039 slice 13); null: an older server. */
+    @SerialName("hidden_pages_revision") val hiddenPagesRevision: Long? = null,
 )
 
 /**

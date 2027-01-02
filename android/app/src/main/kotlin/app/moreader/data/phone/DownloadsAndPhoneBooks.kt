@@ -17,4 +17,6 @@ class DownloadsAndPhoneBooks(
     override suspend fun manifest(itemId: Long): DownloadManifest? = of(itemId).manifest(itemId)
 
     override suspend fun directory(itemId: Long): File? = of(itemId).directory(itemId)
+
+    override suspend fun refreshPages(itemId: Long): DownloadManifest? = of(itemId).refreshPages(itemId)
 }
