@@ -309,6 +309,15 @@ What keeps the app quick, and is easy to undo by accident (audit of 2026-12-29):
 - **A page turns in about 200 ms.** In an EPUB `QuickTurns` puts its slide around two functions of Readium's page script. Readium
   does not know of that slide, so each of its functions that jumps must end it (`QuickTurns.JUMPS`). After an update of Readium look
   at `QuickTurnsTest`.
+- **A script in a page does for the whole chapter only what it can keep.** A chapter can be a whole book in one file, and the page
+  answers no finger while a script runs. `VoiceLook` put the chapter's text together for every sentence, and longer for each letter
+  that was there already: 2 s for 200,000 letters. Now it is made once per chapter and kept with the page's `body`, as the number of
+  its words is; the page does not change while it is shown.
+- **Listen is asked about when it is used.** Every EPUB asks for its map (`InStepStore`): once for the question and for "Listen", after the
+  first page (`afterThePage`), with the `ETag` of the one that is kept (some hundred KB with an anchor for each sentence), and of the book
+  this phone knows the item to be in. The sentences are read when somebody listens (`VoiceStore`). A paused player is not looked at.
+- **What a sync says every time is dealt with once.** The revision of the hidden pages comes with each; `refreshHiddenPages` keeps the
+  one it was done for, and reads no manifest for it again.
 - **Baseline profile.** `app/src/main/baseline-prof.txt` names the code Android should compile ahead of time: all of the app
   and the libraries that bring no profile of their own. After an update Android starts over with interpreted code. A
   side-loaded app hands over its profile the first time it runs (`androidx.profileinstaller`), and Android compiles it
@@ -338,7 +347,20 @@ tools/perf.py --serial <phone> --items                       # ids of the books 
 tools/perf.py --serial <phone> --comic 12 --epub 34 --pdf 56 --compile speed-profile --out /tmp/after
 ```
 
-It acts on the test app only and changes no setting. The phone must be awake and unlocked. Nothing else should keep the
+Some tests run only when they are named (`--only`), because they need something prepared:
+
+| | |
+| --- | --- |
+| `asks` | everything that is asked for until 6 s after the first page, with KB: what an opening costs the network |
+| `listen` | the first `--epub`, which needs an audiobook and sentences ("Follow the voice…"): how soon it speaks, what each sentence costs the page, and the processor's time for the app and for the web page, playing and paused. Turn the sound down |
+| `comic-next` | `--comic A --next B`, with A left three pages before its end, on an unmetered network |
+| `comic-ahead` | see below |
+| `memory` | each book: memory when it is open, after `--swipes` swipes (taps in an EPUB) and 15 s after Home, and the frames of the moving |
+
+A PDF is measured in the view that is chosen in the test app's reading settings: run `pdf`, `turns` and `memory` once with "New PDF view" off and once
+on.
+
+It acts on the test app only and changes no setting (`memory` presses Home). The phone must be awake and unlocked. Nothing else should keep the
 server's machine busy: builds beside a session show up as slow answers. Books that are not on the phone vary most from run
 to run (the line does): give them 5 runs or more; page turns, tabs and scrolling are steady after 2.
 

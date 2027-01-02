@@ -3,6 +3,7 @@ package app.moreader.feature.reader.readium
 import app.moreader.feature.reader.VoiceSentence
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +29,8 @@ class VoiceLookTest {
         run(
             """
             var window = { innerWidth: 100, innerHeight: 100 }, shift = 0;
-            function text(data, first) { return { nodeType: 3, data: data, first: first }; }
+            var read = 0;
+            function text(data, first) { return { nodeType: 3, get data() { read++; return data; }, first: first }; }
             function element(name, kids) {
               for (var i = 0; i + 1 < kids.length; i++) kids[i].nextSibling = kids[i + 1];
               return { nodeType: 1, nodeName: name, firstChild: kids[0] };
@@ -78,5 +80,29 @@ class VoiceLookTest {
         assertEquals("0 0", look("Yes.", before = "cold day. ", column = 0))
         assertEquals("0 0", look("Yes.", progression = 0.6, column = 0))
         assertEquals("0 4", look("Yes.", before = "cold day. ", column = 3))
+    }
+
+    @Test fun `the chapter is read for the first sentence only`() {
+        assertEquals("0 4", look("Yes.", column = 0))
+        run("read = 0;")
+        // In the second paragraph: nothing but that one is looked at again, and no more often than the sentence needs.
+        assertEquals("0 0", look("The clocks struck.", column = 9))
+        val length = "Yes. The clocks struck.".length
+        assertTrue("${run("read")} reads", Script.toNumber(run("read")) <= 2 * length + 2)
+        run("read = 0;")
+        assertEquals("", look("Words of no chapter."))
+        assertEquals("nothing of it", 0, Script.toNumber(run("read")).toInt())
+    }
+
+    @Test fun `the words of a chapter are counted at its first screen only`() {
+        run(
+            """
+            var counted = 0;
+            document.scrollingElement = { scrollWidth: 400 };
+            document.body = { get textContent() { counted++; return " four words\n are here "; } };
+            """.trimIndent(),
+        )
+        repeat(3) { assertEquals("0.25 4", Script.toString(run(PAGED_SCREEN))) }
+        assertEquals(1, Script.toNumber(run("counted")).toInt())
     }
 }

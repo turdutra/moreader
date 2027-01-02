@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -115,5 +116,28 @@ class InStepTest {
         assertEquals(330.0, read!!.seconds, 1e-6)
         assertNull(map.listeningOffer(300.0, row(200, progression = 0.5), row(100, positionS = 300.0)))
         assertNull(map.listeningOffer(100.0, null, row(100, positionS = 100.0)))
+    }
+
+    @Test fun `the chapter at a moment is the one of the place, in a few steps also with an anchor for each sentence`() {
+        for (map in rows.map(::map)) {
+            val from = map.anchors.first().seconds
+            val to = map.anchors.last().seconds
+            for (step in -5..205) {
+                val seconds = from + (to - from) * step / 200
+                assertEquals("$seconds s", map.placeAt(seconds)?.let { map.chapterOf(it.href) }, map.chapterAt(seconds))
+            }
+        }
+        var steps = 0
+        val many = List(20_000) { InStepAnchor(it * 2.5, it / 200, (it % 200) / 200.0) }
+        val counted =
+            object : AbstractList<InStepAnchor>() {
+                override val size = many.size
+
+                override fun get(index: Int) = many[index].also { steps++ }
+            }
+        val map = InStepMap(counted, List(100) { "c$it.xhtml" }, emptyList())
+        assertEquals(1, map.chapterAt(200 * 2.5 + 1))
+        assertEquals("c1.xhtml", map.placeAt(200 * 2.5 + 1)?.href)
+        assertTrue("$steps steps", steps < 60)
     }
 }

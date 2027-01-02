@@ -1419,6 +1419,16 @@ abstract class JournalDao {
         if (cache(row.serverId, row.key)?.json != row.json) upsertCache(row)
     }
 
+    /** [putCache] for rows that belong together. */
+    @Transaction
+    open suspend fun putCaches(rows: List<JournalCacheEntity>) = rows.forEach { putCache(it) }
+
+    @Query("DELETE FROM journal_cache WHERE serverId = :serverId AND `key` IN (:keys)")
+    abstract suspend fun deleteCaches(
+        serverId: Long,
+        keys: List<String>,
+    )
+
     @Query("SELECT * FROM journal_cache WHERE serverId = :serverId AND `key` IN (:keys)")
     abstract suspend fun caches(
         serverId: Long,

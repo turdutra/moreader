@@ -112,6 +112,19 @@ class PdfReaderControllerTest {
         }
 
     @Test
+    fun `hundreds of highlights read each page once and are drawn a few times, not once for each`() =
+        runTest {
+            val controller = controller(null)
+            controller.show(0)
+            controller.showMarks(List(200) { highlight(it % 10).copy(id = "h$it") })
+            advanceUntilIdle()
+            assertEquals(200, screen.painted.size)
+            assertEquals((0..9).toList(), pages.read.sorted())
+            // As it was asked for, each of the two pages that can be seen, and the rest together.
+            assertEquals(4, screen.paints)
+        }
+
+    @Test
     fun `a tap at the sides turns, in the middle it shows the bars, on a link neither`() =
         runTest {
             pages.links = mapOf(2 to listOf(PageLink(listOf(PageBox(0f, 0f, 50f, 50f)), page = 7)))

@@ -496,8 +496,14 @@ private suspend fun timeScreens(
     }
 }
 
-private const val WORDS = "((document.body&&document.body.textContent)||'').split(/\\s+/).filter(Boolean).length"
-private const val PAGED_SCREEN =
+/**
+ * The words of the chapter, counted once for all of its screens: they are the same at every turn, and a chapter can be a
+ * whole book in one file.
+ */
+private const val WORDS =
+    "(document.body?document.body.moreaderWords=document.body.moreaderWords||" +
+        "document.body.textContent.split(/\\s+/).filter(Boolean).length:0)"
+internal const val PAGED_SCREEN =
     "Math.min(1,window.innerWidth/document.scrollingElement.scrollWidth)+' '+$WORDS"
 private const val SCROLLED_SCREEN =
     "Math.min(1,window.innerHeight/document.scrollingElement.scrollHeight)+' '+$WORDS"

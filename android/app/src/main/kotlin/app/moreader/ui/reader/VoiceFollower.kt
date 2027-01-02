@@ -13,12 +13,14 @@ import app.moreader.data.instep.isSure
 import app.moreader.feature.reader.VoiceFollow
 import app.moreader.feature.reader.VoiceState
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.marks.mark
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -42,6 +44,8 @@ class VoiceFollower(
     private val player: PlaybackPort,
     /** The place in the text while following, for the reader's own saver. */
     private val save: (BookPosition) -> Unit,
+    /** Returns when the book's first page is on screen: what it needs comes over the same line. */
+    private val firstPage: suspend () -> Unit = {},
 ) : VoiceFollow {
     private val _state = MutableStateFlow(VoiceState(speeds = PlayerChoices.SPEEDS))
     override val state: StateFlow<VoiceState> = _state.asStateFlow()
@@ -73,9 +77,14 @@ class VoiceFollower(
         }
         opening =
             scope.launch {
-                val found = book ?: source.open(ebookId) ?: return@launch
+                val found =
+                    book ?: run {
+                        firstPage()
+                        source.open(ebookId)
+                    } ?: return@launch
                 book = found
                 _state.update { it.copy(offered = true) }
+                mark { "voice.offered" }
                 // The audiobook of this book already plays: the page goes with it at once.
                 val now = player.state.value
                 if (now.itemId == found.audioId && now.playing) follow()
@@ -120,6 +129,7 @@ class VoiceFollower(
 
     /** Finds a sentence and plays from it. */
     private fun start(find: suspend () -> Spoken?) {
+        mark { "voice.tap" }
         starting?.cancel()
         ticking?.cancel()
         saved = null
@@ -180,8 +190,10 @@ class VoiceFollower(
         ticking =
             scope.launch {
                 while (true) {
+                    val now = player.state.value
                     look()
-                    delay(TICK_MS)
+                    // A player that stands still says when it goes on, or is moved.
+                    if (now.playing) delay(TICK_MS) else player.state.first { it != now }
                 }
             }
     }
@@ -201,7 +213,7 @@ class VoiceFollower(
 
             now.status == PlayerStatus.Ready -> {
                 val seconds = player.positionNow()
-                val chapter = found.map.placeAt(seconds)?.let { found.map.chapterOf(it.href) }
+                val chapter = found.map.chapterAt(seconds)
                 if (chapter != null) {
                     want(chapter)
                     want(chapter + 1)
@@ -228,8 +240,11 @@ class VoiceFollower(
     private fun want(index: Int) {
         if (index in chapters || !loading.add(index)) return
         scope.launch {
-            if (load(index) == null) delay(RETRY_MS)
+            val came = load(index) != null
+            if (!came) delay(RETRY_MS)
             loading.remove(index)
+            // Nobody looks by itself while the player is paused.
+            if (came && _state.value.on) look()
         }
     }
 

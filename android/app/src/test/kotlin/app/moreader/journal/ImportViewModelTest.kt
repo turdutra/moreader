@@ -91,4 +91,17 @@ class ImportViewModelTest {
             until { it.error == ImportError.Offline }
             assertEquals(0, changed)
         }
+
+    @Test fun `the file goes with the dialog`() =
+        runBlocking {
+            fake.json("POST", "/api/v1/me/imports/preview", PREVIEW)
+            model.choose { "Title".toByteArray() }
+            until { it.preview != null && it.busy == null }
+            model.close()
+            // With the file at hand another choice would be previewed, and it could be sent.
+            model.options(ImportOptions(shelves = false))
+            model.start()
+            assertEquals(null, model.state.value.busy)
+            assertEquals(1, fake.requests.size)
+        }
 }

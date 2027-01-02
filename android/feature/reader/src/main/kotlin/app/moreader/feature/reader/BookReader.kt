@@ -105,6 +105,8 @@ import app.moreader.feature.reader.speech.ReadiumSpeech
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.webViewsWork
+import app.moreader.marks.VoiceSteering
+import app.moreader.marks.steerVoice
 import app.moreader.marks.timed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -289,8 +291,8 @@ fun BookReader(
     var said by remember(book.file) { mutableStateOf(false) }
     val simplePdf = !prefs.newPdfView || verdict?.simple == true || fellBack
     val newPdf = pdfOffered && !simplePdf && verdict != null
-    // Nothing is opened until it is known with which of the two.
-    val deciding = pdfOffered && prefs.newPdfView && verdict == null
+    // Nothing is opened until it is known with which of the two, and with which fonts.
+    val deciding = (pdfOffered && prefs.newPdfView && verdict == null) || ownFonts?.known == false
 
     fun useNewPdf(new: Boolean) {
         if (new) {
@@ -332,6 +334,17 @@ fun BookReader(
     }
     LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
     var voiceState by remember(listening) { mutableStateOf(VoiceState()) }
+    // The test app is steered by tools/perf.py; in every other build this is nothing.
+    steerVoice {
+        VoiceSteering(
+            listen = {
+                val offers = voiceState.offered
+                if (offers) listening?.listen(session.position)
+                offers
+            },
+            toggle = { listening?.toggle() },
+        )
+    }
     val shownIn = LocalLifecycleOwner.current
     // Only while the reader is shown: with the screen off no page is turned; shown again it goes to the voice.
     LaunchedEffect(listening, shownIn) {

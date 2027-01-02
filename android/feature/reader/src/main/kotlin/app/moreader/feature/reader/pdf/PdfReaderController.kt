@@ -11,10 +11,14 @@ import app.moreader.feature.reader.marks.SearchHit
 import app.moreader.feature.reader.marks.SearchState
 import app.moreader.feature.reader.tapAction
 import app.moreader.feature.reader.web.TocEntry
+import app.moreader.marks.mark
+import app.moreader.marks.markDrawn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlin.math.abs
@@ -146,6 +150,7 @@ internal class PdfReaderController(
             // Scrolled to another page: read on, as by a tap. (A jump and the voice do not come by a finger.)
             if (byFinger) session.turned()
             onPosition(position)
+            markDrawn { "book.at ${page + 1} page=${page + 1}" }
         }
         session.showedPage(page + 1, count)
     }
@@ -160,6 +165,7 @@ internal class PdfReaderController(
     }
 
     override fun next() {
+        mark { "book.turn" }
         if (tracker.page < count - 1) go(tracker.page + 1)
     }
 
@@ -254,14 +260,27 @@ internal class PdfReaderController(
         redraw()
         marksJob =
             guarded {
-                // Those near the page on screen first: a book may have hundreds.
+                // Those near the page on screen first: a book may have hundreds. Those of one page follow each other, so that
+                // its words are fetched from the other process once.
                 val missing =
                     marks
                         .filter { it.highlight && key(it) !in placed }
-                        .sortedBy { abs((pageOf(it.position, count) ?: 0) - tracker.page) }
-                for (mark in missing) {
-                    placed[key(mark)] = rectsOfMark(pages, mark)
-                    redraw()
+                        .map { it to (pageOf(it.position, count) ?: 0) }
+                        .sortedWith(compareBy({ (_, page) -> abs(page - tracker.page) }, { (_, page) -> page }))
+                val once = LastText(pages)
+                var undrawn = false
+                try {
+                    missing.forEachIndexed { index, (mark, page) ->
+                        placed[key(mark)] = rectsOfMark(once, mark)
+                        undrawn = true
+                        // All are handed to the view each time: only when a page that can be seen has its own.
+                        if (missing.getOrNull(index + 1)?.second != page && shown.any { it.page == page }) {
+                            redraw()
+                            undrawn = false
+                        }
+                    }
+                } finally {
+                    if (undrawn && currentCoroutineContext().isActive) redraw()
                 }
             }
     }

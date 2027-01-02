@@ -325,23 +325,44 @@ class MoreaderApi(
     suspend fun emptyTrash(): EmptiedTrashDto =
         execute(request(Endpoints.emptyTrash), client.forTransfers()) { decode(it, EmptiedTrashDto.serializer()) }
 
-    /** The map of a work's ebook and audiobook, of the pair with [itemId] (ADR 0040); null when there is none. */
+    /**
+     * The map of a work's ebook and audiobook, of the pair with [itemId] (ADR 0040). [known]: the `ETag` of the one that is
+     * kept here; with an anchor for each sentence a map is some hundred KB, and is not sent again while it is the same.
+     */
     suspend fun inStep(
         workId: Long,
         itemId: Long,
-    ): InStepDto? =
+        known: String? = null,
+    ): InStepAnswer =
         if (reachability?.failsFast() == true) {
             throw ServerUnreachableException("The server could not be reached just now")
         } else {
-            try {
-                // Most books have no map: the answer is then empty (204).
-                execute(request(Endpoints.inStep, idArg(workId), mapOf("item" to itemId.toString()))) {
-                    if (it.code == 204) null else decode(it, InStepDto.serializer())
+            val asked = request(Endpoints.inStep, idArg(workId), mapOf("item" to itemId.toString()))
+            val request = if (known == null) asked else asked.newBuilder().header("If-None-Match", known).build()
+            call(request, client) { response ->
+                response.use {
+                    when (it.code) {
+                        304 -> {
+                            InStepAnswer.Unchanged
+                        }
+
+                        // Most books have no map: the answer is then empty.
+                        204 -> {
+                            InStepAnswer.None
+                        }
+
+                        // No such book any more or not this item's, and what an older server without the route answers.
+                        404 -> {
+                            InStepAnswer.NotFound
+                        }
+
+                        else -> {
+                            if (!it.isSuccessful) throw errorOf(it)
+                            val text = it.body.string()
+                            InStepAnswer.Found(decode(it, InStepDto.serializer(), text), text, it.header("ETag"))
+                        }
+                    }
                 }
-            } catch (e: ApiException) {
-                // No such book any more, and what an older server without the route answers.
-                if (e.status != 404) throw e
-                null
             }
         }
 
@@ -1165,16 +1186,15 @@ class MoreaderApi(
     private fun <T> decode(
         response: Response,
         serializer: kotlinx.serialization.KSerializer<T>,
-    ): T {
-        val text = response.body.string()
-        return try {
+        text: String = response.body.string(),
+    ): T =
+        try {
             json.decodeFromString(serializer, text)
         } catch (e: SerializationException) {
             throw unreadable(response, text, e)
         } catch (e: IllegalArgumentException) {
             throw unreadable(response, text, e)
         }
-    }
 
     /**
      * JSON of another shape is a version mismatch. Anything that is not JSON is not our server answering, once signed
@@ -1287,6 +1307,25 @@ fun isHeaderText(text: String): Boolean = text.isNotEmpty() && text.all { it in 
 
 /** A language as dictionaries are named: `en`, `pt`, `pt-BR`, `zh-Hant`. It goes into a path and a file name. */
 val LANGUAGE_CODE = Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})?")
+
+/** What the server says of the map of an ebook and its audiobook ([MoreaderApi.inStep]). */
+sealed interface InStepAnswer {
+    /** The two cannot be matched, or there is only one of them. */
+    data object None : InStepAnswer
+
+    /** No such book, or the item is not in it. */
+    data object NotFound : InStepAnswer
+
+    /** As the one whose `ETag` was sent. */
+    data object Unchanged : InStepAnswer
+
+    /** [text] is [map] as it came. */
+    class Found(
+        val map: InStepDto,
+        val text: String,
+        val etag: String?,
+    ) : InStepAnswer
+}
 
 /** [etag] is what to send as `If-None-Match` next time. */
 data class FileDownload(

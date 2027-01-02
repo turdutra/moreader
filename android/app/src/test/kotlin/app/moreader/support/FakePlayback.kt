@@ -15,6 +15,14 @@ class FakePlayback(
     override val state: StateFlow<PlayerUiState> = mutable
     val calls = mutableListOf<String>()
 
+    /** How often somebody asked where playing is. */
+    var looks = 0
+
+    override fun positionNow(): Double {
+        looks++
+        return state.value.positionS
+    }
+
     /** Where the last open asked to start (a moment of the Journal). */
     var startedAt: Double? = null
 

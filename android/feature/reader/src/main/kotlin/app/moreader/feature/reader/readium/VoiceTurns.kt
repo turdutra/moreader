@@ -89,6 +89,10 @@ internal fun seenOf(answer: String?): Seen? {
  * Finds the sentence in the text of the page (white space collapsed, as the server's is), by the words beside it and
  * then the place in the chapter, and answers "from to": the first of its characters on screen and the first after
  * those that is not; "0 0" when none is, "" when the words are not there.
+ *
+ * The chapter's text is put together once, at the first sentence, and stays with its body: it does not change while it is
+ * shown (the book's scripts are taken out, and what Readium draws has no words). A chapter can be a whole book in one file,
+ * and the page cannot be turned while the script runs: whatever is done here for every letter of it must be done once.
  */
 internal object VoiceLook {
     fun script(sentence: VoiceSentence): String {
@@ -100,37 +104,62 @@ internal object VoiceLook {
     private val FUNCTION =
         """
         function (text, before, after, progression) {
-          var all = "", nodes = [], offsets = [];
-          (function walk(node) {
-            if (node.nodeType === 3) {
-              for (var i = 0; i < node.data.length; i++) {
-                var c = node.data.charAt(i);
-                if (/\s/.test(c)) {
-                  if (all === "" || all.charAt(all.length - 1) === " ") continue;
-                  c = " ";
-                }
-                all += c;
-                nodes.push(node);
-                offsets.push(i);
+          var known = document.body.moreaderText;
+          if (!known) {
+            var parts = [], length = 0, spaced = true;
+            known = { nodes: [], starts: [] };
+            (function walk(node) {
+              if (node.nodeType === 3) {
+                var words = node.data.replace(/\s+/g, " ");
+                if (spaced && words.charAt(0) === " ") words = words.slice(1);
+                if (!words) return;
+                spaced = words.charAt(words.length - 1) === " ";
+                known.nodes.push(node);
+                known.starts.push(length);
+                parts.push(words);
+                length += words.length;
+              } else if (!/^(script|style)$/i.test(node.nodeName)) {
+                for (var child = node.firstChild; child; child = child.nextSibling) walk(child);
               }
-            } else if (!/^(script|style)$/i.test(node.nodeName)) {
-              for (var child = node.firstChild; child; child = child.nextSibling) walk(child);
-            }
-          })(document.body);
+            })(document.body);
+            known.all = parts.join("");
+            document.body.moreaderText = known;
+          }
+          var all = known.all, nodes = known.nodes, starts = known.starts;
           var lead = before.trim(), tail = after.trim();
           var best = -1, score = -1, away = 0;
           for (var at = all.indexOf(text); at >= 0; at = all.indexOf(text, at + 1)) {
-            var s = 0, left = all.slice(0, at).trim(), right = all.slice(at + text.length).trim();
+            var s = 0, end = at + text.length;
+            var left = all.slice(Math.max(0, at - lead.length - 1), at).trim(), right = all.slice(end, end + tail.length + 1).trim();
             while (s < lead.length && left.charAt(left.length - 1 - s) === lead.charAt(lead.length - 1 - s)) s++;
             for (var r = 0; r < tail.length && right.charAt(r) === tail.charAt(r); r++) s++;
             var d = Math.abs(at / all.length - progression);
             if (s > score || (s === score && d < away)) { best = at; score = s; away = d; }
           }
           if (best < 0) return "";
+          // The node the sentence begins in, and where each of its collapsed letters is in what it really says.
+          var n = 0, high = starts.length - 1;
+          while (n < high) {
+            var middle = (n + high + 1) >> 1;
+            if (starts[middle] <= best) n = middle;
+            else high = middle - 1;
+          }
+          function offsetsOf(index) {
+            var data = nodes[index].data, found = [], space = all.charAt(starts[index]) !== " ";
+            for (var i = 0; i < data.length; i++) {
+              var white = /\s/.test(data.charAt(i));
+              if (!(white && space)) found.push(i);
+              space = white;
+            }
+            return found;
+          }
+          var offsets = offsetsOf(n);
           var range = document.createRange(), from = -1, to = text.length;
           for (var k = 0; k < text.length; k++) {
-            range.setStart(nodes[best + k], offsets[best + k]);
-            range.setEnd(nodes[best + k], offsets[best + k] + 1);
+            while (n + 1 < starts.length && starts[n + 1] <= best + k) offsets = offsetsOf(++n);
+            var offset = offsets[best + k - starts[n]];
+            range.setStart(nodes[n], offset);
+            range.setEnd(nodes[n], offset + 1);
             var box = range.getClientRects()[0];
             if (!box) continue;
             var on = box.left >= -1 && box.left < window.innerWidth - 1 && box.top >= -1 && box.top < window.innerHeight - 1;

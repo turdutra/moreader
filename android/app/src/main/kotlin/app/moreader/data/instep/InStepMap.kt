@@ -58,10 +58,22 @@ class InStepMap(
         }
     }
 
+    /** The last anchor at or before [seconds], which is not before the first: there is one for each sentence of a book. */
+    private fun before(seconds: Double): Int = -anchors.binarySearch { if (it.seconds <= seconds) -1 else 1 } - 2
+
+    /** The index in [chapters] of the file that is read at a moment of the audio, as [placeAt] says it. */
+    fun chapterAt(seconds: Double): Int? {
+        if (anchors.isEmpty() || seconds < anchors.first().seconds || seconds > anchors.last().seconds) return null
+        val i = before(seconds)
+        val next = anchors.getOrNull(i + 1)
+        val chapter = if (next != null && seconds > anchors[i].seconds) next.chapter else anchors[i].chapter
+        return chapter.takeIf { it in chapters.indices }
+    }
+
     /** The place that is read at a moment of the audio; null outside what is paired. */
     fun placeAt(seconds: Double): InStepPlace? {
         if (anchors.isEmpty() || seconds < anchors.first().seconds || seconds > anchors.last().seconds) return null
-        val i = anchors.indexOfLast { it.seconds <= seconds }
+        val i = before(seconds)
         val a = anchors[i]
         val b = anchors.getOrNull(i + 1)
         var chapter = a.chapter

@@ -8,6 +8,7 @@ import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.serverErrorRes
 import app.moreader.data.db.DownloadEntity
+import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.LibraryDao
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.ItemKind
@@ -272,12 +273,13 @@ class DownloadManager(
     /** Where the books that were only opened are cached ([BookCache]); those of deleted books go. */
     private val copiesDir: File? = null,
     /** An item has arrived: what goes with a download besides its files (the map of ADR 0040). */
-    private val onComplete: suspend (itemId: Long) -> Unit = {},
+    private val onComplete: suspend (itemId: Long, kind: String) -> Unit = { _, _ -> },
     /** An item's files are gone: what was kept with them elsewhere goes too. */
     private val onRemoved: suspend (itemId: Long) -> Unit = {},
 ) : LocalDownloads {
     private val dao = db.downloads()
     private val personal = db.personal()
+    private val journal = db.journal()
 
     /** One at a time decides which item of a request goes next. */
     private val queueLock = Mutex()
@@ -743,7 +745,8 @@ class DownloadManager(
             val now = clock()
             val bytes = DownloadLayout.sizeOf(dir)
             if (dao.complete(serverId, userId, itemId, bytes, completedAt = now) == 0) return RunResult.Gone
-            onComplete(itemId)
+            noteHiddenPages(manifest)
+            onComplete(itemId, row.kind)
             RunResult.Complete
         } catch (e: CancellationException) {
             requeueStopped(itemId)
@@ -926,12 +929,16 @@ class DownloadManager(
     /**
      * The hidden pages changed on the server (its [revision] is another): the downloaded comics take their page lists
      * again. The pages themselves keep their numbers and files. One that cannot be asked now is asked at the next sync.
+     * Every sync tells the revision, so what was done for one is kept: the manifests are not read again for it, nor is a comic
+     * whose answer could not be used asked again and again.
      */
     suspend fun refreshHiddenPages(revision: Long) {
-        for (row in dao.all(serverId, userId)) {
-            if (row.state != DownloadState.COMPLETE) continue
+        val done = journal.cache(serverId, HIDDEN_PAGES_KEY)?.json
+        if (done == revision.toString()) return
+        val comics = dao.all(serverId, userId).filter { it.kind == ItemKind.Comic.wire && it.state == DownloadState.COMPLETE }
+        for (row in comics) {
             val manifest = withContext(Dispatchers.IO) { DownloadManifest.read(dirOf(row.itemId)) } ?: continue
-            if (manifest.kind != ItemKind.Comic.wire || manifest.hiddenRevision == revision) continue
+            if (manifest.hiddenRevision == revision) continue
             try {
                 refreshPages(row.itemId)
             } catch (e: CancellationException) {
@@ -942,6 +949,14 @@ class DownloadManager(
                 // Gone or not this user's any more: that is for the access check to see to.
             }
         }
+        journal.putCache(JournalCacheEntity(serverId, HIDDEN_PAGES_KEY, revision.toString(), clock()))
+    }
+
+    /** A comic whose list was made before the last look at the hidden pages: the next sync looks at all of them again. */
+    private suspend fun noteHiddenPages(manifest: DownloadManifest) {
+        if (manifest.kind != ItemKind.Comic.wire) return
+        val done = journal.cache(serverId, HIDDEN_PAGES_KEY)?.json ?: return
+        if (done != manifest.hiddenRevision.toString()) journal.deleteCache(serverId, HIDDEN_PAGES_KEY)
     }
 
     override suspend fun refreshPages(itemId: Long): DownloadManifest? {
@@ -1075,6 +1090,7 @@ class DownloadManager(
                         completedAt = now,
                     ),
                 )
+                noteHiddenPages(manifest)
                 AdoptResult.Adopted
             }
         }
@@ -1342,6 +1358,9 @@ class DownloadManager(
         /** Room left on the device after the downloads. */
         const val MIN_FREE_BYTES = 100L * 1024 * 1024
         private const val REPORT_MS = 500L
+
+        /** In `journal_cache`: the revision of the hidden pages that every downloaded comic was looked at for. */
+        private const val HIDDEN_PAGES_KEY = "hidden_pages"
         private const val ASK_AT_ONCE = 500
     }
 }

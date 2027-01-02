@@ -12,6 +12,7 @@ import app.moreader.data.instep.spoken
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.support.FakePlayback
 import app.moreader.ui.reader.VoiceFollower
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -59,7 +60,7 @@ class VoiceFollowerTest {
                 ),
         ) { if (it == 0) chapter(0, 10.0) else chapter(1, 100.0) }
 
-    private fun TestScope.follower(): VoiceFollower {
+    private fun TestScope.follower(firstPage: suspend () -> Unit = {}): VoiceFollower {
         val follower =
             VoiceFollower(
                 1,
@@ -69,6 +70,7 @@ class VoiceFollowerTest {
                 },
                 player,
                 saved::add,
+                firstPage,
             )
         follower.opened { href, progression -> BookPosition(href, progression = progression) }
         follower.allow(true)
@@ -141,6 +143,37 @@ class VoiceFollowerTest {
             assertFalse(follower.state.value.on)
             assertTrue(follower.state.value.offered)
             assertNull(follower.state.value.sentence)
+        }
+
+    @Test fun `a player that stands still is not looked at, and is heard when it is moved or goes on`() =
+        runTest {
+            val follower = follower()
+            follower.listen(BookPosition("c0.xhtml", progression = 0.0))
+            runCurrent()
+            playing(11.0, playing = false)
+            val before = player.looks
+            advanceTimeBy(60_000)
+            assertEquals(before, player.looks)
+            playing(16.0, playing = false)
+            assertEquals(
+                "The second sentence of it, 0.",
+                follower.state.value.sentence
+                    ?.text,
+            )
+            playing(11.0)
+            advanceTimeBy(1_000)
+            assertEquals(1, saved.size)
+            assertTrue("${player.looks - before} looks", player.looks - before >= 5)
+        }
+
+    @Test fun `the sentences wait for the first page`() =
+        runTest {
+            val page = CompletableDeferred<Unit>()
+            val follower = follower(firstPage = { page.await() })
+            assertFalse(follower.state.value.offered)
+            page.complete(Unit)
+            runCurrent()
+            assertTrue(follower.state.value.offered)
         }
 
     @Test fun `a book whose audiobook already plays is followed at once, and stop pauses`() =

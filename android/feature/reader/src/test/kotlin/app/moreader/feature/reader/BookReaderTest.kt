@@ -87,6 +87,31 @@ class BookReaderTest {
         assertTrue("no error: ${rule.onAllNodesWithTagSafe(ReaderTags.ERROR)}", !rule.onAllNodesWithTagSafe(ReaderTags.ERROR))
     }
 
+    @Test fun `the book waits until it is known which fonts there are, for it would open again for them`() {
+        var fonts by mutableStateOf(OwnFonts(known = false))
+        rule.setContent {
+            BookReader(
+                book = ReaderBook(epub, BookFormat.Epub, "Mini Book"),
+                start = null,
+                prefs = prefs,
+                onPrefsChange = { prefs = it },
+                onPosition = { positions += it },
+                onFlush = { flushes++ },
+                onExit = { exits++ },
+                ownFonts = fonts,
+            )
+        }
+        rule.waitForIdle()
+
+        fun views() = rule.activity.window.decorView.allViews
+            .count { it is WebView }
+        Thread.sleep(500)
+        rule.waitForIdle()
+        assertEquals(0, views())
+        fonts = OwnFonts()
+        rule.waitUntil(10_000) { views() > 0 }
+    }
+
     @Test fun `a file that is not a book shows why, and back leaves`() {
         val junk = folder.newFile("junk.epub").apply { writeText("not a zip") }
         show(ReaderBook(junk, BookFormat.Epub, "Junk"))

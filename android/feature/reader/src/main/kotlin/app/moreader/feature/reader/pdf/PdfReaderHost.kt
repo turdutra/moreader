@@ -49,6 +49,7 @@ import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.SearchState
 import app.moreader.feature.reader.readium.ReadiumBook
 import app.moreader.marks.markDrawn
+import app.moreader.marks.timed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -117,7 +118,10 @@ internal fun PdfReaderHost(
         session.loading = true
         try {
             guard.opening(file)
-            document = withTimeout(OPEN_TIMEOUT_MS) { SandboxedPdfLoader(context.applicationContext).openDocument(Uri.fromFile(file)) }
+            document =
+                timed({ "pdf.open" }) {
+                    withTimeout(OPEN_TIMEOUT_MS) { SandboxedPdfLoader(context.applicationContext).openDocument(Uri.fromFile(file)) }
+                }
             if (document?.pageCount == 0) throw IOException("The PDF has no pages")
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             latestFailed(e)
@@ -184,7 +188,7 @@ internal fun PdfReaderHost(
     // The contents, the title and the language come from Readium, which reads them: `androidx.pdf` has no outline.
     LaunchedEffect(file, controller) {
         val current = controller ?: return@LaunchedEffect
-        val opening = ReadiumBook.open(context, file, BookFormat.Pdf)
+        val opening = timed({ "pdf.contents" }) { ReadiumBook.open(context, file, BookFormat.Pdf) }
         val book = (opening as? Try.Success)?.value ?: return@LaunchedEffect
         try {
             session.title = book.title ?: session.title

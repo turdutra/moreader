@@ -121,14 +121,17 @@ class DownloadManagerTest {
         )
         fake.json("GET", "/api/v1/items/30", itemJson(30, 7, "comic", 1))
         fake.json("GET", "/api/v1/items/30/files", "[${fileJson(4, "Manga/v1.cbz", 9000, "application/vnd.comicbook+zip")}]")
+        comicPages()
+        for (i in 0..2) fake.on("GET", "/api/v1/items/30/pages/$i", bytes(ByteArray(500 + i) { i.toByte() }, "\"p$i\""))
+        fake.on("GET", "/api/v1/works/7/cover", bytes(byteArrayOf(7), "\"c\""))
+    }
+
+    private fun comicPages() =
         fake.json(
             "GET",
             "/api/v1/items/30/pages",
             """{"count":3,"pages":[{"index":0,"name":"a.jpg","width":800,"height":1200},{"index":1,"name":"b.jpg"},{"index":2,"name":"c.jpg"}]}""",
         )
-        for (i in 0..2) fake.on("GET", "/api/v1/items/30/pages/$i", bytes(ByteArray(500 + i) { i.toByte() }, "\"p$i\""))
-        fake.on("GET", "/api/v1/works/7/cover", bytes(byteArrayOf(7), "\"c\""))
-    }
 
     private suspend fun download(
         workId: Long,
@@ -311,6 +314,33 @@ class DownloadManagerTest {
             a.downloads.refreshHiddenPages(4)
             assertEquals(1, listRequests())
             assertEquals(before, a.downloads.manifest(30))
+            // Every sync tells the revision: what came of it once is not asked for again.
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+        }
+
+    @Test fun `a revision that was dealt with costs nothing, until a comic comes whose list is older`() =
+        runBlocking {
+            hiddenList(revision = 4)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals("there is no comic yet", 0, listRequests())
+            // Its list is made without hidden pages, as if it had been asked for before they were hidden.
+            comicPages()
+            downloadedComic()
+            hiddenList(revision = 4)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+            assertEquals(4L, a.downloads.manifest(30)!!.hiddenRevision)
+            // The manifests are not even read: an older one that lies there is not noticed.
+            a.downloads
+                .manifest(30)!!
+                .copy(hiddenRevision = 0)
+                .write(a.downloads.directory(30)!!)
+            a.downloads.refreshHiddenPages(4)
+            assertEquals(1, listRequests())
+            hiddenList(revision = 5)
+            a.downloads.refreshHiddenPages(5)
+            assertEquals(2, listRequests())
         }
 
     @Test fun `with the server away the manifest waits for the next sync`() =

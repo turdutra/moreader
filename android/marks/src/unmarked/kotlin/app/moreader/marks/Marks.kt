@@ -39,6 +39,9 @@ inline fun <T : Any> whenMarked(make: () -> T): T? = null
 /** Lets `tools/perf.py` steer the test app. */
 inline fun steer(make: () -> Steering) = Unit
 
+/** The same for "Listen" of the ebook on screen. */
+inline fun steerVoice(make: () -> VoiceSteering) = Unit
+
 /** Marks every request of the client, step by step. */
 inline fun OkHttpClient.Builder.marked(beside: EventListener.Factory? = null): OkHttpClient.Builder =
     if (beside == null) this else eventListenerFactory(beside)
