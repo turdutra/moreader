@@ -46,6 +46,23 @@ impl Gap {
     fn holds(&self, time: i64) -> bool {
         self.after_time < time && time < self.before_time
     }
+
+    async fn store(&self, tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO sync_gaps (after_time, before_time, known_item, known_work)
+             VALUES (?, ?, ?, ?)
+             -- Started again before anybody synced. Books found by the run in between have ids
+             -- that a lost history may have given to others.
+             ON CONFLICT (after_time) DO UPDATE SET before_time = excluded.before_time",
+        )
+        .bind(self.after_time)
+        .bind(self.before_time)
+        .bind(self.known_item)
+        .bind(self.known_work)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -53,6 +70,8 @@ struct State {
     /// No later time was given out.
     until: i64,
     gaps: Vec<Gap>,
+    /// The gap before this run, when it could not be stored at the start.
+    unsaved: Option<Gap>,
 }
 
 /// The times given out, in memory (every request of the app asks) and in the database.
@@ -65,7 +84,7 @@ impl History {
     /// The server starts, and the first time it gives out is `first` or later.
     ///
     /// It starts also when nothing can be written (a full disk): a restore is then noticed by this run
-    /// as always, and the next one, which finds the same end, counts this run as part of the gap.
+    /// as always, and the gap is stored as soon as something can be ([`give_out`]).
     pub(crate) async fn begin(pool: &SqlitePool, first: i64) -> Result<Self> {
         match Self::note_start(pool, first).await {
             Err(e) if e.cannot_write() || e.is_busy() => {
@@ -84,17 +103,27 @@ impl History {
         let mut gaps: Vec<Gap> = sqlx::query_as("SELECT * FROM sync_gaps ORDER BY after_time")
             .fetch_all(pool)
             .await?;
-        if first > until + 1 && gaps.iter().all(|g| g.after_time != until) {
+        let mut unsaved = None;
+        if first > until + 1 {
             let (known_item, known_work) = sqlx::query_as(KNOWN_IDS).fetch_one(pool).await?;
-            gaps.push(Gap {
+            let gap = Gap {
                 after_time: until,
                 before_time: first,
                 known_item,
                 known_work,
-            });
+            };
+            unsaved = Some(gap);
+            match gaps.iter_mut().find(|g| g.after_time == until) {
+                Some(known) => known.before_time = first,
+                None => gaps.push(gap),
+            }
         }
         Ok(Self {
-            state: Mutex::new(State { until, gaps }),
+            state: Mutex::new(State {
+                until,
+                gaps,
+                unsaved,
+            }),
         })
     }
 
@@ -112,27 +141,25 @@ impl History {
                 .execute(&mut *tx)
                 .await?;
         } else if first > until + 1 {
-            let (item, work): (i64, i64) = sqlx::query_as(KNOWN_IDS).fetch_one(&mut *tx).await?;
-            sqlx::query(
-                "INSERT INTO sync_gaps (after_time, before_time, known_item, known_work)
-                 VALUES (?, ?, ?, ?)
-                 -- Started again before anybody synced. Books found by the run in between have ids
-                 -- that a lost history may have given to others.
-                 ON CONFLICT (after_time) DO UPDATE SET before_time = excluded.before_time",
-            )
-            .bind(until)
-            .bind(first)
-            .bind(item)
-            .bind(work)
-            .execute(&mut *tx)
-            .await?;
+            let (known_item, known_work) = sqlx::query_as(KNOWN_IDS).fetch_one(&mut *tx).await?;
+            let gap = Gap {
+                after_time: until,
+                before_time: first,
+                known_item,
+                known_work,
+            };
+            gap.store(&mut tx).await?;
         }
         let gaps = sqlx::query_as("SELECT * FROM sync_gaps ORDER BY after_time")
             .fetch_all(&mut *tx)
             .await?;
         tx.commit().await?;
         Ok(Self {
-            state: Mutex::new(State { until, gaps }),
+            state: Mutex::new(State {
+                until,
+                gaps,
+                unsaved: None,
+            }),
         })
     }
 
@@ -183,15 +210,22 @@ pub async fn give_out(db: &Db, time: i64) -> Result<()> {
     }
     if ahead {
         let until = time + AHEAD_SECS;
+        let unsaved = {
+            let state = history.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.unsaved
+        };
+        let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(gap) = unsaved {
+            gap.store(&mut tx).await?;
+        }
         sqlx::query("UPDATE sync_history SET synced_until = ?")
             .bind(until)
-            .execute(db.pool())
+            .execute(&mut *tx)
             .await?;
-        history
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .until = until;
+        tx.commit().await?;
+        let mut state = history.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.until = until;
+        state.unsaved = None;
     }
     Ok(())
 }
@@ -251,9 +285,19 @@ mod tests {
         let restored = run.history().lost(30_000).unwrap();
         assert_eq!((restored.known_until, restored.known_work), (9_940, 1));
         assert!(!lost(&run, 9_999) && !lost(&run, 50_000));
+        assert!(give_out(&run, 50_100).await.is_err(), "still full");
         writes("PRAGMA query_only = 0").await;
+        // There is room again: what the start should have noted is noted with the first sync.
+        give_out(&run, 50_200).await.unwrap();
         let next = start(&db, 90_000).await;
-        assert!(lost(&next, 30_000) && lost(&next, 60_000) && !lost(&next, 90_000));
+        for (since, is_lost) in [
+            (30_000, true),
+            (50_200, false),
+            (60_000, true),
+            (90_000, false),
+        ] {
+            assert_eq!(lost(&next, since), is_lost, "{since}");
+        }
     }
 
     #[tokio::test]
