@@ -259,11 +259,12 @@ pub(super) fn names_against_numbers(passages: &[Passage], parts: &[Part]) -> Opt
     }
 }
 
-/// The numbered side: `(first chapter, last chapter, index)` of each piece that has a number,
-/// counting from 1 without a gap, and the last chapter. `None` when they do not count so.
-fn counted<'a>(
-    titles: impl Iterator<Item = &'a Title>,
-) -> Option<(Vec<(usize, usize, usize)>, usize)> {
+/// A piece that has a number: `(first chapter, last chapter, index)`.
+type Numbered = (usize, usize, usize);
+
+/// The numbered side: each piece that has a number, counting from 1 without a gap, and the last
+/// chapter. `None` when they do not count so.
+fn counted<'a>(titles: impl Iterator<Item = &'a Title>) -> Option<(Vec<Numbered>, usize)> {
     let mut out = Vec::new();
     let mut next = 1;
     for (i, t) in titles.enumerate() {
@@ -285,7 +286,7 @@ fn counted<'a>(
 fn counting_from(
     named: Named,
     entries: usize,
-    numbered: &[(usize, usize, usize)],
+    numbered: &[Numbered],
     offset: isize,
 ) -> Vec<Option<Pair>> {
     numbered
@@ -293,7 +294,7 @@ fn counting_from(
         .map(|(from, to, index)| {
             let first = usize::try_from(*from as isize - 1 + offset).ok()?;
             let last = first + (to - from);
-            (last < entries).then(|| match named {
+            (last < entries).then_some(match named {
                 Named::Text => Pair {
                     first,
                     last,
@@ -325,7 +326,7 @@ fn distances(
 
 fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     let (sum, n) = values.fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
-    (n > 0).then(|| sum / n as f64)
+    (n > 0).then_some(sum / n as f64)
 }
 
 fn correlation(values: &[(f64, f64)]) -> f64 {
