@@ -41,15 +41,19 @@ interface Found {
 	item: number;
 }
 
-async function find(api: APIRequestContext, title: RegExp, kind: string): Promise<Found> {
+/** By the name of its file: the tests before these give some books another title and author. */
+async function find(api: APIRequestContext, file: RegExp, kind: string): Promise<Found> {
 	const list = await (await api.get('/api/v1/works?limit=100')).json();
-	for (const { id: work, title: name } of list.items as { id: number; title: string }[]) {
-		if (!title.test(name)) continue;
+	for (const { id: work } of list.items as { id: number }[]) {
 		const detail = await (await api.get(`/api/v1/works/${work}`)).json();
-		const item = detail.items.find((i: { kind: string }) => i.kind === kind);
-		if (item) return { work, item: item.id };
+		for (const item of detail.items as { id: number; kind: string }[]) {
+			if (item.kind !== kind) continue;
+			const files = await (await api.get(`/api/v1/items/${item.id}/files`)).json();
+			if ((files as { path: string }[]).some((f) => file.test(f.path)))
+				return { work, item: item.id };
+		}
 	}
-	throw new Error(`no ${kind} called ${title}`);
+	throw new Error(`no ${kind} in a file called ${file}`);
 }
 
 const place = async (api: APIRequestContext, item: number) =>
@@ -98,7 +102,7 @@ const chapter = (page: Page) =>
 /** Open `book` in place of a real one; `bare`: as if the page had no Content-Security-Policy. */
 async function openHostile(browser: Browser, book: Buffer, bare: boolean) {
 	const context = await browserOf(browser);
-	const { item } = await find(context.request, /alice/i, 'epub');
+	const { item } = await find(context.request, /pg11/, 'epub');
 	const outside: string[] = [];
 	await context.route(/evil\.example/, (route) => {
 		outside.push(route.request().url());
@@ -199,7 +203,7 @@ test('closing a footnote gives the focus back to its link', async ({ browser }) 
 test('a note typed on a highlight is kept, however its popup is closed', async ({ browser }) => {
 	const { context, page } = await openHostile(browser, notesEpub(), false);
 	await shown(page).toContain('A marked note');
-	const { item } = await find(context.request, /alice/i, 'epub');
+	const { item } = await find(context.request, /pg11/, 'epub');
 	const popup = page.getByTestId('selection-popup');
 	const notes = async () =>
 		(await (await context.request.get(`/api/v1/items/${item}/annotations`)).json())
@@ -233,7 +237,7 @@ test('a note typed on a highlight is kept, however its popup is closed', async (
 
 test('a place that cannot be read is not taken for a book never opened', async ({ browser }) => {
 	const context = await browserOf(browser);
-	const { item } = await find(context.request, /alice/i, 'epub');
+	const { item } = await find(context.request, /pg11/, 'epub');
 	await setPlace(context.request, item, halfway(now()));
 	const page = await context.newPage();
 	await away(page, `**/items/${item}/progress`);
@@ -308,7 +312,7 @@ test('a page left open writes nothing for the next person who signs in', async (
 	const api = context.request;
 	const made = await api.post('/api/v1/users', { headers, data: { ...other, role: 'user' } });
 	expect([201, 409], await made.text()).toContain(made.status());
-	const { item } = await find(api, /alice/i, 'epub');
+	const { item } = await find(api, /pg11/, 'epub');
 	await setPlace(api, item, halfway(now()));
 	const page = await context.newPage();
 	await page.goto(`/read/${item}`);
