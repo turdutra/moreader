@@ -638,9 +638,7 @@ async fn repoint_work_data(
     .execute(&mut **tx)
     .await?;
     if followed.rows_affected() > 0 {
-        sqlx::query("UPDATE hidden_pages_revision SET revision = revision + 1 WHERE id = 1")
-            .execute(&mut **tx)
-            .await?;
+        crate::repeated::bump(tx).await?;
     }
     reviews::move_reviews_and_reads_tx(tx, old, into, now).await
 }

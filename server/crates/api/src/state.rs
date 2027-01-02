@@ -86,6 +86,8 @@ pub struct AppState {
     pub(crate) koreader_hashing: Arc<Semaphore>,
     /// Finding KOReader's places in EPUBs (ADR 0011): a few books at a time, and their spines.
     pub(crate) places: Arc<crate::places::Places>,
+    /// Whose turn it is to look for duplicates: it compares a whole library, without a pause.
+    pub(crate) duplicates: Arc<tokio::sync::Mutex<()>>,
     /// Limits how many dictionary lookups have a database open at once.
     dictionary_gate: Arc<Semaphore>,
     /// What one user may make the server ask the providers, which have quotas shared by
@@ -174,6 +176,7 @@ impl AppState {
             translator: None,
             koreader_hashing: Arc::new(Semaphore::new(1)),
             places: Arc::new(crate::places::Places::new()),
+            duplicates: Arc::default(),
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
             search_limiter: Arc::new(SendLimiter::new(SEARCHES_PER_WINDOW, SEARCH_WINDOW)),
             apply_limiter: Arc::new(SendLimiter::new(APPLIES_PER_WINDOW, SEARCH_WINDOW)),

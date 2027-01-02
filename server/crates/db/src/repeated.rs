@@ -249,10 +249,14 @@ pub async fn show(db: &Db, target: Target<'_>, scope: Scope) -> Result<()> {
     Ok(())
 }
 
-async fn bump(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<()> {
-    sqlx::query("UPDATE hidden_pages_revision SET revision = revision + 1 WHERE id = 1")
-        .execute(&mut **tx)
-        .await?;
+/// Another number than any before. Not only one more: a database that was restored from an older copy
+/// (ADR 0038) would count up to a number that phones know already, and they compare it with theirs.
+pub(crate) async fn bump(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<()> {
+    sqlx::query(
+        "UPDATE hidden_pages_revision SET revision = MAX(revision + 1, unixepoch()) WHERE id = 1",
+    )
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -367,4 +371,46 @@ pub async fn hidden_elsewhere(db: &Db, scope: Scope, seen: &[Seen]) -> Result<BT
         .filter_map(|(crc32, size)| content(crc32, size))
         .filter(|c| here.contains(c))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What clients compare or keep by a number is never given an old one, also not by a database that
+    /// was restored from before the number (ADR 0038).
+    #[tokio::test]
+    async fn numbers_that_clients_keep_are_not_given_again_after_a_restore() {
+        let db = Db::open_in_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'a', 'x', 'user')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let font = async |now| {
+            let added = crate::fonts::insert(&db, 1, "A", "ttf", 1, "", now).await;
+            added.unwrap().unwrap().id
+        };
+        let (first, second) = (font(1000).await, font(1000).await);
+        assert_eq!((first, second), (1000, 1001));
+        let revise = async || {
+            let mut tx = db.pool().begin().await.unwrap();
+            bump(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+            revision(&db).await.unwrap()
+        };
+        let before = revise().await;
+        assert!(revise().await > before);
+
+        for sql in [
+            "DELETE FROM user_fonts",
+            "UPDATE sqlite_sequence SET seq = 3 WHERE name = 'user_fonts'",
+            "UPDATE hidden_pages_revision SET revision = 3",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        assert!(font(1002).await > second);
+        assert!(revise().await >= before);
+    }
 }

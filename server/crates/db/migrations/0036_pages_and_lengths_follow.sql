@@ -11,7 +11,7 @@ BEGIN
            h.sample_item_id, h.sample_index, h.hidden_by, h.hidden_at
     FROM hidden_pages h WHERE h.series_id = OLD.series_id;
     -- Other books of that series may have such a page too: phones ask for their page lists again.
-    UPDATE hidden_pages_revision SET revision = revision + 1 WHERE id = 1;
+    UPDATE hidden_pages_revision SET revision = MAX(revision + 1, unixepoch()) WHERE id = 1;
 END;
 
 -- The length of an audiobook whose files were replaced, added or taken away stayed that of the first
