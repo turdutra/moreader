@@ -30,6 +30,7 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.decode.BlackholeDecoder
 import coil3.request.CachePolicy
 import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.SubcomposeAsyncImageContent
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Scale
@@ -102,8 +103,9 @@ internal fun PageImage(
             contentDescription = null,
             imageLoader = imageLoader,
             modifier = modifier,
-            alignment = alignment,
             contentScale = contentScale,
+            // Only here: given to the whole, it places the picture's box as well, and a part of a page would move twice.
+            success = { SubcomposeAsyncImageContent(alignment = alignment) },
             onSuccess = { state ->
                 val image = state.result.image
                 mark { "comic.image page=${page?.index?.plus(1)} width=$widthPx from=${state.result.dataSource} ${image.width}x${image.height}" }

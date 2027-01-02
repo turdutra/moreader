@@ -355,6 +355,10 @@ What keeps the app running and the user's data whole when something goes wrong, 
 - **A server's answer is old by the time it is stored.** Whether something of ours waits is asked in the transaction that
   stores the answer, not before the request. A position that waits is never replaced, and a later one of this phone never
   gives way to an earlier one (`ProgressStore`, `OutboxHandlers.putProgress`).
+- **Words stay on the page when it is laid out anew** (2027-01-02). Readium keeps the distance from the beginning of the chapter in
+  pixels, so a larger type or a font that came late moved the place by many pages, and that was saved. `KeepPlace` puts a script in each
+  chapter that goes back to the letter the page began with. After an update of Readium look at `KeepPlaceTest` and try a long chapter on a
+  phone: text size up three steps and down again must end on the same page.
 - **The process that draws web views can go at any time.** Android takes it back when memory is short. A web view whose
   client does not answer `onRenderProcessGone` then takes the app with it; Readium's do not, so the reader wraps them
   (`feature/reader/web/WebViews.kt`) and builds the page again where it was. A new `WebView` needs an answer too.
