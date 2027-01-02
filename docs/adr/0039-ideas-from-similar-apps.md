@@ -129,6 +129,21 @@ the copies that are left.
 - For each group: merge into one book, delete a copy (to the trash, where the library allows it, ADR 0030), or "These are different", which is remembered. Nothing happens by itself.
 - It is worked out when the page is opened, from the database, without reading files.
 
+Settled when it was built (the text above left it open):
+- **Same file** means all the files of two items are the same, not one of them: audiobooks of one publisher may share a jingle.
+  A single work with two such items is a group of its own, and "These are different" then remembers the items
+  (`different_items`, beside `different_works`).
+- **Also kept out by "These are different":** the files of one book never join the other at a later scan, as after a split
+  (`unlinked_files`). A merge by hand still joins them and forgets it; what the merged book differed from, the one that stays
+  differs from too. Books a person split apart are not suggested again (unless their files are the same).
+- **Same ISBN or ASIN:** only numbers that can be one (ISBN check digit), and not one that more than 20 works share.
+- **Nearly the same title:** no typing differences under 8 letters, one under 20, two from there, and only inside a word of five
+  letters or more whose first and last letter agree. A series number that only one copy has does not keep two apart, unless a
+  third copy has another one. Titles of collected or selected works are never compared by title.
+- **A group's reason** is the least sure one that holds it together. An ebook and an audiobook appear only when linking would
+  not join them by itself.
+- **Left out:** what the admin hid (works and libraries, as in lists), works without a file on disk, and the trash.
+
 ### 13. Repeated pages in comics
 Credits and advertisements of scan groups are the same picture in many volumes.
 - **Found without opening pictures:** the directory of a CBZ, CBR or CB7 has the checksum and size of each page (ADR 0037 keeps them). The same pair in three or more comics of a

@@ -2565,6 +2565,64 @@ test('the language can be changed to Portuguese and back', async () => {
 	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });
 
+test('admin: duplicate books are found, and can be said to be different', async () => {
+	await page.goto('/admin');
+	await page.getByRole('link', { name: 'Find duplicates' }).click();
+	await expect(page.getByRole('heading', { name: 'Duplicate books', level: 1 })).toBeVisible();
+	const groups = page.getByTestId('duplicate-group');
+	await expect(page.getByTestId('no-duplicates').or(groups.first())).toBeVisible();
+
+	// Two ebooks are given one title and author (this is the last step that looks at them).
+	const ebooks: number[] = [];
+	for (const work of await listTitles(page.request)) {
+		const detail = await (await page.request.get(`/api/v1/works/${work.id}`)).json();
+		const kinds = (detail.items as WorkItem[]).map((i) => i.kind);
+		if (kinds.length > 0 && kinds.every((k) => k === 'epub' || k === 'pdf')) ebooks.push(work.id);
+	}
+	expect(ebooks.length).toBeGreaterThan(1);
+	const title = 'A story that is here twice';
+	for (const id of ebooks.slice(0, 2)) {
+		const edited = await page.request.patch(`/api/v1/works/${id}`, {
+			headers: CSRF,
+			data: {
+				title,
+				subtitle: null,
+				authors: ['Twin Writer'],
+				series: null,
+				language: null,
+				isbn: null,
+				asin: null
+			}
+		});
+		expect(edited.status(), await edited.text()).toBe(200);
+	}
+
+	// On a phone: nothing sticks out, and the keyboard does it.
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 800 });
+	await page.reload();
+	const group = groups.filter({ hasText: title });
+	await expect(group).toHaveCount(1);
+	await expect(group.getByRole('heading', { level: 2 })).toHaveText(
+		'Nearly the same title and the same author'
+	);
+	await expect(group.getByRole('article')).toHaveCount(2);
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+	).toBeLessThanOrEqual(0);
+	await group.getByRole('button', { name: 'Merge into one…' }).press('Enter');
+	const merge = page.getByRole('dialog', { name: 'Which book stays?' });
+	await expect(merge.getByRole('radio')).toHaveCount(2);
+	await page.keyboard.press('Escape');
+	await expect(merge).toHaveCount(0);
+	await group.getByRole('button', { name: 'These are different' }).press('Enter');
+	await expect(group).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByTestId('no-duplicates').or(groups.first())).toBeVisible();
+	await expect(groups.filter({ hasText: title })).toHaveCount(0);
+	await page.setViewportSize(size);
+});
+
 test('admin, then log out', async () => {
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toBeVisible();
