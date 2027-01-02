@@ -156,7 +156,9 @@ class VoiceFollowerTest {
             player.mutable.value =
                 PlayerUiState(itemId = 2, status = PlayerStatus.Ready, playing = true, positionS = 11.0, speed = 1.5f)
 
-            fun marked() = follower.state.value.sentence?.text
+            fun marked() =
+                follower.state.value.sentence
+                    ?.text
             advanceTimeBy(2_660)
             runCurrent()
             assertEquals("The first sentence of it, 0.", marked())
