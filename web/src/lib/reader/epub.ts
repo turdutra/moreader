@@ -21,6 +21,15 @@ import { fromFoliate, type SearchUpdate } from '../search/results';
 import { sentencesFromSsml } from '../speech/sentences';
 import type { Sentence, SpeechSource } from '../speech/speaker';
 import { rangeOfQuote, spanOfRange, textNodes, textsOf } from './domText';
+import {
+	chapterText,
+	domSpan,
+	locateSentence,
+	offsetIn,
+	type ChapterText,
+	type SentenceRef,
+	type Span
+} from '../follow/text';
 import { noteBehind, type BookNote } from './notes';
 import { actionForKey, actionForTap, type PageAction } from './pageActions';
 import type { Box } from './popover';
@@ -59,6 +68,7 @@ export type ReaderCommand = 'escape' | 'search';
 
 const FLASH_KEY = 'moreader:flash';
 const SPEECH_KEY = 'moreader:speech';
+const VOICE_KEY = 'moreader:voice';
 const FLASH_MS = 2500;
 const SELECTION_DELAY_MS = 150;
 
@@ -166,6 +176,24 @@ export interface EpubEngine {
 	speech(): SpeechSource | null;
 	/** The book's own language tag, or null. */
 	language(): string | null;
+	// --- following the voice (ADR 0040): offsets are code points as the server counts ---
+	/** The chapter file on screen, null when it cannot be followed (a fixed layout). */
+	followHref(): string | null;
+	showChapter(href: string): Promise<void>;
+	/** The part of the chapter on screen. */
+	pageSpan(): Span | null;
+	/** Mark a sentence as read aloud marks its own, and say where it is; null clears. */
+	markSentence(sentence: SentenceRef | null): Span | null;
+	/** Where a sentence is in the chapter on screen, without marking it. */
+	locateText(sentence: SentenceRef): Span | null;
+	revealText(offset: number): Promise<void>;
+	/** The place of a code point, to save it. */
+	placeOf(offset: number): Relocation | null;
+	/**
+	 * A tap in the middle of a page that is on a word: return true to keep it from showing or
+	 * hiding the bars.
+	 */
+	onTextTap(listener: (offset: number) => boolean): void;
 	destroy(): void;
 }
 
@@ -229,6 +257,10 @@ export function createEpubEngine(): EpubEngine {
 	let selectionTimer: ReturnType<typeof setTimeout> | undefined;
 	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 	let searchRun = 0;
+	/** The sentence of the voice, drawn again when its chapter is laid out anew. */
+	let voiced: { index: number; sentence: SentenceRef } | null = null;
+	let textTap: (offset: number) => boolean = () => false;
+	const texts = new WeakMap<Document, ChapterText<Node>>();
 
 	const contents = () => view?.renderer?.getContents() ?? [];
 
@@ -311,6 +343,80 @@ export function createEpubEngine(): EpubEngine {
 			console.warn('Cannot read the note of a link', e);
 			return null;
 		}
+	}
+
+	function textOfDoc(doc: Document): ChapterText<Node> {
+		let found = texts.get(doc);
+		if (!found) {
+			found = chapterText<Node>(doc.body);
+			texts.set(doc, found);
+		}
+		return found;
+	}
+
+	const shown = () => contents().find((c) => c.index === sectionIndex);
+
+	function rangeOfText(doc: Document, from: number, to: number): Range | null {
+		const span = domSpan(textOfDoc(doc), from, to);
+		if (!span) return null;
+		const range = doc.createRange();
+		range.setStart(span.start, span.startOffset);
+		range.setEnd(span.end, span.endOffset);
+		return range;
+	}
+
+	/** The chapter offset of a DOM position. */
+	function offsetOfPosition(doc: Document, container: Node, offset: number): number {
+		const { pieces, chars } = textOfDoc(doc);
+		const own = pieces.find((p) => p.node === container);
+		if (own) return offsetIn(own, offset);
+		// Between elements: the first counted text from there on.
+		const child = container.childNodes[offset];
+		const next = pieces.find((p) => {
+			const where = (child ?? container).compareDocumentPosition(p.node);
+			if (child && (child === p.node || child.contains(p.node))) return true;
+			return (
+				(where & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+				(child !== undefined || (where & Node.DOCUMENT_POSITION_CONTAINED_BY) === 0)
+			);
+		});
+		return next ? next.start : chars.length;
+	}
+
+	function drawVoice(): Span | null {
+		let found: Span | null = null;
+		for (const { doc, index, overlayer } of contents()) {
+			overlayer?.remove(VOICE_KEY);
+			if (!voiced || voiced.index !== index) continue;
+			found = locateSentence(textOfDoc(doc), voiced.sentence);
+			const range = found && rangeOfText(doc, found.from, found.to);
+			if (range) {
+				overlayer?.add(VOICE_KEY, range, Overlayer.highlight, { color: cssValue('--accent') });
+			}
+		}
+		return found;
+	}
+
+	/** The code point under a tap, null when the tap is on no character. */
+	function offsetAtPoint(doc: Document, x: number, y: number): number | null {
+		const caret = doc.caretPositionFromPoint?.(x, y);
+		const legacy = caret ? null : doc.caretRangeFromPoint?.(x, y);
+		const node = caret?.offsetNode ?? legacy?.startContainer;
+		const at = caret?.offset ?? legacy?.startOffset ?? 0;
+		if (!node || node.nodeType !== 3) return null;
+		// The caret is the nearest one: is the tap really on a letter next to it?
+		const length = node.nodeValue?.length ?? 0;
+		for (const from of [at, at - 1]) {
+			if (from < 0 || from >= length) continue;
+			const range = doc.createRange();
+			range.setStart(node, from);
+			range.setEnd(node, from + 1);
+			const hit = [...range.getClientRects()].some(
+				(r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+			);
+			if (hit) return offsetOfPosition(doc, node, from);
+		}
+		return null;
 	}
 
 	function drawMarks(): void {
@@ -517,6 +623,10 @@ export function createEpubEngine(): EpubEngine {
 				const size = picture.element.getBoundingClientRect();
 				if (tapOpensPicture(action, size, width)) return emitPicture(picture, false);
 			}
+			if (action === 'toggle-chrome') {
+				const offset = offsetAtPoint(doc, e.clientX, e.clientY);
+				if (offset !== null && textTap(offset)) return;
+			}
 			emitAction(action);
 		});
 	}
@@ -702,7 +812,12 @@ export function createEpubEngine(): EpubEngine {
 				onSectionLoaded(doc);
 			});
 			// The chapter's overlay is attached right after this event.
-			v.addEventListener('create-overlay', () => setTimeout(drawMarks, 0));
+			v.addEventListener('create-overlay', () =>
+				setTimeout(() => {
+					drawMarks();
+					drawVoice();
+				}, 0)
+			);
 			v.addEventListener('external-link', (event) => {
 				event.preventDefault();
 				const { href_ } = (event as CustomEvent<{ href_: string }>).detail;
@@ -778,7 +893,8 @@ export function createEpubEngine(): EpubEngine {
 			r.setAttribute('flow', settings.flow);
 			r.setAttribute('gap', `${marginGap(settings.margin)}%`);
 			r.setAttribute('max-inline-size', `${marginMaxInline(settings.margin)}px`);
-			if (settings.flow === 'paginated') r.setAttribute('animated', '');
+			const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+			if (settings.flow === 'paginated' && !still) r.setAttribute('animated', '');
 			else r.removeAttribute('animated');
 			r.setStyles?.(epubCss(settings, systemDark, faces));
 		},
@@ -943,6 +1059,78 @@ export function createEpubEngine(): EpubEngine {
 
 		language: () => view?.language.canonical ?? null,
 
+		followHref: () => (view && !fixed && shown() ? sectionHref(sectionIndex) : null),
+
+		async showChapter(href) {
+			const v = view;
+			const index = v?.book.sections.findIndex((s) => String(s.id) === href) ?? -1;
+			const found = index >= 0 ? index : v?.book.resolveHref(href)?.index;
+			if (v && found !== undefined) await v.renderer.goTo({ index: found, anchor: 0 });
+		},
+
+		pageSpan() {
+			const content = shown();
+			const visible = view?.lastLocation?.range;
+			if (!content || !visible || visible.startContainer.ownerDocument !== content.doc) return null;
+			return {
+				from: offsetOfPosition(content.doc, visible.startContainer, visible.startOffset),
+				to: offsetOfPosition(content.doc, visible.endContainer, visible.endOffset)
+			};
+		},
+
+		markSentence(sentence) {
+			voiced = sentence && { index: sectionIndex, sentence };
+			return drawVoice();
+		},
+
+		locateText(sentence) {
+			const content = shown();
+			return content ? locateSentence(textOfDoc(content.doc), sentence) : null;
+		},
+
+		async revealText(offset) {
+			const content = shown();
+			const range = content && rangeOfText(content.doc, offset, offset + 1);
+			if (range) await view?.renderer.scrollToAnchor(range);
+		},
+
+		placeOf(offset) {
+			const v = view;
+			const content = shown();
+			if (!v || !content) return null;
+			const { chars } = textOfDoc(content.doc);
+			const range = rangeOfText(content.doc, offset, offset + 1);
+			if (!range || chars.length === 0) return null;
+			range.collapse(true);
+			const progression = offset / chars.length;
+			const fractions = v.getSectionFractions();
+			const start = fractions[sectionIndex] ?? 0;
+			const end = fractions[sectionIndex + 1] ?? 1;
+			let item: { label?: string; href?: string } | null = null;
+			try {
+				item = v.getProgressOf(sectionIndex, range).tocItem ?? null;
+			} catch {
+				// no table of contents
+			}
+			return {
+				fraction: start + progression * Math.max(0, end - start),
+				href: sectionHref(sectionIndex),
+				sectionIndex,
+				sectionCount: v.book.sections.length,
+				progression,
+				cfi: v.getCFI(sectionIndex, range),
+				tocLabel: item?.label?.trim() || null,
+				tocHref: item?.href ?? null,
+				screen: null,
+				words: null,
+				scrolled: !!v.renderer.scrolled
+			};
+		},
+
+		onTextTap(listener) {
+			textTap = listener;
+		},
+
 		destroy() {
 			clearTimeout(selectionTimer);
 			clearTimeout(flashTimer);
@@ -952,6 +1140,8 @@ export function createEpubEngine(): EpubEngine {
 			selectionListeners.length = 0;
 			markListeners.length = 0;
 			marks.clear();
+			voiced = null;
+			textTap = () => false;
 			// foliate's paginator watches its inner container for size changes but its destroy() stops
 			// watching the paginator element itself, so a later resize (a rotated phone, a resized
 			// window) re-renders a closed book and throws. Make that last render a no-op.
