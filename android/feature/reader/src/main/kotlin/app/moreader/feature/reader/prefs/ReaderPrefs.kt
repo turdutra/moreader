@@ -63,6 +63,11 @@ data class ReaderPrefs(
     /** Volume keys turn pages. Off by default: they are not ours to take. */
     val volumeKeys: Boolean = false,
     val keepScreenOn: Boolean = false,
+    /**
+     * The new PDF view (text, highlights, search; it scrolls) instead of the simple one, which turns pages, where the
+     * phone can run it (ADR 0039, 9). One choice for all PDFs.
+     */
+    val newPdfView: Boolean = false,
     /** "12 min left", from this phone's reading pace (ADR 0039). One switch for all readers. */
     val showTimeLeft: Boolean = true,
 ) {

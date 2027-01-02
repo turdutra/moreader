@@ -3,6 +3,7 @@ package app.moreader.feature.reader
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -87,6 +88,11 @@ import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderNotes
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.bookmarkAt
+import app.moreader.feature.reader.pdf.PdfGuard
+import app.moreader.feature.reader.pdf.PdfReaderHost
+import app.moreader.feature.reader.pdf.PdfSupport
+import app.moreader.feature.reader.pdf.PdfViewFailed
+import app.moreader.feature.reader.pdf.blamesView
 import app.moreader.feature.reader.picture.PictureViewer
 import app.moreader.feature.reader.picture.TappedPicture
 import app.moreader.feature.reader.prefs.ReaderPrefs
@@ -99,11 +105,13 @@ import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.webViewsWork
 import app.moreader.marks.timed
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import org.readium.r2.shared.util.Try
 import java.io.File
@@ -159,6 +167,8 @@ object ReaderTags {
     const val KEEP_PLACE = "reader-keep-place"
     const val NOTE = "reader-footnote"
     const val GO_TO_NOTE = "reader-go-to-note"
+    const val SIMPLE_PDF_NOTICE = "reader-simple-pdf-notice"
+    const val TRY_NEW_PDF = "reader-try-new-pdf"
 }
 
 /**
@@ -169,8 +179,9 @@ object ReaderTags {
  * saves it), [onFlush] is called when the screen pauses or closes so the last one is not lost, and
  * [newer] is a position another device saved while this one was open.
  *
- * Highlights and bookmarks show when [notes] is given (a PDF takes bookmarks only), the dictionary and translation
- * of a selection when [lookup] is, and "read aloud" when [readAloud] is and the engine can (not for a PDF).
+ * Highlights and bookmarks show when [notes] is given, the dictionary and translation of a selection when [lookup] is,
+ * and "read aloud" when [readAloud] is and the engine can. A PDF has these only in the new view (`pdf/`, ADR 0039, 9);
+ * the simple one (Readium) takes bookmarks only.
  * Clippings are offered when [clips] is given; [spot] is where a clipping was taken, gone to and marked for a moment.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,6 +211,8 @@ fun BookReader(
     onReturn: () -> Unit = {},
     /** Read aloud was started on this book. */
     onReadAloud: () -> Unit = {},
+    /** Something failed that the reader got over; the app notes it in the crash reports. */
+    onProblem: (Throwable) -> Unit = {},
     /** Each screen that is shown, for timing what is read. */
     onPage: (ReaderPage) -> Unit = {},
     /** "12 min left in chapter", shown with the place. */
@@ -239,6 +252,31 @@ fun BookReader(
     var flashing by remember(spot) {
         mutableStateOf(spot?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
     }
+
+    // Which view shows a PDF (ADR 0039, 9): the simple one, unless the user chose the new one, the phone can run it and it
+    // did not fail with this file.
+    val pdfOffered = book.format == BookFormat.Pdf && remember { PdfSupport.available() }
+    val guard = remember(context) { PdfGuard(File(context.noBackupFilesDir, PDF_GUARD_DIR)) }
+    var verdict by remember(book.file) { mutableStateOf<PdfGuard.Verdict?>(null) }
+    LaunchedEffect(book.file, pdfOffered) {
+        if (pdfOffered) verdict = withContext(Dispatchers.IO) { guard.check(book.file) }
+    }
+    var fellBack by remember(book.file) { mutableStateOf(false) }
+    var said by remember(book.file) { mutableStateOf(false) }
+    val simplePdf = !prefs.newPdfView || verdict?.simple == true || fellBack
+    val newPdf = pdfOffered && !simplePdf && verdict != null
+    // Nothing is opened until it is known with which of the two.
+    val deciding = pdfOffered && prefs.newPdfView && verdict == null
+
+    fun useNewPdf(new: Boolean) {
+        if (new) {
+            guard.tryAgain(book.file)
+            verdict = PdfGuard.Verdict(simple = false, say = false)
+            fellBack = false
+        }
+        onPrefsChange(prefs.copy(newPdfView = new))
+    }
+    LaunchedEffect(newPdf) { hitIndex = null }
 
     fun save(add: suspend (ReaderNotes) -> String?) {
         val target = notes ?: return
@@ -333,15 +371,36 @@ fun BookReader(
                     }
                 },
             ) {
-                if (!session.gaveUp) {
+                if (!session.gaveUp && !deciding) {
                     // Readium takes the fonts of a book when it opens it: another set of them is another opening.
                     val served = if (book.format == BookFormat.Epub) fonts.map { it.id } else emptyList()
-                    key(session.build, served) {
-                        // Built again (its web views were gone, a font came): where the reader was, not where the book opened.
+                    key(session.build, served, newPdf) {
+                        // Built again (its web views were gone, a font came, the other PDF view was chosen): where the reader was,
+                        // not where the book opened.
                         val from = remember { session.position ?: start }
                         when (book.format.engine) {
                             ReaderEngine.Readium -> {
-                                ReadiumBookHost(book, from, prefs, session, onPosition, fonts) { picture = it }
+                                if (newPdf && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    PdfReaderHost(
+                                        book.file,
+                                        from,
+                                        session,
+                                        colors.background,
+                                        guard,
+                                        onPosition,
+                                        onFailed = { error ->
+                                            if (!fellBack) {
+                                                fellBack = true
+                                                if (blamesView(error)) {
+                                                    guard.failed(book.file)
+                                                    onProblem(PdfViewFailed(error))
+                                                }
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    ReadiumBookHost(book, from, prefs, session, onPosition, fonts) { picture = it }
+                                }
                             }
 
                             ReaderEngine.Foliate -> {
@@ -469,10 +528,10 @@ fun BookReader(
                         BottomBar(
                             session = session,
                             timeLeft = timeLeft,
-                            onSearch = if (book.format != BookFormat.Pdf) ({ showSearch = true }) else null,
+                            onSearch = if (session.searchable) ({ showSearch = true }) else null,
                             onMarks = if (notes != null) ({ showMarks = true }) else null,
                             onReadAloud =
-                                if (readAloud != null && book.format != BookFormat.Pdf) {
+                                if (readAloud != null && (book.format != BookFormat.Pdf || speech != null)) {
                                     {
                                         val create =
                                             if (book.format == BookFormat.Epub) {
@@ -556,6 +615,8 @@ fun BookReader(
                     ownFonts = ownFonts,
                     onlyThisBook = onlyThisBook,
                     onOnlyThisBook = onOnlyThisBook,
+                    newPdf = (!simplePdf).takeIf { pdfOffered },
+                    onNewPdf = ::useNewPdf,
                 )
             }
         }
@@ -632,6 +693,12 @@ fun BookReader(
                         }
                     },
             )
+        }
+        if (verdict?.say == true && prefs.newPdfView && !said) {
+            SimplePdfNotice(onTryAgain = {
+                said = true
+                useNewPdf(true)
+            }, onClose = { said = true })
         }
         session.note?.let { note -> NoteSheet(note, onClose = { session.note = null }) }
         refused?.let { message ->
@@ -736,6 +803,25 @@ private fun VolumeKeysEffect(
         ReaderKeys.handler = handler
         onDispose { if (ReaderKeys.handler === handler) ReaderKeys.handler = null }
     }
+}
+
+/** The book opens in the simple view by itself; said once, with the way back. */
+@Composable
+internal fun SimplePdfNotice(
+    onTryAgain: () -> Unit,
+    onClose: () -> Unit,
+) {
+    AlertDialog(
+        modifier = Modifier.testTag(ReaderTags.SIMPLE_PDF_NOTICE),
+        onDismissRequest = onClose,
+        text = { Text(stringResource(R.string.reader_pdf_failed_note)) },
+        confirmButton = {
+            TextButton(onClick = onTryAgain, modifier = Modifier.testTag(ReaderTags.TRY_NEW_PDF)) {
+                Text(stringResource(R.string.reader_pdf_try_again))
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.reader_ok)) } },
+    )
 }
 
 /** A footnote or endnote, read without leaving the page. */
@@ -955,6 +1041,7 @@ private fun ClipsMenu(
     }
 }
 
+private const val PDF_GUARD_DIR = "pdfview"
 private const val SPOT_ID = "clipping-spot"
 private const val SPOT_SETTLE_MS = 400L
 private const val SPOT_FLASH_MS = 3_000L

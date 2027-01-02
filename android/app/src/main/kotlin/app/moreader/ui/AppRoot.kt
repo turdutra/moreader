@@ -2204,6 +2204,7 @@ private fun BookReaderRoute(
         clips = clips,
         spot = spot?.locator,
         ownFonts = ownFonts,
+        onProblem = { deps.crashes?.caught(it) },
     )
     ExportDialog(exporting, export::dismiss)
     if (account != null) {

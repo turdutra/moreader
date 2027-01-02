@@ -161,14 +161,30 @@ files, and playback of imported audio.
 
 | | EPUB | PDF | MOBI, AZW3, FB2 | Comics | Audiobooks |
 | --- | --- | --- | --- | --- | --- |
-| Highlights and notes | yes | no | yes | no | no |
+| Highlights and notes | yes | new view | yes | no | no |
 | Bookmarks | yes | yes | yes | yes (as before) | yes, with a note |
 | Export as Markdown | yes | yes | yes | from the server | yes |
-| Search in the book | yes | no | yes | | |
-| Read aloud | yes | no | yes (foliate) | | |
-| Dictionary and translation | yes | no | yes | | |
+| Search in the book | yes | new view | yes | | |
+| Read aloud | yes | new view | yes (foliate) | | |
+| Dictionary and translation | yes | new view | yes | | |
 
-PDF has bookmarks only: Readium 3.4.0's `PdfNavigatorFragment` offers no selection, decorations or text.
+PDF has two views (ADR 0039, 9). The **simple view** (Readium's `PdfNavigatorFragment`, PDFium) is the default: it turns pages and has bookmarks only. The **new view**
+(`androidx.pdf`; the switch "New PDF view" in the reading settings, on Android 15, or 11 to 14 with SDK extension 13) scrolls and has all of the above; it parses the file in an isolated process and draws at most one bitmap of the screen's larger side squared per page near the one on screen, and 800 x 800 tiles of what is visible
+when zoomed further. A file it failed with opens in the simple view.
+
+**Only a phone can show these, in this order** (the tests cannot draw `PdfView`):
+
+1. With "New PDF view" on, a PDF opens at the page it was left at; turning (taps on the sides, scrolling) saves the page; back and reopen.
+2. Long press selects a word, the handles move, **our** panel comes up and no menu of Android's beside it; copy, look up, translate.
+3. Highlight, close, reopen: it is on the same words; the web shows it there. A highlight made on the web shows in the app.
+4. Search: results arrive while it searches; a tap goes to the hit and marks it.
+5. Contents, slider, links inside the document and to the web, "back to where I was"; a tap on a highlight opens it.
+6. Read aloud: sentences over page borders, the marked sentence, pages turning by themselves, screen off, rotation.
+7. "New PDF view" off and on: the same page both ways.
+8. A password-protected PDF and a broken one (the present messages); a PDF of 500 pages and one of 300 MB (time to the first page, memory in `adb shell dumpsys meminfo`).
+9. Zoom far in and scroll fast; landscape; a tablet.
+10. The release build (R8): all of 1 to 4 once more.
+11. After `adb shell am crash app.moreader` with a PDF on screen, the next opening of that file uses the simple view and says so; "Try the new view again".
 
 - **Marks** are in Room at once and sent through the outbox (`annotation_create/update/delete`); other devices' marks come
   with `/me/changes`. Selecting text opens a panel (not a modal sheet, so the handles keep working): five highlight
@@ -346,6 +362,8 @@ What keeps the app running and the user's data whole when something goes wrong, 
   app use `collectAll`: one value that fails must not be the last they see. This is a net, not a way to handle errors.
 - **`BadResponseException` is not an `IOException`.** A server of another version answers JSON the app cannot read; whoever
   catches the one almost always wants the other.
+- **`androidx.pdf` parses in an isolated process** that also creates `MoreaderApplication`: whatever `onCreate` and the other callbacks
+  of the application do must come after `if (isolated()) return`.
 - **Settings files** come from `preferencesFile` (a damaged one starts over, it does not stop the app) and, but for the
   token, through `ForgivingPreferences`.
 - **Signing out** takes the token first and the session last, and is finished at the next start if it was cut short. A
@@ -798,6 +816,7 @@ colours on a real screen, and behaviour on a real tailnet (MagicDNS, `tailscale 
 AGP 9.5.3, Kotlin 2.4.21, KSP 2.3.14, Compose BOM 2026.11.01, Material 3 adaptive 1.3.0, Navigation 2.10.2,
 Lifecycle 2.11.1, Room 2.8.5, Paging 3.5.3, DataStore 1.3.0, OkHttp 5.5.1, kotlinx.serialization 1.13.0,
 Coil 3.6.3, Media3 1.11.1, Robolectric 4.18.1, ktlint 1.8.0, Readium 3.4.0 (with webkit 1.17.0, fragment 1.9.0, jsoup 1.23.2 and
-desugar_jdk_libs 2.1.5, which Readium's AARs require). WorkManager 2.12.0 runs the downloads and the periodic sync. Readium's PDF adapter needs two libraries that exist only on JitPack
+desugar_jdk_libs 2.1.5, which Readium's AARs require). The new PDF view is `androidx.pdf` 1.0.0-beta01 (Apache-2.0; `pdf-core`,
+`pdf-viewer`, `pdf-document-service`, with Material Components 1.13.0 and RecyclerView, which the viewer needs). WorkManager 2.12.0 runs the downloads and the periodic sync. Readium's PDF adapter needs two libraries that exist only on JitPack
 (`com.github.marain87`): `settings.gradle.kts` allows that one group from there (ADR 0013). Room schemas are exported to `app/schemas/` and committed: a released
 database version is never edited, change it with a new version and a migration.

@@ -17,6 +17,7 @@ tracing = "0.1.45"
 workspace = true
 
 [dev-dependencies]
+mp4ameta = "0.13.0"
 scanner = { path = "../scanner", features = ["testing"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "macros"] }
 tempfile = "3.27.0"

@@ -158,8 +158,10 @@ fn family_name(table: &[u8]) -> Option<String> {
 
 fn utf16_be(raw: &[u8]) -> String {
     let units = raw
-        .chunks_exact(2)
-        .map(|p| u16::from_be_bytes([p[0], p[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| u16::from_be_bytes(*p));
     char::decode_utf16(units)
         .map(|c| c.unwrap_or('\u{FFFD}'))
         .collect()

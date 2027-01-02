@@ -91,6 +91,9 @@ internal class ReaderSession(
     var title by mutableStateOf(initialTitle)
     var toc by mutableStateOf<List<TocEntry>>(emptyList())
 
+    /** The engine can search the book: not the simple PDF view. */
+    var searchable by mutableStateOf(format != BookFormat.Pdf)
+
     /** Position in the whole book, 0 to 1. */
     var fraction by mutableFloatStateOf(0f)
     var chapter by mutableStateOf<String?>(null)
@@ -136,7 +139,7 @@ internal class ReaderSession(
     /** The book's language (`en`, `pt-BR`), when it says. */
     var language by mutableStateOf<String?>(null)
 
-    /** Reads this book aloud from where it is, when the engine can (not a PDF). */
+    /** Reads this book aloud from where it is, when the engine can (not the simple PDF view). */
     var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
 
     /**
