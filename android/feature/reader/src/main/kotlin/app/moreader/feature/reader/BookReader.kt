@@ -340,8 +340,13 @@ fun BookReader(
     }
     LaunchedEffect(listening, session.placeOf) { session.placeOf?.let { listening?.opened(it) } }
     LaunchedEffect(session.commands, session.loading, voiceState.on, voiceState.following, voiceState.sentence) {
+        val commands = session.commands ?: return@LaunchedEffect
         if (session.loading) return@LaunchedEffect
-        session.commands?.showVoice(voiceState.sentence.takeIf { voiceState.on }, turn = voiceState.following)
+        shownIn.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            commands.showVoice(voiceState.sentence.takeIf { voiceState.on }, turn = voiceState.following) {
+                listening?.positionNow() ?: 0.0
+            }
+        }
     }
     LaunchedEffect(session.tappedMark) {
         session.tappedMark?.let {

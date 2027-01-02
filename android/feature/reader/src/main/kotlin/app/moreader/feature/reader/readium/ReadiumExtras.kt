@@ -9,6 +9,7 @@ import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderSession
 import app.moreader.feature.reader.VoiceSentence
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.locator.normalizeHref
 import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.SearchHit
@@ -121,7 +122,6 @@ internal class EpubExtras(
 ) : DecorableNavigator.Listener {
     private var searching: Job? = null
     private var drawing: Job? = null
-    private var voicing: Job? = null
 
     override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
         session.tappedMark = event.decoration.id
@@ -168,20 +168,29 @@ internal class EpubExtras(
                 draw(locator, SPEECH)
             }
 
-            override fun showVoice(
+            override suspend fun showVoice(
                 sentence: VoiceSentence?,
                 turn: Boolean,
+                now: () -> Double,
             ) {
-                voicing?.cancel()
-                voicing =
-                    scope.launch {
-                        val locator = sentence?.let { voiceLocator(it, book) }
-                        // The same way as reading aloud goes with its sentence. Words that are not found are not marked.
-                        if (locator != null && turn) navigator.go(locator)
-                        val mark =
-                            locator?.let { Decoration(VOICE, it, Decoration.Style.Highlight(tint = opaque(FOUND_COLOR))) }
-                        navigator.applyDecorations(listOfNotNull(mark), VOICE)
-                    }
+                val locator = sentence?.let { voiceLocator(it, book) }
+                val mark = locator?.let { Decoration(VOICE, it, Decoration.Style.Highlight(tint = opaque(FOUND_COLOR))) }
+                navigator.applyDecorations(listOfNotNull(mark), VOICE)
+                if (sentence == null || locator == null || !turn) return
+                keepInSight(sentence, now, look = { look(sentence, locator) }) { at ->
+                    // Through Readium, so that the slide and the keeping of the place know of it.
+                    voiceLocator(sentence.restFrom(at), book)?.let { navigator.go(it) }
+                }
+            }
+
+            /** What of [sentence] is on screen; null also while another chapter is. */
+            private suspend fun look(
+                sentence: VoiceSentence,
+                locator: Locator,
+            ): Seen? {
+                val shown = navigator.currentLocator.value.href
+                if (normalizeHref(shown.path.orEmpty()) != normalizeHref(locator.href.path.orEmpty())) return null
+                return seenOf(navigator.evaluateJavascript(VoiceLook.script(sentence)))
             }
         }
 

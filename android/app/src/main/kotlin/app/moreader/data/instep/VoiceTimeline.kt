@@ -38,6 +38,8 @@ private fun voiceSentence(
     before: SentenceDto?,
     after: SentenceDto?,
 ) = VoiceSentence(
+    start = s.start,
+    end = s.end,
     href = href,
     progression = if (length > 0) (s.offset.toDouble() / length).coerceIn(0.0, 1.0) else 0.0,
     text = s.text,
@@ -48,9 +50,11 @@ private fun voiceSentence(
 /** Whether [this] sentence can be marked without the risk of marking another like it. */
 fun VoiceSentence.isSure(): Boolean = text.length >= SURE_CHARS || before.isNotEmpty() || after.isNotEmpty()
 
-/** The sentence spoken at [seconds]; null before, after, and in what has none. */
+/** The sentence spoken at [seconds] of a list in the order of its starts; null before, after, and in what has none. */
 fun List<Spoken>.at(seconds: Double): Spoken? {
-    val last = lastOrNull { it.start <= seconds } ?: return null
+    // Never "found": the place is where the first sentence that starts later would be.
+    val later = -binarySearch { if (it.start <= seconds) -1 else 1 } - 1
+    val last = getOrNull(later - 1) ?: return null
     return last.takeIf { seconds < it.end + HOLD_S }
 }
 

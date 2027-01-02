@@ -53,10 +53,14 @@ internal interface ReaderCommands {
     /** Follows reading aloud: marks the sentence being spoken (null: nothing is). */
     fun showSentence(sentence: JsonObject?) {}
 
-    /** Follows the audiobook: marks the sentence it speaks and, when [turn], goes to its page (EPUB only). */
-    fun showVoice(
+    /**
+     * Follows the audiobook: marks the sentence it speaks and, when [turn], keeps the words spoken at [now] on the
+     * screen until cancelled (EPUB only).
+     */
+    suspend fun showVoice(
         sentence: VoiceSentence?,
         turn: Boolean,
+        now: () -> Double,
     ) {}
 }
 

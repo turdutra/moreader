@@ -51,6 +51,9 @@ class VoiceFollower(
     private var placeOf: ((String, Double) -> BookPosition?)? = null
     private val chapters = HashMap<Int, List<Spoken>>()
     private val loading = HashSet<Int>()
+
+    /** All sentences that are there, by when they start: made anew only when a chapter arrives. */
+    private var sorted: List<Spoken> = emptyList()
     private var opening: Job? = null
     private var starting: Job? = null
     private var ticking: Job? = null
@@ -140,6 +143,8 @@ class VoiceFollower(
         tick()
     }
 
+    override fun positionNow() = player.positionNow()
+
     override fun letGo() {
         if (_state.value.on) _state.update { it.copy(following = false) }
     }
@@ -201,10 +206,7 @@ class VoiceFollower(
                     want(chapter)
                     want(chapter + 1)
                 }
-                val spoken =
-                    chapter?.let {
-                        (it - 1..it + 1).flatMap { index -> chapters[index].orEmpty() }.at(seconds)
-                    }
+                val spoken = sorted.at(seconds)
                 _state.update {
                     it.copy(
                         playing = now.playing,
@@ -232,5 +234,8 @@ class VoiceFollower(
     }
 
     private suspend fun load(index: Int): List<Spoken>? =
-        chapters[index] ?: book?.chapter(index)?.also { chapters[index] = it }
+        chapters[index] ?: book?.chapter(index)?.also {
+            chapters[index] = it
+            sorted = chapters.values.flatten().sortedBy { spoken -> spoken.start }
+        }
 }

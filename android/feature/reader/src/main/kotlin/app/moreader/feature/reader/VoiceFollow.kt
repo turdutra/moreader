@@ -13,6 +13,9 @@ data class VoiceSentence(
     /** The sentences right beside it, to tell it from another like it. */
     val before: String = "",
     val after: String = "",
+    /** When it is spoken, in seconds of the audiobook. */
+    val start: Double = 0.0,
+    val end: Double = 0.0,
 )
 
 /** Where listening to the audiobook from the page stands. */
@@ -48,6 +51,9 @@ interface VoiceFollow {
         after: String,
         at: BookPosition?,
     )
+
+    /** Where the voice is this instant, in seconds of the audiobook. */
+    fun positionNow(): Double
 
     /** The user turned or moved by hand. */
     fun letGo()
