@@ -375,8 +375,12 @@ test('search inside the open book (no server part)', async () => {
 	await search.getByRole('searchbox').press('Enter');
 	await expect(search.getByText(/\d+ matches for “white rabbit”/)).toBeVisible({ timeout: 30_000 });
 	// Jump to a match, then close the panel: its outlines go with it.
+	const position = page.getByRole('slider', { name: 'Position in the book' });
+	const before = await position.inputValue();
 	await search.locator('ol li button').nth(2).click();
 	await expect(search.locator('ol li button').nth(2)).toHaveAttribute('aria-current', 'true');
+	// A later test opens the book there: the place is kept once its page is on screen.
+	await expect.poll(() => position.inputValue()).not.toBe(before);
 	await search.getByRole('searchbox').press('Escape');
 	await expect(search).toHaveCount(0);
 	await expect(page.getByRole('alert')).toHaveCount(0);

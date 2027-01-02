@@ -189,7 +189,14 @@ test('a book page and the Journal: the dialogs come when they are opened', async
 	expect(book.kilobytes).toBeLessThanOrEqual(130);
 	expect(book.api.filter((p) => p.includes('/in-step'))).toEqual([]);
 	await book.page.context().close();
-	const journal = await open(browser, '/journal', 'h1');
+	// An empty one: the picture of a clipping from a PDF needs pdf.js, whatever the page brings.
+	const journal = await open(browser, '/journal', 'h1', (page) =>
+		page.route('**/api/v1/me/journal?*', async (route) => {
+			const response = await route.fetch();
+			const none = { items: [], clipped: [], reading_now: [], reviews_without_read: [], total: 0 };
+			await route.fulfill({ response, json: { ...(await response.json()), ...none } });
+		})
+	);
 	expect(journal.kilobytes).toBeLessThanOrEqual(125);
 	await journal.page.context().close();
 });
