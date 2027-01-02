@@ -60,6 +60,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -275,9 +276,7 @@ fun BookReader(
         .collectAsStateWithLifecycle()
     val aloud = aloudState.takeIf { it.bookKey == book.key }
     val clipCount by remember(clips) { clips?.count ?: emptyFlow() }.collectAsStateWithLifecycle(0)
-    var flashing by remember(spot) {
-        mutableStateOf(spot?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
-    }
+    val flashing = spotMark(session, spot)
 
     // Which view shows a PDF (ADR 0039, 9): the simple one, unless the user chose the new one, the phone can run it and it
     // did not fail with this file.
@@ -322,16 +321,6 @@ fun BookReader(
     }
 
     LaunchedEffect(session.commands, marks, flashing) { session.commands?.showMarks(marks + listOfNotNull(flashing)) }
-    LaunchedEffect(session.commands != null, session.loading, spot) {
-        val mark = flashing ?: return@LaunchedEffect
-        val commands = session.commands ?: return@LaunchedEffect
-        if (session.loading) return@LaunchedEffect
-        delay(SPOT_SETTLE_MS)
-        commands.goToMark(mark)
-        session.chromeVisible = false
-        delay(SPOT_FLASH_MS)
-        flashing = null
-    }
     LaunchedEffect(session.commands, aloud?.speech?.sentence) { session.commands?.showSentence(aloud?.speech?.sentence) }
     var voiceState by remember(listening) { mutableStateOf(VoiceState()) }
     // The test app is steered by tools/perf.py; in every other build this is nothing.
@@ -498,7 +487,6 @@ fun BookReader(
                             session.commands?.goTo(returnTo)
                             onReturn()
                         } else {
-                            listening?.letGo()
                             session.wayBack()?.let { session.commands?.goTo(it) }
                         }
                     },
@@ -877,6 +865,34 @@ fun BookReader(
             )
         }
     }
+}
+
+/**
+ * The clipping the book was opened at, as a mark for the page, until it has been seen: gone to once. A reader that is shown
+ * again (the phone was turned, another screen came and went) is where it was read on to, and going back to the clipping from
+ * there would store that as the place.
+ */
+@Composable
+internal fun spotMark(
+    session: ReaderSession,
+    spot: JsonObject?,
+): ReaderMark? {
+    var gone by rememberSaveable { mutableStateOf(false) }
+    var flashing by remember(spot) {
+        mutableStateOf(spot?.takeUnless { gone }?.let { ReaderMark(SPOT_ID, highlight = true, it, HighlightColor.Yellow, null) })
+    }
+    LaunchedEffect(session.commands != null, session.loading, spot) {
+        val mark = flashing ?: return@LaunchedEffect
+        val commands = session.commands ?: return@LaunchedEffect
+        if (session.loading) return@LaunchedEffect
+        delay(SPOT_SETTLE_MS)
+        commands.goToMark(mark)
+        gone = true
+        session.chromeVisible = false
+        delay(SPOT_FLASH_MS)
+        flashing = null
+    }
+    return flashing
 }
 
 /** The quiet line of "Just look". */

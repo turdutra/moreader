@@ -1,5 +1,8 @@
 package app.moreader.data.instep
 
+import android.database.SQLException
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ApiJson
 import app.moreader.data.api.BadResponseException
@@ -16,6 +19,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.utf8Size
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
@@ -65,7 +69,7 @@ class InStepStore(
     suspend fun workOf(itemId: Long): Long = knownWork(itemId) ?: api.item(itemId).workId
 
     private suspend fun ask(itemId: Long): InStepDto? {
-        val rows = cache.caches(serverId, listOf(key(itemId), etagKey(itemId))).associate { it.key to it.json }
+        val rows = stored(itemId)
         val stored = rows[key(itemId)]?.let { read(it) }
         val etag = rows[etagKey(itemId)]?.takeIf { stored != null && it.isNotEmpty() }
         val known = knownWork(itemId)
@@ -92,19 +96,46 @@ class InStepStore(
         }
     }
 
-    /** The `ETag` is stored with the very text it is of. */
+    /** The map of [itemId] and its `ETag` as they are kept, by key. */
+    private suspend fun stored(itemId: Long): Map<String, String> {
+        val keys = listOf(key(itemId), etagKey(itemId))
+        return try {
+            cache.caches(serverId, keys).associate { it.key to it.json }
+        } catch (e: SQLiteException) {
+            // Longer than Android gives back in one row: it can only go.
+            Log.w("InStepStore", "the map of $itemId cannot be read back", e)
+            cache.deleteCaches(serverId, keys)
+            emptyMap()
+        }
+    }
+
+    /**
+     * The `ETag` is stored with the very text it is of. A map that is too long to be read back is not kept, and is asked for
+     * each time: a few books have as many sentences. Nor is one that the phone has no room for.
+     */
     private suspend fun keep(
         map: InStepDto,
         text: String,
         etag: String?,
-    ) = cache.putCaches(
-        listOf(map.ebookItemId, map.audioItemId).flatMap { id ->
-            listOf(
-                JournalCacheEntity(serverId, key(id), text, clock()),
-                JournalCacheEntity(serverId, etagKey(id), etag.orEmpty(), clock()),
+    ) {
+        val items = listOf(map.ebookItemId, map.audioItemId)
+        try {
+            if (text.utf8Size() > MAX_ROW_BYTES) {
+                cache.deleteCaches(serverId, items.flatMap { listOf(key(it), etagKey(it)) })
+                return
+            }
+            cache.putCaches(
+                items.flatMap { id ->
+                    listOf(
+                        JournalCacheEntity(serverId, key(id), text, clock()),
+                        JournalCacheEntity(serverId, etagKey(id), etag.orEmpty(), clock()),
+                    )
+                },
             )
-        },
-    )
+        } catch (e: SQLiteException) {
+            Log.w("InStepStore", "the map of ${map.ebookItemId} is not kept", e)
+        }
+    }
 
     /** The map of [itemId]: the server's, or the one kept when it cannot be asked. */
     suspend fun map(itemId: Long): InStepDto? {
@@ -121,7 +152,7 @@ class InStepStore(
     }
 
     /** The map of [itemId] as it was last heard. */
-    suspend fun kept(itemId: Long): InStepDto? = cache.cache(serverId, key(itemId))?.let { read(it.json) }
+    suspend fun kept(itemId: Long): InStepDto? = stored(itemId)[key(itemId)]?.let { read(it) }
 
     private suspend fun read(text: String): InStepDto? =
         withContext(Dispatchers.Default) { runCatching { ApiJson.decodeFromString(InStepDto.serializer(), text) }.getOrNull() }
@@ -149,6 +180,9 @@ class InStepStore(
     private companion object {
         /** How far the other place has to move (seconds) to be offered again. */
         const val MOVED_S = 60.0
+
+        /** Android gives back at most 2 MB in one row, and throws for more. */
+        const val MAX_ROW_BYTES = 1_800_000L
     }
 }
 
@@ -263,5 +297,7 @@ class InStepOffers(
             null
         } catch (_: BadResponseException) {
             null
+        } catch (_: SQLException) {
+            null // a full phone keeps no place that was asked for
         }
 }

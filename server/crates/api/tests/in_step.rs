@@ -145,3 +145,47 @@ async fn files_are_known_by_their_title_tags() {
     assert_eq!(found.status, StatusCode::OK, "{:?}", found.json);
     assert_eq!(found.json["audio_item_id"], audio);
 }
+
+/// The map is an answer, and keeping it only saves work: a full disk does not take it away.
+#[tokio::test]
+async fn a_map_that_cannot_be_kept_is_answered() {
+    let (lib, work, ebook, audio) = book().await;
+    let uri = format!("/api/v1/works/{work}/in-step");
+    for (pragma, kept) in [
+        ("PRAGMA query_only = 1", false),
+        ("PRAGMA query_only = 0", true),
+    ] {
+        sqlx::query(pragma)
+            .execute(lib.app.db().pool())
+            .await
+            .unwrap();
+        let r = lib.get(&uri).await;
+        assert_eq!(r.status, StatusCode::OK, "{pragma}: {:?}", r.json);
+        let stored = db::in_step::get(lib.app.db(), ebook, audio).await.unwrap();
+        assert_eq!(stored.is_some(), kept);
+    }
+}
+
+/// A book that could not be read in time (a disk that was busy) is not one without a map for ever.
+#[tokio::test]
+async fn a_book_that_took_too_long_is_tried_again_after_an_hour() {
+    let (lib, work, ebook, audio) = book().await;
+    let uri = format!("/api/v1/works/{work}/in-step");
+    assert_eq!(lib.get(&uri).await.status, StatusCode::OK);
+    let slow = async |ago: i64| {
+        sqlx::query(
+            "UPDATE in_step_maps SET map_json = NULL, made_at = unixepoch() - ?,
+                 ebook_fingerprint = replace(ebook_fingerprint, ':slow', '') || ':slow'",
+        )
+        .bind(ago)
+        .execute(lib.app.db().pool())
+        .await
+        .unwrap();
+    };
+    slow(60).await;
+    assert_eq!(lib.get(&uri).await.status, StatusCode::NO_CONTENT);
+    slow(2 * 3600).await;
+    assert_eq!(lib.get(&uri).await.status, StatusCode::OK);
+    let stored = db::in_step::get(lib.app.db(), ebook, audio).await.unwrap();
+    assert!(stored.is_some_and(|s| s.map_json.is_some()));
+}

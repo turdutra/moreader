@@ -40,12 +40,19 @@ object MarkupSanitizer {
     }
 
     /** The markup kind of a media type, or null for anything that is not markup (images, CSS...). */
-    fun kindOfMediaType(mediaType: String?): Kind? =
-        when (mediaType?.substringBefore(';')?.trim()?.lowercase()) {
-            "text/html" -> Kind.Html
-            "application/xhtml+xml", "image/svg+xml", "application/xml", "text/xml" -> Kind.Xml
+    fun kindOfMediaType(mediaType: String?): Kind? {
+        val bare = mediaType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+        return when {
+            bare == "text/html" -> Kind.Html
+
+            bare == "application/xml" || bare == "text/xml" -> Kind.Xml
+
+            // XHTML, SVG, and whatever else: a web view takes every type that ends like this for a page of XML.
+            bare.endsWith("+xml") -> Kind.Xml
+
             else -> null
         }
+    }
 
     /** The markup kind of a path, for resources whose media type the manifest does not give. */
     fun kindOfPath(path: String): Kind? =
@@ -92,13 +99,11 @@ object MarkupSanitizer {
             }
 
             "use" -> {
-                val href = hrefOf(el)
-                href != null && !href.trim().startsWith("#")
+                el.attributes().any { withoutPrefix(it.key) == "href" && !it.value.trim().startsWith("#") }
             }
 
             "animate", "set", "animatetransform", "animatemotion" -> {
-                val target = el.attr("attributeName").trim().lowercase()
-                val bare = target.substringAfterLast(':')
+                val bare = withoutPrefix(el.attr("attributeName").trim())
                 bare == "href" || bare.startsWith("on")
             }
 
@@ -108,12 +113,8 @@ object MarkupSanitizer {
         }
     }
 
-    private fun hrefOf(el: Element): String? =
-        when {
-            el.hasAttr("href") -> el.attr("href")
-            el.hasAttr("xlink:href") -> el.attr("xlink:href")
-            else -> null
-        }
+    /** The prefix of XLink is the book's to choose: the rules go by what stands behind it. */
+    private fun withoutPrefix(name: String): String = name.substringAfterLast(':').lowercase()
 
     private fun localName(el: Element): String = el.tagName().substringAfterLast(':').lowercase()
 
@@ -123,7 +124,7 @@ object MarkupSanitizer {
             val name = attribute.key.lowercase()
             if (isEventHandlerAttribute(name) || name in FORBIDDEN_ATTRIBUTES) {
                 el.removeAttr(attribute.key)
-            } else if (name in URL_ATTRIBUTES && isScriptUrl(attribute.value)) {
+            } else if (withoutPrefix(name) in URL_ATTRIBUTES && isScriptUrl(attribute.value)) {
                 el.removeAttr(attribute.key)
             }
         }

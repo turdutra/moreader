@@ -40,6 +40,39 @@ fn book(case: &Value) -> (Text, Audio) {
     (text, audio)
 }
 
+/// Every title is weighed against every other one, word by word.
+#[test]
+fn titles_made_to_be_slow_are_not() {
+    const CHAPTERS: usize = 400;
+    let title = |side: char, i: usize| {
+        let words: Vec<String> = (0..72).map(|w| format!("{side}{}", (w + i) % 99)).collect();
+        format!("Chapter {} {}", i + 1, words.join(" "))
+    };
+    let text = Text {
+        hrefs: (0..CHAPTERS).map(|i| format!("{i}.xhtml")).collect(),
+        lengths: vec![1000; CHAPTERS],
+        entries: (0..CHAPTERS)
+            .map(|file| TocEntry {
+                title: title('x', file),
+                file,
+                offset: 0,
+                depth: 0,
+            })
+            .collect(),
+        end: None,
+    };
+    // Of several lengths: audio cut into equal pieces is left alone before a title is looked at.
+    let mut audio = Audio::default();
+    for i in 0..CHAPTERS {
+        audio.chapters.push((title('y', i), audio.duration_s));
+        audio.duration_s += 64.0 + (i % 5) as f64 * 3.0;
+    }
+    let started = std::time::Instant::now();
+    assert!(pair(&text, &audio).is_some());
+    let taken = started.elapsed();
+    assert!(taken < std::time::Duration::from_secs(20), "{taken:?}");
+}
+
 #[test]
 fn real_books_are_paired_or_left_alone() {
     let cases: Vec<Value> = serde_json::from_str(BOOKS).unwrap();

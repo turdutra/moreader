@@ -98,8 +98,8 @@ class SyncRepository(
                     resynced = true
                 } else if (changes.resync) {
                     // Fetch it all again; a `resync` on that answer is not asked for again (nothing is older than 0).
+                    // What is here stays until it has all arrived: a server that is away in the middle leaves no gap.
                     beforeResync()
-                    wipeServerData()
                     state = SyncStateEntity(serverId, userId, 0, 0, 0)
                     changes = api.changes(0)
                     resynced = true
@@ -112,7 +112,7 @@ class SyncRepository(
                     signedIn = current()
                     if (!signedIn) return@withTransaction
                     val aside = restored?.let { lost?.setAside(it, kept) }
-                    if (aside != null) wipeServerData()
+                    if (resynced) wipeServerData()
                     rows += apply(changes)
                     applyLibraries(changes, librariesBefore)
                     // A position that waits to be sent (or for the user's answer) is not replaced behind their back.

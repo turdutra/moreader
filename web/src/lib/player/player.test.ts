@@ -7,7 +7,9 @@ import type * as WorksApi from '../api/works';
 const api = vi.hoisted(() => ({
 	put: vi.fn(async () => ({ kind: 'stored' })),
 	keepalive: vi.fn(),
-	saved: { position_s: 100, percent: 10 } as { position_s: number; percent: number } | null
+	saved: { position_s: 100, percent: 10 } as { position_s: number; percent: number } | null,
+	/** The place cannot be asked for. */
+	away: false
 }));
 
 vi.mock('../api/progress', async (original) => ({
@@ -20,7 +22,10 @@ vi.mock('../api/progress', async (original) => ({
 		duration_s: 1000,
 		cover_url: null
 	}),
-	getProgress: async () => api.saved,
+	getProgress: async () => {
+		if (api.away) throw new Error('away');
+		return api.saved;
+	},
 	listChapters: async () => [],
 	addListening: async () => {},
 	addListeningKeepalive: () => {},
@@ -47,6 +52,7 @@ class FakeAudio {
 	volume = 1;
 	ended = false;
 	src = '';
+	error: object | null = null;
 	constructor() {
 		FakeAudio.last = this;
 	}
@@ -65,8 +71,15 @@ class FakeAudio {
 	/** As a browser does: a new source starts at the default speed. */
 	load() {
 		this.playbackRate = this.defaultPlaybackRate;
+		this.error = null;
+	}
+	/** As a browser does: an element that failed never plays again by itself. */
+	fail() {
+		this.error = {};
+		this.emit('error');
 	}
 	async play() {
+		if (this.error) throw new DOMException('no source', 'NotSupportedError');
 		this.paused = false;
 		this.emit('play');
 		this.emit('playing');
@@ -451,5 +464,64 @@ describe('the audio player', () => {
 			expect(FakeAudio.last.volume).toBe(1);
 			setSleep(null);
 		});
+	});
+});
+
+describe('a place of before', () => {
+	beforeEach(() => (api.away = false));
+
+	it('is not stamped as new by a player that is only paused, when the page or the player closes', async () => {
+		await openAudio(1, { autoplay: true });
+		await loaded();
+		FakeAudio.last.at(130);
+		pause();
+		await settle();
+		expect(sent()).toEqual([130]);
+		// Hours later, when another device is much further.
+		events.get('pagehide')!();
+		await closePlayer();
+		await settle();
+		expect(sent()).toEqual([130]);
+	});
+
+	it('is not written at all by a book that was opened and closed', async () => {
+		await openAudio(1);
+		await loaded();
+		events.get('pagehide')!();
+		await closePlayer();
+		await settle();
+		expect(sent()).toEqual([]);
+	});
+
+	it('that cannot be had is no start from the beginning: nothing opens, and Play asks again', async () => {
+		api.away = true;
+		await openAudio(1, { autoplay: true });
+		expect(player.status).toBe('error');
+		expect(player.error).not.toBeNull();
+		await closePlayer();
+		expect(sent()).toEqual([]);
+		api.away = false;
+		await openAudio(1, { autoplay: true });
+		expect(player.status).toBe('ready');
+		expect(player.position).toBe(100);
+	});
+});
+
+describe('a file that cannot be played', () => {
+	it('says so, keeps the place, and is loaded anew by Play', async () => {
+		await openAudio(1, { autoplay: true });
+		await loaded();
+		FakeAudio.last.at(140);
+		FakeAudio.last.fail();
+		await settle();
+		expect(player.playing).toBe(false);
+		expect(player.error).not.toBeNull();
+		expect(sent()).toEqual([140]);
+		FakeAudio.last.currentTime = 0;
+		await togglePlay();
+		await loaded();
+		expect(player.error).toBeNull();
+		expect(player.playing).toBe(true);
+		expect(FakeAudio.last.currentTime).toBe(140);
 	});
 });

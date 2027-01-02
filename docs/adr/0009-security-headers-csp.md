@@ -106,3 +106,13 @@ The chosen font reaches a chapter through `@font-face` with a same-origin URL (`
 `font-src 'self'` allows already, also from the `blob:` chapter. The server names the type (`font/ttf`, `font/otf`, `font/woff2`) with
 `nosniff`, serves a font only to its owner, and takes only files whose first bytes and table directory are a font's. Pictures shown large are
 `blob:` or `data:` in an `<img>` of the app's page, where an SVG runs and loads nothing (`img-src` unchanged).
+
+## Amendment 2027-01-02 (security audit of the website): every format is cleaned
+No hole was found in the policy: nothing of a hostile EPUB or MOBI ran, and nothing was fetched from elsewhere. The second layer had gaps, though, which a test
+without the policy showed. MOBI, AZW and AZW3 chapters were not cleaned at all (foliate-js sends only the chapters of an EPUB through its `transformTarget`),
+nor those of an EPUB with a type such as `text/xml` or `application/xhtml+xml; charset=utf-8`, and a script link of an SVG passed under another prefix than `xlink`.
+
+- `cleanBook` (`sanitize.ts`) is the one place now: it hooks into what each format has (the files of an EPUB or KF8, the serializer of a MOBI, the parse the search reads).
+  FB2 needs none: foliate-js builds its pages from a fixed list of elements. A page of the spine is markup **whatever type the book gives it**.
+- Links that foliate-js does not see (an SVG's `xlink:href`, an image map) never load in the chapter's frame: web addresses open outside as all others do (`noopener`), the rest does nothing.
+- `web/e2e/troubles.spec.ts` opens hostile books twice, with the policy and without it. Both have to hold.

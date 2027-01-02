@@ -94,7 +94,8 @@ fn report_problems(library: &str, summary: &IngestSummary) {
 }
 
 /// A scan that left files alone because they were just written is repeated after this long (the
-/// scanner waits a minute), so a book that was copied in appears without the next regular scan.
+/// scanner waits a minute), so a book that was copied in appears without the next regular scan. So is
+/// one that could not store what it found (a database in use, a full disk).
 pub const UNFINISHED_AFTER: Duration = Duration::from_secs(65);
 /// How often in a row, at most: a file that is written for hours is left to the regular scan.
 const UNFINISHED_TRIES: u32 = 30;
@@ -112,7 +113,7 @@ pub struct ScanWorker {
     /// Pulled after every scan that succeeds, so the metadata matcher looks at the new works.
     /// The matcher runs in its own task: a scan never waits for it.
     pub after_scan: Option<matcher::job::MatchTrigger>,
-    /// `Some`: scan again after this long when files were still being written.
+    /// `Some`: scan again after this long when files were still being written, or not stored.
     pub unfinished_after: Option<Duration>,
 }
 
@@ -154,8 +155,8 @@ impl ScanWorker {
         })
     }
 
-    /// Scan one library and record how it went. Never fails. True when it left files alone
-    /// that were still being written.
+    /// Scan one library and record how it went. Never fails. True when it left files alone that
+    /// were still being written, or could not store what it found.
     async fn scan(&self, library_id: i64) -> bool {
         let library = match db::libraries::get(&self.db, library_id).await {
             Ok(Some(library)) => library,
@@ -191,7 +192,7 @@ impl ScanWorker {
         let mut unfinished = false;
         let outcome = match job.await {
             Ok(Ok(summary)) => {
-                unfinished = summary.still_writing > 0;
+                unfinished = summary.still_writing > 0 || summary.not_stored > 0;
                 tracing::info!(
                     library = %library.name,
                     seconds = started.elapsed().as_secs_f32(),
@@ -201,6 +202,7 @@ impl ScanWorker {
                 Ok(counts(&summary))
             }
             Ok(Err(e)) => {
+                unfinished = e.is_passing();
                 tracing::warn!(library = %library.name, error = %e, "scan failed");
                 Err(e.to_string())
             }
@@ -642,6 +644,34 @@ mod tests {
         purge.await.unwrap();
         assert!(db::items::get(&rig.db, item).await.unwrap().is_none());
         assert!(db::works::get(&rig.db, work).await.unwrap().is_none());
+    }
+
+    /// A book is not put off to the next regular scan because the disk was full for a minute.
+    #[tokio::test]
+    async fn a_scan_that_cannot_store_what_it_found_is_repeated() {
+        let (rig, mut worker, queue) = Rig::new().await;
+        worker.unfinished_after = Some(Duration::from_millis(200));
+        let root = fixtures_library();
+        let library = db::libraries::create(&rig.db, "F", root.to_str().unwrap(), None)
+            .await
+            .unwrap();
+        let writes = async |pragma: &'static str| {
+            sqlx::query(pragma).execute(rig.db.pool()).await.unwrap();
+        };
+        writes("PRAGMA query_only = 1").await;
+        let job = worker.spawn(queue);
+        rig.trigger.request_scan(library.id);
+        rig.finished(library.id).await;
+        writes("PRAGMA query_only = 0").await;
+        let found = async {
+            while db::works::count(&rig.db).await.unwrap() < 5 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), found)
+            .await
+            .expect("the books are stored without another request");
+        job.abort();
     }
 
     #[tokio::test]

@@ -623,6 +623,23 @@ async fn repoint_work_data(
         .bind(old)
         .execute(&mut **tx)
         .await?;
+    // And those of its series, when the book it becomes is in another one or in none. (A book that
+    // changes its series keeps them by a trigger of migration 0036.)
+    let followed = sqlx::query(
+        "INSERT OR IGNORE INTO hidden_pages (series_id, work_id, crc32, size, sample_item_id,
+                                             sample_index, hidden_by, hidden_at)
+         SELECT i.series_id, CASE WHEN i.series_id IS NULL THEN i.id END, h.crc32, h.size,
+                h.sample_item_id, h.sample_index, h.hidden_by, h.hidden_at
+         FROM works o JOIN works i ON i.id = ?2 JOIN hidden_pages h ON h.series_id = o.series_id
+         WHERE o.id = ?1 AND i.series_id IS NOT o.series_id",
+    )
+    .bind(old)
+    .bind(into)
+    .execute(&mut **tx)
+    .await?;
+    if followed.rows_affected() > 0 {
+        crate::repeated::bump(tx).await?;
+    }
     reviews::move_reviews_and_reads_tx(tx, old, into, now).await
 }
 
@@ -636,6 +653,14 @@ async fn repoint_organisation(
     now: i64,
 ) -> Result<()> {
     for sql in [
+        // What an import put there is still the import's, and goes when it is taken back.
+        "INSERT OR REPLACE INTO import_shelved (import_id, collection_id, work_id, updated_at)
+         SELECT s.import_id, s.collection_id, ?2, ?3 FROM import_shelved s
+         JOIN collection_works o ON o.collection_id = s.collection_id AND o.work_id = s.work_id
+              AND o.updated_at = s.updated_at AND o.deleted_at IS NULL
+         WHERE s.work_id = ?1 AND NOT EXISTS
+             (SELECT 1 FROM collection_works t WHERE t.collection_id = s.collection_id
+              AND t.work_id = ?2 AND t.deleted_at IS NULL)",
         // A folder that had `into` removed and `old` in it gets it back.
         "UPDATE collection_works SET deleted_at = NULL, updated_at = ?3,
              position = (SELECT o.position FROM collection_works o
@@ -732,6 +757,17 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     .execute(&mut *tx)
     .await?;
     genres::move_sources(&mut tx, old, new).await?;
+    // The pages hidden in a book without a series are hidden in both halves (ADR 0039 slice 13).
+    sqlx::query(
+        "INSERT INTO hidden_pages (work_id, crc32, size, sample_item_id, sample_index, hidden_by,
+                                   hidden_at)
+         SELECT ?, crc32, size, sample_item_id, sample_index, hidden_by, hidden_at
+         FROM hidden_pages WHERE work_id = ?",
+    )
+    .bind(new)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?;
     // Of a comic without a series the match is its own: the copy needs one too.
     sqlx::query(
         "INSERT INTO comic_match (work_id, provider, state, external_id, score, candidate_json,

@@ -444,4 +444,23 @@ class SyncRepositoryTest {
             "w$id",
             1,
         )
+
+    @Test fun `a server that goes away in the middle of a resync leaves the phone what it had`() =
+        runBlocking {
+            fake.json("GET", "/api/v1/me/changes", changes(100, reviews = review(5, 8, 10)))
+            fake.json("GET", "/api/v1/progress", progress(100, progressRow(12, 40.0, 10)))
+            a.sync.sync()
+            // Everything is to be fetched again, and the places do not come.
+            fake.json("GET", "/api/v1/me/changes", changes(200, resync = true))
+            fake.json("GET", "/api/v1/progress", """{"error":"busy","message":"later"}""", 503)
+            a.sync.sync()
+            val p = a.db.personal()
+            assertEquals("else the book would open at its beginning", 40.0, p.progress(1, 12)!!.percent, 0.0)
+            assertEquals(100L, p.syncState(1, 7)!!.changesSince)
+
+            fake.json("GET", "/api/v1/progress", progress(200, progressRow(12, 50.0, 20)))
+            assertTrue((a.sync.sync() as SyncResult.Done).resynced)
+            assertEquals(50.0, p.progress(1, 12)!!.percent, 0.0)
+            assertEquals(200L, p.syncState(1, 7)!!.changesSince)
+        }
 }

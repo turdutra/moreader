@@ -406,3 +406,109 @@ async fn the_background_pass_notes_the_ends_of_every_comic() {
             .is_empty()
     );
 }
+
+async fn sql(lib: &Library, sql: &'static str) {
+    sqlx::query(sql).execute(lib.app.db().pool()).await.unwrap();
+}
+
+/// The marks only serve suggestions. A comic whose marks cannot be stored (a full disk, a database in
+/// use) opens all the same, and what is known of the series is answered.
+#[tokio::test]
+async fn a_comic_opens_when_nothing_can_be_written() {
+    let lib = Library::new().await;
+    let (items, series) = saga(&lib).await;
+    change(&lib, items[0], 1, "hide").await;
+    sqlx::query("DELETE FROM page_mark_reads WHERE item_id = ?")
+        .bind(items[0])
+        .execute(lib.app.db().pool())
+        .await
+        .unwrap();
+    sql(&lib, "PRAGMA query_only = 1").await;
+    assert_eq!(hidden(&lib, items[0]).await, [1]);
+    assert_eq!(groups(&lib, series).await[0]["count"], 6);
+
+    sql(&lib, "PRAGMA query_only = 0").await;
+    hidden(&lib, items[0]).await;
+    let noted: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM page_mark_reads WHERE item_id = ?)")
+            .bind(items[0])
+            .fetch_one(lib.app.db().pool())
+            .await
+            .unwrap();
+    assert!(noted, "the next time");
+}
+
+/// A file that took the server down in a scan must not do it again in the pass after the scan.
+#[tokio::test]
+async fn the_background_pass_leaves_files_alone_that_were_set_aside() {
+    let lib = Library::new().await;
+    let (items, _) = saga(&lib).await;
+    sql(&lib, "DELETE FROM page_mark_reads").await;
+    let crashed = db::quarantine::Reason::Crashed;
+    db::quarantine::add(lib.app.db(), lib.library_id, b"Saga v03.cbz", crashed, 1)
+        .await
+        .unwrap();
+    api::fill_page_marks(lib.app.db()).await.unwrap();
+    let read: Vec<i64> = sqlx::query_scalar("SELECT item_id FROM page_mark_reads ORDER BY item_id")
+        .fetch_all(lib.app.db().pool())
+        .await
+        .unwrap();
+    let others: Vec<i64> = items.iter().copied().filter(|i| *i != items[2]).collect();
+    assert_eq!(read, others);
+}
+
+/// What was hidden stays hidden when the series gets another name, when a book leaves it, and when books are
+/// merged and split.
+#[tokio::test]
+async fn hidden_pages_follow_their_books() {
+    let lib = Library::new().await;
+    let (items, _) = saga(&lib).await;
+    let pages = volume(8, Some(CREDITS), None);
+    write(lib.dir.path(), "Other v01.cbz", &pages, write_zip);
+    scan(&lib).await;
+    let other = item_at(&lib, "Other v01.cbz").await;
+    change(&lib, items[0], 1, "hide").await;
+    assert!(hidden(&lib, other).await.is_empty());
+
+    let db = lib.app.db();
+    let work_of = async |item: i64| db::items::get(db, item).await.unwrap().unwrap().work_id;
+    let series = async |item: i64, name: Option<&str>| {
+        let patch = db::edit::WorkPatch {
+            series: Some(name.map(|name| db::edit::SeriesPatch {
+                name: name.into(),
+                index: None,
+            })),
+            ..Default::default()
+        };
+        assert!(
+            db::edit::apply(db, work_of(item).await, &patch, &[], &[], 5)
+                .await
+                .unwrap()
+        );
+    };
+    let before = db::repeated::revision(db).await.unwrap();
+    series(items[0], Some("Saga (2012)")).await;
+    assert_eq!(hidden(&lib, items[0]).await, [1], "another name");
+    assert_eq!(hidden(&lib, items[1]).await, [1], "the others as before");
+    assert!(db::repeated::revision(db).await.unwrap() > before);
+    series(items[2], None).await;
+    assert_eq!(hidden(&lib, items[2]).await, [1], "no series");
+
+    // A volume that joins a book of a series where nothing is hidden.
+    db::edit::merge_works(db, work_of(other).await, &[work_of(items[3]).await], 6)
+        .await
+        .unwrap();
+    assert_eq!(hidden(&lib, items[3]).await, [1], "merged");
+
+    // Two files of a book without a series, taken apart.
+    db::edit::merge_works(db, work_of(items[2]).await, &[work_of(items[4]).await], 7)
+        .await
+        .unwrap();
+    db::edit::split_item(db, items[4], 8)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(work_of(items[4]).await, work_of(items[2]).await);
+    assert_eq!(hidden(&lib, items[4]).await, [1], "split");
+    assert_eq!(hidden(&lib, items[2]).await, [1]);
+}

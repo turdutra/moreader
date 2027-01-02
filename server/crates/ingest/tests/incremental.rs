@@ -501,3 +501,46 @@ async fn a_rescan_keeps_fetched_chapters_unless_the_files_have_their_own() {
     scan(&env, &no_age()).await;
     assert_eq!(stored(tracks).await[0].title, "Fetched");
 }
+
+/// The player shows and seeks by the length of the whole book, which is that of the files there are now.
+#[tokio::test]
+async fn the_length_of_an_audiobook_follows_its_files() {
+    let lib = tempfile::tempdir().unwrap();
+    let track = |n: u32| {
+        write_mp3(
+            &lib.path().join(format!("Book/0{n}.mp3")),
+            Some("Book"),
+            Some(n),
+            Some(&format!("Track {n}")),
+            Some("Reader"),
+        );
+    };
+    track(1);
+    track(2);
+    let env = Env::new(lib.path()).await;
+    let lengths = async || -> (f64, f64) {
+        scan(&env, &no_age()).await;
+        sqlx::query_as(
+            "SELECT i.duration_s, (SELECT SUM(f.duration_s) FROM item_files f
+                                   WHERE f.item_id = i.id AND f.missing_since IS NULL)
+             FROM items i",
+        )
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap()
+    };
+    let (two, files) = lengths().await;
+    assert!(two > 0.0 && (two - files).abs() < 0.001, "{two} {files}");
+    track(3);
+    let (three, files) = lengths().await;
+    assert!(
+        three > two && (three - files).abs() < 0.001,
+        "{three} {files}"
+    );
+    std::fs::remove_file(lib.path().join("Book/01.mp3")).unwrap();
+    let (left, files) = lengths().await;
+    assert!(
+        left < three && (left - files).abs() < 0.001,
+        "{left} {files}"
+    );
+}

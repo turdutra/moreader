@@ -219,12 +219,12 @@ pub fn watch(root: &Path, config_dir: &Path, report: Report) -> io::Result<Box<d
                 }
                 None => return,
             };
-            // A folder that appears may hold thousands: not on a thread that serves requests.
+            // A folder that appears or goes may hold thousands: not on a thread that serves requests.
             let walks = event.mask.contains(EventMask::Q_OVERFLOW)
                 || event.mask.contains(EventMask::ISDIR)
-                    && event
-                        .mask
-                        .intersects(EventMask::CREATE | EventMask::MOVED_TO);
+                    && event.mask.intersects(
+                        EventMask::CREATE | EventMask::MOVED_TO | EventMask::MOVED_FROM,
+                    );
             if !walks {
                 tree.handle(&event.wd, event.mask, event.name.as_deref());
                 continue;

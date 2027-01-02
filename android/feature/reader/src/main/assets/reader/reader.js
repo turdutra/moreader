@@ -8,7 +8,7 @@
 // reaches the network, and neither can the book (CSP + the app's request policy).
 import '../foliate/view.js'
 import { Overlayer } from '../foliate/overlayer.js'
-import { isMarkupType, sanitizeMarkup } from './sanitize.js'
+import { cleanBook } from './sanitize.js'
 import { contextOf, findQuote, sentencesOf } from './marks.js'
 import { noteBehind } from './notes.js'
 
@@ -489,15 +489,7 @@ async function open({ url, fileName, mimeType, restore: target, settings, unsafe
     fixed = v.isFixedLayout
 
     // Layer 1 of 2 (the CSP is the other): refuse script files, clean every chapter.
-    book.transformTarget?.addEventListener('load', event => {
-      if (event.detail.isScript) event.detail.allow = false
-    })
-    book.transformTarget?.addEventListener('data', event => {
-      const detail = event.detail
-      if (!isMarkupType(detail.type)) return
-      const type = detail.type
-      detail.data = Promise.resolve(detail.data).then(data => (typeof data === 'string' ? sanitizeMarkup(data, type, note) : data))
-    })
+    cleanBook(book, note)
 
     v.addEventListener('load', event => onSectionLoaded(event.detail.doc, event.detail.index))
     v.addEventListener('create-overlay', () => setTimeout(drawMarks, 0))

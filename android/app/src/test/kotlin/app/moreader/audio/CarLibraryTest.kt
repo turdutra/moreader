@@ -111,6 +111,13 @@ class CarLibraryTest {
             assertEquals(listOf("Messiah", "Mine"), titles(library.onPhone()))
         }
 
+    @Test fun `a search of very many words is a search`() =
+        runBlocking {
+            val words = (1..1_200).joinToString(" ") { "word$it" }
+            assertEquals(emptyList<String>(), titles(library.search(words)))
+            assertEquals(listOf("Dune"), titles(library.search("dune ".repeat(1_200))).filter { it == "Dune" })
+        }
+
     @Test fun `without the server only what is on the phone`() =
         runBlocking {
             online = false

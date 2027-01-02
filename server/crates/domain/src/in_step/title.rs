@@ -1,6 +1,10 @@
 //! What a chapter's title says: its number, its part, whether it is a prologue, and the words of
 //! its name. English and Portuguese.
 
+/// The most words of a name that are compared. Every name of one side is compared with every one of
+/// the other, word by word: with titles of a hundred words that took minutes.
+const MAX_NAME: usize = 20;
+
 /// A title, read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Title {
@@ -395,6 +399,7 @@ pub(super) fn read_words(words: &[Word]) -> Title {
         .zip(&used)
         .skip(from)
         .filter(|(w, used)| !**used && !SMALL.contains(&w.folded.as_str()))
+        .take(MAX_NAME)
         .map(|(w, _)| w.folded.clone())
         .collect();
     t

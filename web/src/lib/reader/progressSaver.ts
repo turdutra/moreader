@@ -47,16 +47,22 @@ export function createProgressSaver(
 		}
 	});
 
+	let leaving = false;
 	const onPageHide = () => {
-		const pending = queue.takePending();
-		if (pending) putProgressKeepalive(itemId, pending);
+		leaving = true;
+		const unsent = queue.unsent;
+		if (unsent) putProgressKeepalive(itemId, unsent);
 	};
+	// Back from the browser's cache: what could not be sent then is still in the queue.
+	const onPageShow = () => (leaving = false);
 	const onVisibility = () => {
-		if (document.visibilityState === 'hidden') void queue.flush();
+		// Closing, the page is hidden too: that was sent above.
+		if (document.visibilityState === 'hidden' && !leaving) void queue.flush();
 	};
 	const onOnline = () => queue.retryNow();
 	let disposed = false;
 	window.addEventListener('pagehide', onPageHide);
+	window.addEventListener('pageshow', onPageShow);
 	window.addEventListener('online', onOnline);
 	document.addEventListener('visibilitychange', onVisibility);
 
@@ -68,6 +74,7 @@ export function createProgressSaver(
 		dispose() {
 			disposed = true;
 			window.removeEventListener('pagehide', onPageHide);
+			window.removeEventListener('pageshow', onPageShow);
 			window.removeEventListener('online', onOnline);
 			document.removeEventListener('visibilitychange', onVisibility);
 			void queue.flush().finally(() => queue.dispose());

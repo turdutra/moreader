@@ -60,16 +60,20 @@ pub async fn insert(
         return Ok(None);
     }
     let name = domain::font::numbered_name(base, &names);
+    // Clients keep a font for a year by its id. The ids of a database that was restored from an older copy
+    // (ADR 0038) start again from there; the time does not.
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO user_fonts (user_id, name, format, size, sha256, created_at)
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO user_fonts (id, user_id, name, format, size, sha256, created_at)
+         VALUES (MAX(?1, 1 + COALESCE((SELECT seq FROM sqlite_sequence
+                                       WHERE name = 'user_fonts'), 0)),
+                 ?2, ?3, ?4, ?5, ?6, ?1) RETURNING id",
     )
+    .bind(now)
     .bind(user_id)
     .bind(&name)
     .bind(format)
     .bind(size)
     .bind(sha256)
-    .bind(now)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;

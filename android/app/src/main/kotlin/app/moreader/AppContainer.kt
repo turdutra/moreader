@@ -719,7 +719,8 @@ class AppContainer(
      */
     private suspend fun flushBeforeSignOut() {
         stopReadingAloud()
-        if (playbackCreated) playback.closeAndFlush()
+        // Whatever becomes of the player, what waits is sent: it is wiped after this.
+        quietly { if (playbackCreated) playback.closeAndFlush() }
         outboxRunner.drainNow(ignoreBackoff = true)
     }
 

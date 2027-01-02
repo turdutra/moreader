@@ -20,6 +20,12 @@ export function isMarkupType(type) {
     || type === 'image/svg+xml' || type === 'application/xml'
 }
 
+// `type` as a browser reads it, without parameters and capitals, when it is one of markup.
+export function markupType(type) {
+  const bare = (type ?? '').split(';')[0].trim().toLowerCase()
+  return isMarkupType(bare) || bare === 'text/xml' ? bare : null
+}
+
 export const isEventHandlerAttribute = name => /^on/i.test(name.trim())
 
 export function isScriptUrl(value) {
@@ -30,7 +36,11 @@ export function isScriptUrl(value) {
 }
 
 const attr = (el, name) => (el.getAttribute(name) ?? '').trim()
-const hrefOf = el => el.getAttribute('href') ?? el.getAttribute('xlink:href')
+// The prefix of XLink is the book's to choose: the rules go by what stands behind it.
+const withoutPrefix = name => name.slice(name.lastIndexOf(':') + 1).toLowerCase()
+const hrefsOf = el => Array.from(el.attributes)
+  .filter(a => withoutPrefix(a.name) === 'href')
+  .map(a => a.value.trim())
 
 export function isForbiddenElement(el) {
   const name = el.localName.toLowerCase()
@@ -40,16 +50,13 @@ export function isForbiddenElement(el) {
       return attr(el, 'http-equiv').toLowerCase() === 'refresh'
     case 'link':
       return attr(el, 'rel').toLowerCase().split(/\s+/).some(rel => FORBIDDEN_LINK_RELS.includes(rel))
-    case 'use': {
-      const href = hrefOf(el)
-      return href !== null && !href.trim().startsWith('#')
-    }
+    case 'use':
+      return hrefsOf(el).some(href => !href.startsWith('#'))
     case 'animate':
     case 'set':
     case 'animatetransform':
     case 'animatemotion': {
-      const target = attr(el, 'attributeName').toLowerCase()
-      const bare = target.slice(target.lastIndexOf(':') + 1)
+      const bare = withoutPrefix(attr(el, 'attributeName'))
       return bare === 'href' || bare.startsWith('on')
     }
     default:
@@ -62,7 +69,7 @@ export function stripActiveAttributes(el) {
     const name = attribute.name.toLowerCase()
     if (isEventHandlerAttribute(name) || FORBIDDEN_ATTRIBUTES.includes(name)) {
       el.removeAttribute(attribute.name)
-    } else if (URL_ATTRIBUTES.includes(name) && isScriptUrl(attribute.value)) {
+    } else if (URL_ATTRIBUTES.includes(withoutPrefix(name)) && isScriptUrl(attribute.value)) {
       el.removeAttribute(attribute.name)
     }
   }
@@ -94,5 +101,50 @@ export function sanitizeMarkup(source, type, note) {
     return new XMLSerializer().serializeToString(doc)
   } catch {
     return placeholderFor(type, note)
+  }
+}
+
+// Have every chapter of a book cleaned before it is shown or searched, whatever its format: `cleanBook` of the web client.
+// Scripts are not even loaded.
+export function cleanBook(book, note) {
+  const target = book.transformTarget
+  target?.addEventListener('load', ({ detail }) => {
+    if (detail.isScript) detail.allow = false
+  })
+  // The pages of an EPUB are shown in a frame whatever the book says they are.
+  const pages = new Set(book.sections.map(s => String(s.id)))
+  const isPage = name => name !== undefined && pages.has(name)
+  target?.addEventListener('data', ({ detail }) => {
+    const type = markupType(detail.type)
+      ?? (isPage(detail.name) && !/^image\//i.test(detail.type ?? '') ? 'text/html' : null)
+    if (!type) return
+    detail.type = type
+    // foliate hands over text, or for a type it does not know the file.
+    detail.data = Promise.resolve(detail.data).then(async data =>
+      sanitizeMarkup(data instanceof Blob ? await data.text() : String(data ?? ''), type, note))
+  })
+
+  // MOBI and AZW3 write the chapter that is shown with this, and say nothing of it above. FB2 has neither: foliate builds
+  // its pages itself.
+  const serializer = book.serializer
+  if (serializer) {
+    book.serializer = {
+      serializeToString(doc) {
+        stripActiveContent(doc)
+        return serializer.serializeToString(doc)
+      },
+    }
+  }
+
+  // Search and the notes read their own parse of a chapter: cleaned like the shown one, so that the places (CFIs) found in
+  // it are the places on screen.
+  for (const section of book.sections) {
+    const create = section.createDocument?.bind(section)
+    if (!create) continue
+    section.createDocument = async () => {
+      const doc = await create()
+      stripActiveContent(doc)
+      return doc
+    }
   }
 }

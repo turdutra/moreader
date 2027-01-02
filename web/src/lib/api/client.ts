@@ -93,6 +93,8 @@ export interface ApiOptions {
 	fetch?: typeof fetch;
 	/** Called on a 401 from a call that needs a session. */
 	onUnauthorized?: () => void;
+	/** The session is not this page's any more: nothing is sent with it. */
+	taken?: () => boolean;
 }
 
 /** Build a client. `baseUrl` is empty in the browser (same origin) and in dev (Vite proxy). */
@@ -105,6 +107,12 @@ export function createApi(options: ApiOptions = {}) {
 		headers: { ...CSRF_HEADERS }
 	});
 	client.use({
+		onRequest({ schemaPath }) {
+			if (!UNAUTHORIZED_EXEMPT.has(schemaPath) && options.taken?.()) {
+				throw new ApiError(401, 'unauthorized', t('common.serverError.unauthorized'));
+			}
+			return undefined;
+		},
 		onResponse({ response, schemaPath }) {
 			if (response.status === 401 && !UNAUTHORIZED_EXEMPT.has(schemaPath)) {
 				options.onUnauthorized?.();
@@ -116,11 +124,23 @@ export function createApi(options: ApiOptions = {}) {
 }
 
 let unauthorizedHandler: (() => void) | null = null;
+let takenHandler: (() => boolean) | null = null;
 
 /** The app registers what happens on an expired session (see session.svelte.ts). */
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
 	unauthorizedHandler = handler;
 }
 
+/** The app registers how it is known that somebody else signed in with this browser. */
+export function setTakenHandler(handler: (() => boolean) | null): void {
+	takenHandler = handler;
+}
+
+/** For what does not go through the client (a book's file): it was answered with 401. */
+export const sessionEnded = (): void => unauthorizedHandler?.();
+
+/** For what does not go through the client: may it be sent with this browser's session? */
+export const sessionTaken = (): boolean => takenHandler?.() ?? false;
+
 /** The client the app uses. */
-export const api: Api = createApi({ onUnauthorized: () => unauthorizedHandler?.() });
+export const api: Api = createApi({ onUnauthorized: sessionEnded, taken: sessionTaken });

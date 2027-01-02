@@ -2171,6 +2171,7 @@ dependencies = [
  "rustix",
  "scanner",
  "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "tracing",

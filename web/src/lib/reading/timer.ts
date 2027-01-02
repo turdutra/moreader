@@ -1,37 +1,14 @@
 // The reading timer of one open reader: `ReadingTracker` wired to the browser (the screen going
 // away, a tick for the minute) and to `POST /items/{id}/reading`.
 import { addReading, addReadingKeepalive, type ReadingRequest } from '../api/progress';
+import { Outbox } from '../outbox';
 import { visiting } from '../reader/visit.svelte';
 import { addSample, browserStorage, type ReadingKind } from './pace';
 import { ReadingTracker, type Page, type ReadingChunk } from './tracker';
 
 const TICK_MS = 15_000;
 
-/** Chunks not yet accepted; they outlive the reader that cut them, not the page. */
-let outbox: { itemId: number; body: ReadingRequest }[] = [];
-let draining = false;
-
-async function drain(): Promise<void> {
-	if (draining) return;
-	draining = true;
-	try {
-		while (outbox.length > 0) {
-			const next = outbox[0];
-			try {
-				await addReading(next.itemId, next.body);
-			} catch (e) {
-				// A refused chunk (4xx other than a timeout) can never succeed: drop it.
-				const status = (e as { status?: number } | null)?.status ?? 0;
-				if (status < 400 || status >= 500 || status === 408 || status === 429) break;
-			}
-			outbox.shift();
-		}
-	} finally {
-		draining = false;
-		// Do not grow without bound while the server is away for days.
-		if (outbox.length > 200) outbox = outbox.slice(-200);
-	}
-}
+const outbox = new Outbox<ReadingRequest>(addReading, addReadingKeepalive);
 
 export interface ReadingTimer {
 	/** See `ReadingTracker.shown`. While a clipping is visited nothing is timed. */
@@ -63,8 +40,8 @@ export function createReadingTimer(
 	let listening = false;
 
 	function send(chunk: ReadingChunk | null): void {
-		if (chunk) outbox.push({ itemId, body: chunk });
-		if (outbox.length > 0) void drain();
+		if (chunk) outbox.push(itemId, chunk);
+		else void outbox.drain();
 	}
 
 	const onVisibility = () => {
@@ -73,8 +50,8 @@ export function createReadingTimer(
 	};
 	const onPageHide = () => {
 		const chunk = tracker.hide(Date.now());
-		if (chunk) outbox.push({ itemId, body: chunk });
-		for (const next of outbox.splice(0)) addReadingKeepalive(next.itemId, next.body);
+		outbox.leave();
+		if (chunk) addReadingKeepalive(itemId, chunk);
 	};
 	const onPageShow = () => tracker.unhide(Date.now());
 	// Rendered without a browser (on the server, in tests) nothing is on screen to time.

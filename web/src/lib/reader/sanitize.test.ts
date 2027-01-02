@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	FORBIDDEN_ELEMENTS,
+	cleanBook,
 	isEventHandlerAttribute,
 	isForbiddenElement,
-	isMarkupType,
 	isScriptUrl,
+	markupType,
 	placeholderFor,
 	sanitizeMarkup,
 	stripActiveContent,
@@ -34,10 +35,12 @@ describe('attribute and type rules', () => {
 			expect(isEventHandlerAttribute(a)).toBe(false);
 	});
 	it('knows which resources are markup', () => {
-		expect(isMarkupType('application/xhtml+xml')).toBe(true);
-		expect(isMarkupType('image/svg+xml')).toBe(true);
-		expect(isMarkupType('text/css')).toBe(false);
-		expect(isMarkupType(undefined)).toBe(false);
+		expect(markupType('application/xhtml+xml')).toBe('application/xhtml+xml');
+		expect(markupType('Application/XHTML+XML; charset=utf-8')).toBe('application/xhtml+xml');
+		expect(markupType('image/svg+xml')).toBe('image/svg+xml');
+		expect(markupType('text/xml')).toBe('text/xml');
+		expect(markupType('text/css')).toBe(null);
+		expect(markupType(undefined)).toBe(null);
 	});
 	it('forbids code and embedding elements', () => {
 		expect(FORBIDDEN_ELEMENTS).toEqual(expect.arrayContaining(['script', 'iframe', 'object']));
@@ -122,6 +125,7 @@ describe('elements that are removed', () => {
 		for (const href of ['https://x.example/a.svg#i', 'data:image/svg+xml,<svg/>', 'a.svg#i', '']) {
 			expect(isForbiddenElement(el('use', { href })), href).toBe(true);
 			expect(isForbiddenElement(el('use', { 'xlink:href': href })), href).toBe(true);
+			expect(isForbiddenElement(el('use', { href: '#i', 'k:href': href })), href).toBe(true);
 		}
 		expect(isForbiddenElement(el('use', { href: '#icon' }))).toBe(false);
 		expect(isForbiddenElement(el('use', { 'xlink:href': ' #icon' }))).toBe(false);
@@ -164,8 +168,11 @@ describe('attributes that are removed', () => {
 	it('removes event handlers and script URLs, keeps normal links', () => {
 		const a = el('a', { href: ' JavaScript:alert(1)', onclick: 'x()', title: 't' });
 		const svgA = el('a', { 'xlink:href': 'java\nscript:alert(1)' });
+		// The prefix of XLink is the book's to choose.
+		const other = el('a', { 'k:href': 'javascript:alert(1)' });
 		const ok = el('a', { href: 'ch2.xhtml#top' });
-		clean(a, svgA, ok);
+		clean(a, svgA, other, ok);
+		expect(other.has('k:href')).toBe(false);
 		expect([a.has('href'), a.has('onclick'), a.has('title')]).toEqual([false, false, true]);
 		expect(svgA.has('xlink:href')).toBe(false);
 		expect(ok.has('href')).toBe(true);
@@ -246,5 +253,103 @@ describe('sanitizeMarkup', () => {
 		expect(sanitizeMarkup('<p/>', 'application/xhtml+xml')).toBe('<serialised/>');
 		expect(script.removed).toBe(true);
 		expect(p.has('onclick')).toBe(false);
+	});
+});
+
+describe('cleanBook', () => {
+	beforeEach(() => {
+		// Enough of a DOM: what was parsed as, and that the cleaned document is what is written.
+		vi.stubGlobal(
+			'DOMParser',
+			class {
+				parseFromString(source: string, type: string) {
+					const script = el('script');
+					return {
+						querySelector: () => null,
+						querySelectorAll: () => [script],
+						written: () => `${type}:${source}:${script.removed ? 'clean' : 'UNSAFE'}`
+					};
+				}
+			}
+		);
+		vi.stubGlobal(
+			'XMLSerializer',
+			class {
+				serializeToString(doc: { written: () => string }) {
+					return doc.written();
+				}
+			}
+		);
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	const book = () => ({
+		sections: [{ id: 'a.xhtml' }, { id: 'b.foo' }, { id: 'c.png' }],
+		transformTarget: new EventTarget()
+	});
+
+	async function passed(type: string, name: string, data: unknown) {
+		const b = book();
+		cleanBook(b);
+		const detail = { type, name, data };
+		b.transformTarget.dispatchEvent(new CustomEvent('data', { detail }));
+		return { type: detail.type, data: await detail.data };
+	}
+
+	it('cleans a chapter of any markup type, also when foliate hands over the file itself', async () => {
+		expect(await passed('application/xhtml+xml', 'a.xhtml', 'x')).toEqual({
+			type: 'application/xhtml+xml',
+			data: 'application/xhtml+xml:x:clean'
+		});
+		for (const type of ['text/xml', 'application/xml', 'application/xhtml+xml']) {
+			const out = await passed(`${type}; charset=utf-8`, 'a.xhtml', new Blob(['x']));
+			expect(out).toEqual({ type, data: `${type}:x:clean` });
+		}
+	});
+
+	it('treats a page of the book as markup, whatever the book says it is', async () => {
+		for (const type of ['', 'foo/bar', 'text/plain']) {
+			expect(await passed(type, 'b.foo', new Blob(['x']))).toEqual({
+				type: 'text/html',
+				data: 'text/html:x:clean'
+			});
+		}
+	});
+
+	it('leaves pictures, fonts and style sheets alone', async () => {
+		const blob = new Blob(['x']);
+		expect(await passed('image/png', 'c.png', blob)).toEqual({ type: 'image/png', data: blob });
+		expect(await passed('application/octet-stream', 'font.ttf', blob)).toEqual({
+			type: 'application/octet-stream',
+			data: blob
+		});
+		expect(await passed('text/css', 'a.css', 'p{}')).toEqual({ type: 'text/css', data: 'p{}' });
+	});
+
+	it('refuses script files', () => {
+		const b = book();
+		cleanBook(b);
+		const detail = { type: 'text/javascript', isScript: true, allow: true };
+		b.transformTarget.dispatchEvent(new CustomEvent('load', { detail }));
+		expect(detail.allow).toBe(false);
+	});
+
+	it('cleans the chapters of a MOBI, which pass through its serializer only', () => {
+		const script = el('script');
+		const write = (doc: unknown) => (doc && script.removed ? 'clean' : 'UNSAFE');
+		const mobi = { sections: [{ id: 0 }], serializer: { serializeToString: write } };
+		cleanBook(mobi);
+		const doc = { querySelectorAll: () => [script] };
+		expect(mobi.serializer.serializeToString(doc)).toBe('clean');
+	});
+
+	it('cleans what the search reads', async () => {
+		const script = el('script');
+		const fb2 = {
+			sections: [{ id: 0, createDocument: () => ({ querySelectorAll: () => [script] }) }]
+		};
+		cleanBook(fb2);
+		await fb2.sections[0].createDocument();
+		expect(script.removed).toBe(true);
 	});
 });

@@ -1,10 +1,14 @@
 package app.moreader.audio
 
 import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteFullException
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.media3.common.MediaItem
 import androidx.test.core.app.ApplicationProvider
+import app.moreader.MoreaderApplication
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.db.PlayMarkEntity
 import app.moreader.data.db.PlayerBookEntity
@@ -29,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -38,6 +43,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -780,16 +786,107 @@ class PlaybackManagerTest {
         assertEquals("the place before is kept to go back to", 150.0, manager.state.value.undoS!!, 0.5)
     }
 
-    @Test fun `the playback service builds its session around the manager's player`() {
+    @Test fun `the playback service builds its session around the manager's player`() =
         // The service reads the manager from the application's container; this only checks that the
         // manifest entry, the session and the notification provider come up and go down cleanly.
-        val controller = Robolectric.buildService(PlaybackService::class.java)
-        val service = controller.create().get()
-        assertNotNull(service)
-        // Registered with the service: without it Media3 shows no notification (nothing else connects to the session).
-        assertEquals(1, service.sessions.size)
-        controller.destroy()
+        withService { service ->
+            // Registered with the service: without it Media3 shows no notification (nothing else connects to the session).
+            assertEquals(1, service.sessions.size)
+        }
+
+    @Test fun `a player that is closed long after it was paused does not date its place anew`() {
+        val store = useStore()
+        manager.open(9, play = false)
+        await { manager.state.value.status == PlayerStatus.Ready }
+        manager.seekTo(200.0)
+        await { runBlocking { store.local(9)?.positionS } == 200.0 && savedLast(200.0) }
+        settledPuts()
+        val told = runBlocking { store.local(9)!!.updatedAt }
+        // Days later, after reading on in the ebook or listening on with another device.
+        clockAheadMs = Duration.ofDays(3).toMillis()
+        val puts = allPuts()
+        runBlocking { manager.closeAndFlush() }
+        assertEquals(told, runBlocking { store.local(9)!!.updatedAt })
+        assertEquals(puts, allPuts())
     }
+
+    /** A phone without room: nothing can be stored. */
+    private class FullPlayerDao : PlayerDao() {
+        private fun full(): Nothing = throw SQLiteFullException("database or disk is full")
+
+        override suspend fun book(
+            serverId: Long,
+            itemId: Long,
+        ): PlayerBookEntity? = null
+
+        override suspend fun putBook(book: PlayerBookEntity) = full()
+
+        override suspend fun marks(
+            serverId: Long,
+            itemId: Long,
+        ): List<PlayMarkEntity> = emptyList()
+
+        override suspend fun started(serverId: Long): List<ProgressEntity> = emptyList()
+
+        override suspend fun insertMark(mark: PlayMarkEntity) = full()
+
+        override suspend fun deleteMark(id: Long) = full()
+
+        override suspend fun deleteBooks(serverId: Long) = full()
+
+        override suspend fun deleteMarks(serverId: Long) = full()
+    }
+
+    @Test fun `a new book plays on a phone without room for how it sounds`() {
+        val full = managerWith(FullPlayerDao())
+        full.open(9, play = false)
+        await { full.state.value.status == PlayerStatus.Ready }
+        assertEquals(150.0, full.state.value.positionS, 0.5)
+        full.close()
+    }
+
+    private fun pressPlay() =
+        Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+
+    /**
+     * The real service over the app's own player. It is closed here: the app does that by itself once it knows that nobody is
+     * signed in, which may be in a later test, and there it would wait for a clock that stands still.
+     */
+    private fun withService(test: (PlaybackService) -> Unit) {
+        val controller = Robolectric.buildService(PlaybackService::class.java)
+        try {
+            test(controller.create().get())
+        } finally {
+            controller.destroy()
+            ApplicationProvider
+                .getApplicationContext<MoreaderApplication>()
+                .container.playback
+                .close()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test fun `play on a headset shows a notification at once, and the service ends when there is no book to play`() =
+        withService { service ->
+            // Started as a foreground service: without a notification within seconds Android ends the app. Nobody is signed in
+            // here, as when the book cannot be had: Media3 shows nothing then. Called directly: Robolectric's controller
+            // would also run all that is queued, which takes the notification away again.
+            service.onStartCommand(pressPlay(), 0, 1)
+            val shown = shadowOf(service).lastForegroundNotification
+            assertNotNull(shown)
+            assertEquals("moreader-playback", shown.channelId)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2))
+            assertTrue(shadowOf(service).isForegroundStopped)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+        }
+
+    @Test fun `a service that is started for anything else waits for the player's own notification`() =
+        withService { service ->
+            service.onStartCommand(Intent(), 0, 1)
+            assertNull(shadowOf(service).lastForegroundNotification)
+        }
 
     private companion object {
         /** 500 ms without a save. */

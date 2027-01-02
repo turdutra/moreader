@@ -14,6 +14,8 @@ import {
 	listChapters,
 	type ListeningRequest
 } from '../api/progress';
+import { Outbox } from '../outbox';
+import { beforeSignOut } from '../session.svelte';
 import { fileContentUrl, listItemFiles } from '../api/works';
 import { basename, errorMessage, sortTracks } from '../format';
 import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
@@ -126,9 +128,10 @@ let pendingOffset: number | null = null;
 let autoplayAfterLoad = false;
 let saver: ProgressSaver | null = null;
 let tracker: ListeningTracker | null = null;
-let outbox: { itemId: number; body: ListeningRequest }[] = [];
-let draining = false;
+const outbox = new Outbox<ListeningRequest>(addListening, addListeningKeepalive);
 let openToken = 0;
+/** The place the server was last told, or told us: saving it again would stamp an old place as new. */
+let keptAt = 0;
 /** Where the moment being played ends: playback stops there. */
 let momentEnd: number | null = null;
 /** The pause on the way back from a visit: nothing moved, so it saves nothing. */
@@ -182,8 +185,9 @@ function el(): HTMLAudioElement {
 	wire(audio);
 	if (typeof window !== 'undefined') {
 		window.addEventListener('pagehide', onPageHide);
-		window.addEventListener('online', () => void drainOutbox());
+		window.addEventListener('online', () => void outbox.drain());
 	}
+	beforeSignOut(closePlayer);
 	return audio;
 }
 
@@ -223,6 +227,8 @@ export async function openAudio(
 	}
 	const token = (openToken += 1);
 	await closeCurrent();
+	// Another one was opened, or the player closed, while the last place was being saved.
+	if (token !== openToken) return;
 	player.status = 'loading';
 	player.error = null;
 	player.itemId = itemId;
@@ -231,7 +237,8 @@ export async function openAudio(
 			getItem(itemId),
 			listItemFiles(itemId),
 			listChapters(itemId).catch(() => []),
-			getProgress(itemId).catch(() => null)
+			// Without the place nothing opens: playing from the start would be saved over it.
+			getProgress(itemId)
 		]);
 		if (token !== openToken) return;
 		const playable = sortTracks(files.filter((f) => !f.missing));
@@ -263,6 +270,7 @@ export async function openAudio(
 		);
 		// A clipping's moment wins over where listening stopped, without replacing it.
 		const asked = moment?.at ?? options.from;
+		keptAt = resume;
 		const start =
 			asked !== undefined ? Math.min(Math.max(0, asked), timeline.total || asked) : resume;
 		if (moment) {
@@ -316,8 +324,8 @@ async function offerReading(
 /** The loaded, paused book is opened again: reading may have gone on since. */
 async function offerAgain(itemId: number): Promise<void> {
 	const token = openToken;
-	const saved = await getProgress(itemId).catch(() => null);
-	await offerReading(itemId, player.position, saved, token);
+	const saved = await getProgress(itemId).catch(() => undefined);
+	if (saved !== undefined) await offerReading(itemId, player.position, saved, token);
 }
 
 export function goInStep(): void {
@@ -363,14 +371,14 @@ export function keepListening(): void {
 	// What was heard while looking is not counted.
 	flushListening();
 	keepPlace(player.itemId);
-	saveNow();
+	saveHere();
 }
 
 /** Listen on from here: the visit is over and the position counts again. */
 export function continueFromHere(): void {
 	endVisit(player.itemId);
 	momentEnd = null;
-	saveNow();
+	saveHere();
 	void play();
 }
 
@@ -389,6 +397,7 @@ function refreshTimelineState(): void {
 /** Point the element at track `index`; `offset` seconds in is applied when its metadata arrives. */
 function loadTrack(index: number, offset: number, autoplay: boolean): void {
 	const a = el();
+	player.error = null;
 	trackIndex = index;
 	pendingOffset = offset;
 	autoplayAfterLoad = autoplay;
@@ -464,6 +473,12 @@ export async function play(): Promise<void> {
 	// During the sleep timer's fade and just after it, "play" means "give me that time again".
 	restartSleep();
 	rewindForResume();
+	if (a.error) {
+		// The server was away, say: an element that failed plays again only when it is loaded anew.
+		const { index, offset } = locate(timeline, player.position);
+		loadTrack(index, offset, true);
+		return;
+	}
 	try {
 		await a.play();
 	} catch (e) {
@@ -813,6 +828,8 @@ function wire(a: HTMLAudioElement): void {
 		player.playing = false;
 		player.buffering = false;
 		player.error = t('web.player.cannotPlay');
+		flushListening();
+		saveNow();
 	});
 }
 
@@ -870,7 +887,7 @@ function onEnded(): void {
 	again = null;
 	player.position = timeline.total;
 	flushListening();
-	saveNow(true);
+	saveHere(true);
 	clearSleep();
 }
 
@@ -900,25 +917,38 @@ function currentBody(finished = false) {
 function saveSoon(): void {
 	if (!saver || player.status !== 'ready') return;
 	const body = currentBody();
-	if (body) saver.save(body);
+	// Paused for hours, say: another device may be further since.
+	if (body && Math.abs(body.position_s - keptAt) >= 0.5) keep(body);
 }
 
-function saveNow(finished = false): void {
+function saveNow(): void {
+	saveSoon();
+	void saver?.flush();
+}
+
+/** The listener said so, or finished the book: this place counts, moved or not. */
+function saveHere(finished = false): void {
 	if (!saver || player.status !== 'ready') return;
 	const body = currentBody(finished);
-	if (body) saver.save(body);
+	if (body) keep(body);
 	void saver.flush();
+}
+
+function keep(body: NonNullable<ReturnType<typeof currentBody>>): void {
+	if (!saver || visiting(player.itemId)) return;
+	keptAt = body.position_s;
+	saver.save(body);
 }
 
 // ---- listening sessions ----
 
 function queueListening(chunk: ListeningChunk): void {
 	if (player.itemId === null || looking(player.itemId)) return;
-	outbox.push({
-		itemId: player.itemId,
-		body: { seconds: chunk.seconds, started_at: chunk.started_at, client_id: chunk.client_id }
+	outbox.push(player.itemId, {
+		seconds: chunk.seconds,
+		started_at: chunk.started_at,
+		client_id: chunk.client_id
 	});
-	void drainOutbox();
 }
 
 function flushListening(): void {
@@ -926,35 +956,11 @@ function flushListening(): void {
 	if (chunk) queueListening(chunk);
 }
 
-async function drainOutbox(): Promise<void> {
-	if (draining) return;
-	draining = true;
-	try {
-		while (outbox.length > 0) {
-			const next = outbox[0];
-			try {
-				await addListening(next.itemId, next.body);
-			} catch (e) {
-				// A rejected chunk (4xx other than a timeout) can never succeed: drop it.
-				const status = (e as { status?: number } | null)?.status ?? 0;
-				if (status >= 400 && status < 500 && status !== 408 && status !== 429) outbox.shift();
-				else break;
-				continue;
-			}
-			outbox.shift();
-		}
-	} finally {
-		draining = false;
-	}
-	// Do not grow without bound while the server is away for days.
-	if (outbox.length > 200) outbox = outbox.slice(-200);
-}
-
 function onPageHide(): void {
 	notePause();
 	flushListening();
 	saveSoon();
-	for (const { itemId, body } of outbox.splice(0)) addListeningKeepalive(itemId, body);
+	outbox.leave();
 }
 
 // ---- Media Session (lock screen, notification, headset buttons) ----

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use db::access::Access;
 use db::duplicates;
 use domain::duplicate::Reason;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,14 @@ const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 100;
 /// The most copies one "these are different" takes.
 const MAX_APART: usize = 100;
+
+/// The groups, worked out for one request at a time. An author with thousands of books takes seconds
+/// of one of the few threads that answer requests, and some 50 MB: a page that is loaded again and
+/// again must not take them all.
+async fn found(state: &AppState, access: &Access) -> Result<duplicates::Duplicates, ApiError> {
+    let _turn = state.duplicates.lock().await;
+    Ok(duplicates::find(&state.db, access).await?)
+}
 
 /// Why the works of a group may be one book.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -151,7 +160,7 @@ pub(crate) async fn list(
 ) -> Result<Json<DuplicatePage>, ApiError> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = query.offset.unwrap_or(0).max(0);
-    let found = duplicates::find(&state.db, &admin.0.access).await?;
+    let found = found(&state, &admin.0.access).await?;
     let total = found.groups.len();
     let page: Vec<&duplicates::Group> = found
         .groups
@@ -274,4 +283,25 @@ pub(crate) async fn different(
         duplicates::set_works_apart(&state.db, &works).await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_request_at_a_time() {
+        let state = AppState::new(db::Db::open_in_memory().await.unwrap());
+        let access = Access::unrestricted(1);
+        let running = state.duplicates.lock().await;
+        let wait = std::time::Duration::from_millis(50);
+        assert!(
+            tokio::time::timeout(wait, found(&state, &access))
+                .await
+                .is_err(),
+            "waits for its turn"
+        );
+        drop(running);
+        assert!(found(&state, &access).await.unwrap().groups.is_empty());
+    }
 }

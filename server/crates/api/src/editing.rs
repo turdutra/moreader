@@ -326,14 +326,11 @@ pub(crate) async fn edit_work(
     ApiPath(id): ApiPath<i64>,
     ApiJson(req): ApiJson<WorkEdit>,
 ) -> Result<Json<WorkDetail>, ApiError> {
-    if !user.is_admin() {
-        // First: a book they cannot see answers like one that is not there, whatever is asked.
-        if !user.access.can_access_work(&state.db, id).await? {
-            return Err(crate::access::no_such_work());
-        }
-        if !(user.access.may_identify() && req.only_genres_and_tags()) {
-            return Err(ApiError::admin_required());
-        }
+    // First: a book they cannot see answers like one that is not there, whatever is asked. To an admin
+    // that is a gone one, or one that another user imported (ADR 0014).
+    crate::access::require_work(&state, &user.access, id).await?;
+    if !user.is_admin() && !(user.access.may_identify() && req.only_genres_and_tags()) {
+        return Err(ApiError::admin_required());
     }
     let direction = req.reading_direction;
     let (patch, unlock) = build_patch(req)?;
@@ -430,9 +427,7 @@ pub(crate) async fn upload_cover(
     ApiPath(id): ApiPath<i64>,
     mut multipart: Multipart,
 ) -> Result<Json<WorkDetail>, ApiError> {
-    if db::works::get(&state.db, id).await?.is_none() {
-        return Err(ApiError::not_found("No such work."));
-    }
+    crate::access::require_work(&state, &admin.access, id).await?;
     let too_large = || {
         ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -584,7 +579,8 @@ pub(crate) async fn merge(
     }
     let db = &state.db;
     for id in std::iter::once(&req.into).chain(&req.from) {
-        if db::works::get(db, *id).await?.is_none() {
+        // Not a book that another user imported: it would become everybody's (ADR 0014).
+        if !admin.access.can_access_work(db, *id).await? {
             return Err(ApiError::not_found(format!("No such work: {id}.")));
         }
     }

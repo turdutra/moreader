@@ -141,4 +141,13 @@ describe('getScanStatus', () => {
 			code: 'not_found'
 		});
 	});
+
+	it('sends nothing once the session of the browser is of somebody else', async () => {
+		const fetchFn = jsonFetch({ id: 2, username: 'b', role: 'user' });
+		const api = createApi({ fetch: fetchFn, baseUrl: 'http://test', taken: () => true });
+		await expect(getScanStatus(1, api)).rejects.toMatchObject({ status: 401 });
+		expect(fetchFn).not.toHaveBeenCalled();
+		// Who it is may be asked.
+		expect((await getMe(api))?.username).toBe('b');
+	});
 });

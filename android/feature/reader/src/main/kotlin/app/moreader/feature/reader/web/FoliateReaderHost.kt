@@ -119,9 +119,11 @@ internal fun FoliateReaderHost(
                     onEvent = { event ->
                         when (event) {
                             FoliateEvent.Ready -> {
+                                // What the page said is delivered later, also to a reader that was left meanwhile.
+                                val path = holder[0]?.bookPath ?: return@create
                                 run(
                                     FoliateCommands.open(
-                                        holder[0]!!.bookPath,
+                                        path,
                                         format.foliateHint(sourceName),
                                         start,
                                         latestPrefs,

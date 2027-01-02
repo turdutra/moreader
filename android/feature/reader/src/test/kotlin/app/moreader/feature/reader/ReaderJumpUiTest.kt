@@ -3,13 +3,17 @@ package app.moreader.feature.reader
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import app.moreader.feature.reader.locator.BookPosition
+import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.web.TocEntry
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -76,5 +80,26 @@ class ReaderJumpUiTest {
         rule.setContent { NoteSheet(BookNote("The note.", go = null), onClose = {}) }
         rule.onNodeWithText("The note.").assertIsDisplayed()
         rule.onNodeWithTag(ReaderTags.GO_TO_NOTE).assertDoesNotExist()
+    }
+
+    @Test fun `a clipping is gone to once, not again when the reader is drawn anew`() {
+        val gone = mutableListOf<String>()
+        session.loading = false
+        session.commands =
+            object : ReaderCommands by session.commands!! {
+                override fun goToMark(mark: ReaderMark) {
+                    gone += mark.id
+                }
+            }
+        val spot = Json.parseToJsonElement("""{"href":"ch1.xhtml","text":{"highlight":"a fine line"}}""") as JsonObject
+        val drawn = StateRestorationTester(rule)
+        drawn.setContent { spotMark(session, spot) }
+        rule.waitUntil(5_000) { gone.isNotEmpty() }
+        rule.mainClock.advanceTimeBy(5_000)
+        // The phone is turned, or another screen came and went: who read on from there stays where they are.
+        drawn.emulateSavedInstanceStateRestore()
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.waitForIdle()
+        assertEquals(1, gone.size)
     }
 }

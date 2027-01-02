@@ -48,6 +48,13 @@ pub struct StoredMap {
     pub made_at: i64,
 }
 
+impl StoredMap {
+    /// Made from these files: otherwise it is made anew.
+    pub fn is_of(&self, ebook_fingerprint: &str, audio_fingerprint: &str) -> bool {
+        self.ebook_fingerprint == ebook_fingerprint && self.audio_fingerprint == audio_fingerprint
+    }
+}
+
 /// What is stored of a pair. The caller has checked that the user may see both items.
 pub async fn get(db: &Db, ebook_item_id: i64, audio_item_id: i64) -> Result<Option<StoredMap>> {
     let row = sqlx::query_as(

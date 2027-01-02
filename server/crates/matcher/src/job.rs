@@ -180,7 +180,7 @@ pub fn spawn(
             };
             let retries = [
                 db::matching::next_retry_at(&matcher.db).await,
-                db::chapters::next_retry_at(&matcher.db).await,
+                matcher.next_chapter_retry(unix_now()).await,
             ];
             let wait = match retries.into_iter().filter_map(|at| at.ok().flatten()).min() {
                 Some(at) => {

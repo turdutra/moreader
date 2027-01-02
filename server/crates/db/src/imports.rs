@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use domain::import::{Book, Date, ImportRead, ReadState, Source};
+use domain::import::{Book, Date, ImportRead, MAX_READS, ReadState, Source};
 use domain::link::{BookKey, isbn13, lookup_keys};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
@@ -18,6 +18,9 @@ use crate::{Db, Result, users};
 
 /// How long an import can be taken back.
 pub const UNDO_SECS: i64 = 30 * 24 * 60 * 60;
+/// A title that more books than this have is not looked through for its author: a file of 20,000
+/// lines with one title would be compared line by line with itself.
+const MAX_SAME_TITLE: usize = 200;
 
 /// What of the file to take over, besides dates and status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,6 +323,7 @@ impl Index {
                 .keys
                 .iter()
                 .filter_map(|k| self.by_title.get(k))
+                .filter(|books| books.len() <= MAX_SAME_TITLE)
                 .flatten()
                 .copied()
                 .filter(|id| {
@@ -503,7 +507,7 @@ async fn plan<'a>(
         // A read in progress or wanted comes after the finished ones, which it must not hide.
         wanted_reads.sort_by_key(|r| matches!(r.state, ReadState::Want | ReadState::Reading));
         wanted_reads.retain(|read| {
-            let add = !there(held_now, read);
+            let add = held_now.len() < MAX_READS && !there(held_now, read);
             if add {
                 held_now.push(held(read));
             }
@@ -813,8 +817,14 @@ async fn execute(conn: &mut SqliteConnection, mut sql: QueryBuilder<Sqlite>) -> 
 
 /// The user's private folders at the top level, by name in lower case.
 struct Folders {
-    ids: HashMap<String, i64>,
+    ids: HashMap<String, Folder>,
     live: i64,
+}
+
+struct Folder {
+    id: i64,
+    /// The position after its last book, and how many it has: asked once, not for every book.
+    end: Option<(i64, i64)>,
 }
 
 impl Folders {
@@ -836,7 +846,7 @@ impl Folders {
         Ok(Self {
             ids: rows
                 .into_iter()
-                .map(|(id, name)| (name.to_lowercase(), id))
+                .map(|(id, name)| (name.to_lowercase(), Folder { id, end: None }))
                 .collect(),
             live,
         })
@@ -852,9 +862,7 @@ impl Folders {
         now: i64,
     ) -> Result<()> {
         let key = name.to_lowercase();
-        let folder = if let Some(&id) = self.ids.get(&key) {
-            id
-        } else {
+        if !self.ids.contains_key(&key) {
             if self.live >= MAX_PER_USER {
                 return Ok(());
             }
@@ -878,16 +886,34 @@ impl Folders {
                 .bind(now)
                 .execute(&mut *conn)
                 .await?;
-            self.ids.insert(key, id);
+            self.ids.insert(key.clone(), Folder { id, end: None });
             self.live += 1;
-            id
+        }
+        let Some(Folder { id: folder, end }) = self.ids.get_mut(&key) else {
+            return Ok(());
         };
+        let folder = *folder;
+        let (position, books) = match *end {
+            Some(end) => end,
+            None => {
+                sqlx::query_as(
+                    "SELECT COALESCE(MAX(position) + 1, 0),
+                            COUNT(*) FILTER (WHERE deleted_at IS NULL)
+                     FROM collection_works WHERE collection_id = ?",
+                )
+                .bind(folder)
+                .fetch_one(&mut *conn)
+                .await?
+            }
+        };
+        *end = Some((position, books));
         // A full folder takes no more; a work already in it stays as it is.
+        if books >= MAX_WORKS_PER_FOLDER {
+            return Ok(());
+        }
         let added = sqlx::query(
             "INSERT INTO collection_works (collection_id, work_id, position, added_at, updated_at)
-             SELECT ?1, ?2, COALESCE(MAX(position) + 1, 0), ?3, ?3 FROM collection_works
-             WHERE collection_id = ?1
-             HAVING COUNT(*) FILTER (WHERE deleted_at IS NULL) < ?4
+             VALUES (?1, ?2, ?3, ?4, ?4)
              ON CONFLICT (collection_id, work_id)
              DO UPDATE SET deleted_at = NULL, position = excluded.position,
                            added_at = excluded.added_at, updated_at = excluded.updated_at
@@ -895,11 +921,12 @@ impl Folders {
         )
         .bind(folder)
         .bind(work)
+        .bind(position)
         .bind(now)
-        .bind(MAX_WORKS_PER_FOLDER)
         .execute(&mut *conn)
         .await?;
         if added.rows_affected() > 0 {
+            *end = Some((position + 1, books + 1));
             sqlx::query("INSERT OR IGNORE INTO import_shelved VALUES (?, ?, ?, ?)")
                 .bind(import)
                 .bind(folder)
@@ -1233,6 +1260,51 @@ async fn move_rows(
 mod tests {
     use super::*;
 
+    /// A shelf keeps the order of the file, behind what is on it already, and takes no book twice.
+    #[tokio::test]
+    async fn a_shelf_is_filled_in_order() {
+        let db = Db::open_in_memory().await.unwrap();
+        for sql in [
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'a', 'x', 'user')",
+            "INSERT INTO works (id, title) VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')",
+            "INSERT INTO collections (id, user_id, name) VALUES (5, 1, 'Sea')",
+            "INSERT INTO collection_works (collection_id, work_id, position, deleted_at)
+             VALUES (5, 1, 7, NULL), (5, 2, 9, 1)",
+            "INSERT INTO imports (id, user_id, source, created_at) VALUES (1, 1, 'goodreads', 1)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let mut tx = db.pool().begin().await.unwrap();
+        let mut folders = Folders::load(&mut tx, 1).await.unwrap();
+        for (shelf, work) in [("sea", 3), ("sea", 1), ("SEA", 2), ("sea", 3), ("new", 4)] {
+            folders.put(&mut tx, 1, 1, shelf, work, 50).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT c.name, w.work_id, w.position FROM collection_works w
+             JOIN collections c ON c.id = w.collection_id
+             WHERE w.deleted_at IS NULL ORDER BY c.name, w.position",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        let on = |shelf: &str, work, position| (shelf.to_owned(), work, position);
+        assert_eq!(
+            rows,
+            [
+                on("Sea", 1, 7),
+                on("Sea", 3, 10),
+                on("Sea", 2, 11),
+                on("new", 4, 0)
+            ]
+        );
+        let imported: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM import_shelved")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(imported, 3);
+    }
+
     /// After a scan that brought none of the imported books, which is nearly every scan, nobody had
     /// to wait for the comparison.
     #[tokio::test]
@@ -1252,5 +1324,102 @@ mod tests {
         let writing = db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
         assert_eq!(join_arrived(&db, 10).await.unwrap(), 0);
         writing.commit().await.unwrap();
+    }
+
+    async fn with_user() -> (Db, Access) {
+        let db = Db::open_in_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'a', 'x', 'user')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        (db, Access::unrestricted(1))
+    }
+
+    fn books(csv: &str) -> Vec<Book> {
+        let (_, rows) = domain::import::parse(csv.as_bytes()).unwrap();
+        rows.into_iter()
+            .filter_map(|row| match row {
+                domain::import::Row::Book(book) => Some(*book),
+                domain::import::Row::Unreadable { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The plan is made while nobody else can write: a file in which every line is compared with
+    /// every other one stopped the server for minutes.
+    #[tokio::test]
+    async fn a_file_made_to_be_slow_is_not() {
+        let (db, access) = with_user().await;
+        let started = std::time::Instant::now();
+
+        let mut one_title = "Title,Author,Exclusive Shelf,Book Id\n".to_owned();
+        for i in 0..10_000 {
+            one_title.push_str(&format!("Poems,Author Number{i},read,{i}\n"));
+        }
+        let plan = preview(&db, &access, &books(&one_title), Options::default())
+            .await
+            .unwrap();
+        assert_eq!(plan.books, 10_000);
+
+        let mut one_book = "Title,Authors,Read Status,Dates Read\n".to_owned();
+        for year in 1500..1900 {
+            let days: Vec<String> = (0..MAX_READS)
+                .map(|d| format!("{year}/{:02}/{:02}", d / 28 + 1, d % 28 + 1))
+                .collect();
+            one_book.push_str(&format!("Dune,Frank Herbert,read,\"{}\"\n", days.join(",")));
+        }
+        let plan = preview(&db, &access, &books(&one_book), Options::default())
+            .await
+            .unwrap();
+        assert_eq!((plan.books, plan.reads), (1, count(MAX_READS)));
+
+        let taken = started.elapsed();
+        assert!(taken < std::time::Duration::from_secs(30), "{taken:?}");
+    }
+
+    #[tokio::test]
+    async fn shelved_books_come_after_those_in_the_folder() {
+        let (db, access) = with_user().await;
+        for sql in [
+            "INSERT INTO libraries (id, name, root) VALUES (1, 'l', '/l')",
+            "INSERT INTO works (id, title, title_key, sort_title)
+             VALUES (1, 'One', 'one', 'one'), (2, 'Two', 'two', 'two'),
+                    (3, 'Three', 'three', 'three'), (4, 'Four', 'four', 'four')",
+            "INSERT INTO authors (id, name, name_key) VALUES (1, 'Ann Author', 'ann author')",
+            "INSERT INTO work_authors (work_id, author_id, role, position)
+             SELECT id, 1, 'author', 0 FROM works",
+            "INSERT INTO collections (id, user_id, depth, name, kind, ordered, visibility, position,
+                                      created_at, updated_at)
+             VALUES (7, 1, 1, 'Shelf', 'folder', 0, 'private', 0, 1, 1)",
+            // The second was taken out.
+            "INSERT INTO collection_works (collection_id, work_id, position, deleted_at)
+             VALUES (7, 1, 4, NULL), (7, 2, 5, 9)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let csv = "Title,Author,Exclusive Shelf,Bookshelves,Book Id\n\
+                   One,Ann Author,read,shelf,1\nThree,Ann Author,read,shelf,2\n\
+                   Two,Ann Author,read,shelf,3\nFour,Ann Author,read,shelf,4\n";
+        let (_, plan) = run(
+            &db,
+            &access,
+            Source::Goodreads,
+            &books(csv),
+            Options::default(),
+            100,
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan.shelved, 3);
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT work_id, position FROM collection_works
+             WHERE collection_id = 7 AND deleted_at IS NULL ORDER BY position",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(rows, [(1, 4), (3, 6), (2, 7), (4, 8)]);
     }
 }
