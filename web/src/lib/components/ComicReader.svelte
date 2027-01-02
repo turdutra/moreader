@@ -90,6 +90,8 @@
 		type PageLook
 	} from '../reader/pageView';
 	import { actionForTap } from '../reader/pageActions';
+	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
+	import { createReadingTimer } from '../reading/timer';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
 	import ComicThumbs from './ComicThumbs.svelte';
@@ -223,6 +225,32 @@
 	);
 	/** What the page's image is shown as (new image element): the spread, and the half of a page. */
 	const screenKey = $derived(`${shown.join('-')}:${shownHalf ?? ''}`);
+
+	// --- time spent reading and time left (ADR 0039) ---
+	const timer = createReadingTimer(
+		untrack(() => itemId),
+		'comic',
+		() => (paces += 1)
+	);
+	const withTimeLeft = showTimeLeft(browserStorage());
+	let paces = $state(0);
+	/** The page being left was turned, not jumped from. */
+	let turning = false;
+	const left = $derived.by(() => {
+		void paces;
+		if (!withTimeLeft || phase !== 'ready') return null;
+		return timeLeft(pace(browserStorage(), 'comic'), null, count - shownPage);
+	});
+	$effect(() => {
+		const id = shown.join('-');
+		const across = shown.length;
+		// Also between the halves of a split page, so that `turning` is used up by the turn it was for.
+		void screenKey;
+		void visiting(itemId);
+		if (phase !== 'ready') return;
+		untrack(() => timer.page({ id, words: null, pages: across }, turning));
+		turning = false;
+	});
 
 	// --- clippings (ADR 0023) ---
 	/** The page (0-based) whose region is being chosen. */
@@ -532,6 +560,7 @@
 		if (step.edge === 'end') ended = true;
 		else if (step.edge === null) {
 			// A page turn: the user reads on from here.
+			turning = true;
 			endVisit(itemId);
 			pos = spreads[step.index][0];
 			half = halfOf(spreads, step.index) === 1 ? 1 : 0;
@@ -768,6 +797,7 @@
 			current = false;
 			motion.removeEventListener('change', onMotion);
 			saver?.dispose();
+			timer.dispose();
 			endVisit(itemId);
 			preloaded.clear();
 		};
@@ -881,7 +911,10 @@
 				{pages}
 				startIndex={pos}
 				onpage={onWebtoonPage}
-				onturn={() => endVisit(itemId)}
+				onturn={() => {
+					turning = true;
+					endVisit(itemId);
+				}}
 				onhold={hold}
 				{region}
 				onuser={() => (tracking = true)}
@@ -1264,6 +1297,7 @@
 		/>
 		{@render stepButton(rtl ? 'prev' : 'next')}
 		<span class="pct" aria-hidden="true">{percentText}</span>
+		{#if left}<span class="time-left" data-testid="time-left">{left}</span>{/if}
 	</footer>
 
 	<span class="visually-hidden" role="status" aria-live="polite">{where}</span>
@@ -1678,6 +1712,17 @@
 		padding: 0.2rem 0.7rem;
 		font-size: 1.2rem;
 		line-height: 1.2;
+	}
+
+	.bar.bottom {
+		flex-wrap: wrap;
+	}
+
+	.time-left {
+		flex-basis: 100%;
+		text-align: center;
+		font-size: 0.75rem;
+		opacity: 0.8;
 	}
 
 	.pct {

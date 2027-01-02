@@ -8,6 +8,7 @@ export type ReadInfo = components['schemas']['ReadInfo'];
 export type ReadStatus = components['schemas']['ReadStatus'];
 export type ReadFormat = components['schemas']['ReadFormat'];
 export type StatsInfo = components['schemas']['StatsInfo'];
+export type ActivityInfo = components['schemas']['ActivityInfo'];
 export type ScopeInfo = components['schemas']['ScopeInfo'];
 export type CreateReadRequest = components['schemas']['CreateReadRequest'];
 export type UpdateReadRequest = components['schemas']['UpdateReadRequest'];
@@ -64,4 +65,12 @@ export async function deleteRead(id: number, client: Api = api): Promise<void> {
 export function getStats(year?: number, client: Api = api): Promise<StatsInfo> {
 	const tz_offset_minutes = tzOffsetMinutes(year === undefined ? new Date() : new Date(year, 0, 1));
 	return call(client.GET('/api/v1/me/stats', { params: { query: { year, tz_offset_minutes } } }));
+}
+
+/** The days read and listened in a year, and the streaks (ADR 0039). */
+export function getActivity(year: number, client: Api = api): Promise<ActivityInfo> {
+	const tz_offset_minutes = tzOffsetMinutes(new Date(year, 0, 1));
+	return call(
+		client.GET('/api/v1/me/activity', { params: { query: { year, tz_offset_minutes } } })
+	);
 }

@@ -3,6 +3,7 @@ package app.moreader.ui.journal
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.moreader.data.api.ActivityInfoDto
 import app.moreader.data.api.JournalSummaryDto
 import app.moreader.data.api.StatsInfoDto
 import app.moreader.data.journal.ClippingGroup
@@ -69,6 +70,7 @@ data class JournalState(
     val year: Int,
     val summary: JournalSummaryDto? = null,
     val stats: StatsInfoDto? = null,
+    val activity: ActivityInfoDto? = null,
 )
 
 /** The Journal tab, and the journal opened at one entry from a book page or the "saved" message. */
@@ -98,8 +100,8 @@ class JournalViewModel(
             repository.observe(),
             year,
             year.flatMapLatest(repository::observeSummary),
-            year.flatMapLatest(repository::observeStats),
-        ) { ui, data, year, summary, stats -> JournalState(ui, data, year, summary, stats) }
+            year.flatMapLatest { combine(repository.observeStats(it), repository.observeActivity(it), ::Pair) },
+        ) { ui, data, year, summary, charts -> JournalState(ui, data, year, summary, charts.first, charts.second) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), JournalState(year = today().year))
 
     private val _export = MutableStateFlow<ExportState>(ExportState.Idle)
@@ -132,6 +134,7 @@ class JournalViewModel(
         refreshedYear = year
         repository.refreshSummary(year)
         repository.refreshStats(year)
+        repository.refreshActivity(year)
     }
 
     fun setFilter(filter: JournalFilter) {

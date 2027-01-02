@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ItemKind
+import app.moreader.data.reading.ReadingTimer
+import app.moreader.data.reading.TrackedPage
 import app.moreader.data.repo.ArrivingBook
 import app.moreader.data.repo.BookChangedException
 import app.moreader.data.repo.BookRepository
@@ -18,23 +20,30 @@ import app.moreader.data.repo.toLoadError
 import app.moreader.feature.reader.BookFormat
 import app.moreader.feature.reader.NewerPosition
 import app.moreader.feature.reader.ProgressSaver
+import app.moreader.feature.reader.ReaderPage
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.isFor
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.feature.reader.readium.EpubAhead
+import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.marks.mark
 import app.moreader.marks.timed
+import app.moreader.ui.common.TimeLeft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -83,7 +92,14 @@ class ReaderViewModel(
      */
     private val visit: (suspend () -> BookPosition?)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Times what is read (ADR 0039); null where nothing is counted. */
+    private val reading: ReadingTimer? = null,
+    /** Read aloud counts as reading while it speaks. */
+    aloud: Flow<ReadAloudState>? = null,
 ) : ViewModel() {
+    private val page = MutableStateFlow<ReaderPage?>(null)
+    private var speaking = false
+
     private var visiting = false
     private var visited = false
 
@@ -126,8 +142,47 @@ class ReaderViewModel(
     private val saver =
         ProgressSaver<BookPosition>(saves, delayMs = saveDelayMs) { position -> taken(position, repository.keep(itemId, position)) }
 
+    /** What is left to read, once the pace of enough pages is known and unless switched off. */
+    val timeLeft: StateFlow<TimeLeft?> =
+        combine(page, reading?.perPage ?: flowOf(null), prefs) { shown, perPage, prefs ->
+            if (shown == null || perPage == null || !prefs.showTimeLeft) {
+                null
+            } else {
+                TimeLeft(shown.chapterLeft?.times(perPage), shown.bookLeft?.times(perPage))
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     init {
         open()
+        if (reading != null && aloud != null) {
+            viewModelScope.launch {
+                combine(load, aloud) { loaded, state ->
+                    loaded is ReaderLoad.Ready && state.bookKey == loaded.book.file.path && state.speech.playing
+                }.distinctUntilChanged().collect {
+                    speaking = it
+                    reading.speaking(viewModelScope, it)
+                }
+            }
+        }
+    }
+
+    /** A screen of the book is shown: it is timed, unless it is a visit to a clipping. */
+    fun onPage(shown: ReaderPage) {
+        page.value = shown
+        val timer = reading ?: return
+        if (visiting && clock() >= turningUntil) {
+            timer.leave()
+        } else {
+            timer.page(viewModelScope, TrackedPage(shown.key, shown.words, window = shown.window), shown.turned || speaking)
+        }
+    }
+
+    fun readingHidden() {
+        reading?.hide()
+    }
+
+    fun readingShown() {
+        reading?.show(viewModelScope)
     }
 
     fun retry() {
@@ -343,6 +398,7 @@ class ReaderViewModel(
     }
 
     override fun onCleared() {
+        reading?.leave()
         leaveArriving()
         (load.value as? ReaderLoad.Ready)?.let { onLeave(it.book.file.path) }
     }

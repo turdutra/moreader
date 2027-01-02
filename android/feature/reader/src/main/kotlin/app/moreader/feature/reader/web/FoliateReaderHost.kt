@@ -26,6 +26,7 @@ import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderError
 import app.moreader.feature.reader.ReaderPalette
 import app.moreader.feature.reader.ReaderSession
+import app.moreader.feature.reader.Screen
 import app.moreader.feature.reader.foliateHint
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.marks.ReaderMark
@@ -154,6 +155,11 @@ internal fun FoliateReaderHost(
                                         cfi = event.cfi,
                                     )
                                 session.position = position
+                                val screen =
+                                    event.sectionStart?.let { from ->
+                                        event.sectionEnd?.let { Screen.of(from, it, event.progression, event.screenSize) }
+                                    }
+                                session.showed(event.cfi ?: event.totalProgression.toString(), event.words, screen, event.scrolled)
                                 // The first position is where the book opened: nothing was read yet.
                                 if (first[0] == null) {
                                     first[0] = position

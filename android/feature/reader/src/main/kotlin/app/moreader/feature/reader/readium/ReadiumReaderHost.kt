@@ -37,8 +37,10 @@ import app.moreader.feature.reader.R
 import app.moreader.feature.reader.ReaderCommands
 import app.moreader.feature.reader.ReaderError
 import app.moreader.feature.reader.ReaderSession
+import app.moreader.feature.reader.Screen
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.prefs.ReaderPrefs
+import app.moreader.feature.reader.prefs.ReadingFlow
 import app.moreader.feature.reader.tapAction
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.guardWebViews
@@ -66,8 +68,11 @@ import org.readium.r2.shared.DelicateReadiumApi
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.indexOfFirstWithHref
 import org.readium.r2.shared.publication.services.locateProgression
+import org.readium.r2.shared.publication.services.positionsByReadingOrder
 import org.readium.r2.shared.util.AbsoluteUrl
+import kotlin.math.roundToInt
 
 internal tailrec fun Context.findFragmentActivity(): FragmentActivity? =
     when (this) {
@@ -290,6 +295,9 @@ private fun epubMount(
             }
             session.language = book.publication.metadata.languages
                 .firstOrNull()
+            fragment.viewLifecycleOwner.lifecycleScope.launch {
+                timeScreens(navigator, book, session) { prefs().flow == ReadingFlow.Scrolled }
+            }
             submit(prefs(), systemDark())
         }
 
@@ -360,6 +368,9 @@ private fun pdfMount(
             onPosition: (BookPosition) -> Unit,
         ) {
             wire(navigator, navigator, book, session, scope, fragment, onPosition)
+            fragment.viewLifecycleOwner.lifecycleScope.launch {
+                navigator.currentLocator.collect { session.showedPage(it.locations.position ?: 1, book.positionCount) }
+            }
             submit(prefs(), systemDark())
         }
 
@@ -371,6 +382,48 @@ private fun pdfMount(
         }
     }
 }
+
+/**
+ * Tells the session about each screen of an EPUB: the words on it are the chapter's times the screen's share of the
+ * chapter (Readium does not give the text shown), which the page itself says.
+ */
+private suspend fun timeScreens(
+    navigator: EpubNavigatorFragment,
+    book: ReadiumBook,
+    session: ReaderSession,
+    scrolled: () -> Boolean,
+) {
+    // Where each chapter starts, as a part of the book, and the end.
+    val starts =
+        book.publication
+            .positionsByReadingOrder()
+            .map { it.firstOrNull()?.locations?.totalProgression }
+    navigator.currentLocator.collectLatest { locator ->
+        // The page is not laid out at once after a turn.
+        delay(TURN_SETTLES_MS)
+        val scroll = scrolled()
+        val answer =
+            navigator.evaluateJavascript(if (scroll) SCROLLED_SCREEN else PAGED_SCREEN)?.trim('"')?.split(' ')
+        val share = answer?.getOrNull(0)?.toDoubleOrNull()
+        val chapterWords = answer?.getOrNull(1)?.toDoubleOrNull()
+        val index = book.publication.readingOrder.indexOfFirstWithHref(locator.href)
+        val start = index?.let(starts::getOrNull)
+        val screen =
+            start?.let { from ->
+                val end = starts.drop(index + 1).firstNotNullOfOrNull { it } ?: 1.0
+                Screen.of(from, end, locator.locations.progression, share)
+            }
+        val words = if (share != null && chapterWords != null) (chapterWords * share).roundToInt() else null
+        val key = "${locator.href}:${((locator.locations.progression ?: 0.0) * 10_000).roundToInt()}"
+        session.showed(key, words, screen, scroll)
+    }
+}
+
+private const val WORDS = "((document.body&&document.body.textContent)||'').split(/\\s+/).filter(Boolean).length"
+private const val PAGED_SCREEN =
+    "Math.min(1,window.innerWidth/document.scrollingElement.scrollWidth)+' '+$WORDS"
+private const val SCROLLED_SCREEN =
+    "Math.min(1,window.innerHeight/document.scrollingElement.scrollHeight)+' '+$WORDS"
 
 /** Connects a Readium navigator to the session: progress, taps, table of contents and commands. */
 private fun <N> wire(

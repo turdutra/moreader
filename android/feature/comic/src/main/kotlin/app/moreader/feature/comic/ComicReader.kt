@@ -369,6 +369,11 @@ private fun ReaderBody(
                     isInSecondHalf(PageBox(region.x, region.y, region.width, region.height), PageBox.WHOLE, rtl)
             if (second) at + 1 else at
         }
+    val reading by rememberUpdatedState(LocalComicReading.current)
+    LaunchedEffect(current, spreads, webtoon) {
+        val onScreen = if (webtoon) null else spreads.getOrNull(spreadIndexOf(spreads, current))
+        reading.onScreen((onScreen?.first() ?: current) + 1, (onScreen?.last() ?: current) + 1, count)
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 

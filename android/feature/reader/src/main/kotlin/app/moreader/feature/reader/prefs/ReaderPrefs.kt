@@ -57,6 +57,8 @@ data class ReaderPrefs(
     /** Keep the book's own styles (fonts, spacing). Off lets line height and the font apply fully. */
     val publisherStyles: Boolean = true,
     val keepScreenOn: Boolean = false,
+    /** "12 min left", from this phone's reading pace (ADR 0039). One switch for all readers. */
+    val showTimeLeft: Boolean = true,
 ) {
     /** The values clamped to what the readers support, snapped to the steps of the sliders. */
     fun normalized(): ReaderPrefs =
