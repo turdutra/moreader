@@ -120,6 +120,28 @@ Decided while building it:
   regular scan stays: a watch does not see what other machines write to a network share. When the system has no watches left, or the
   folder is not local, the log says so once. `MOREADER_WATCH=0` turns it off. ADR 0016 left this out; the regular scan is now the safety net, not the only way.
 
+**Decided while building slice 5** (2027-01-01):
+- The duration gain is 0.1 and needs title and author similarity of at least 0.8 each. At equal score the fitting edition is ranked
+  first. An exact ASIN or ISBN match is applied whatever its length: the files name that record. A candidate that is too far off may
+  still let another record of the same book (same title and author) behind it be applied. Our length is the sum of the item's files;
+  none is used when one is unknown or two audio items of the work differ by more than 1%.
+- "A name" is anything but a track number, `Track 2`, the file's name, or, for a single chapter, the book's title. Fetched chapters are
+  kept beside those of the files (`chapters.source`), which are never deleted by the fetch. They go, in the same transaction, when the
+  book's ASIN changes or is cleared, or it is marked "no match" (database triggers). Identifying it as a record without an ASIN keeps the
+  book's ASIN, as everywhere else, and so the chapters.
+- One request for each item, ASIN and length, in the matching job; a failed one waits as a failed match does (5 min doubling, up to a
+  day) for as long as it takes. A list of one chapter is not used. Chapters that start after the item ends are dropped.
+- Downloads: the app reads the chapter list again when it writes a download's manifest, and the route has no cache headers, so a later
+  download has the new list. One that is on the phone already keeps the list it was saved with.
+- Watching uses the `inotify` crate (ISC) and a small tree of its own, not `notify`: `notify` 9 keeps each folder's path three
+  times, and 21,000 folders cost 27 MB (measured), on a server that is about 31 MB idle.
+- Watching: one watch per library, libraries and folders looked at every 30 s (added, removed, gone, another file
+  system mounted at or under them), a failed watch tried again every 10 min. A change counts when the database does not know it already,
+  which is how the server's own deletes and restores, a `chmod`, and temporary files ask for no scan. A scan that skips files still
+  being written is repeated after 65 s, up to 30 times in a row.
+- Not seen or not tried: what other machines write to a network share mounted on the server; a hung network mount stalls the watching
+  (not the server) until it answers; ZFS, SMB and the NAS were not tried.
+
 ### 6. Import from Goodreads and StoryGraph
 - In the Journal's menu: choose the CSV file they export, see what was understood (how many books, found in the library, not in it, lines that
   cannot be read), then import. Dates, stars, reviews, status, and shelves (each can be left out).

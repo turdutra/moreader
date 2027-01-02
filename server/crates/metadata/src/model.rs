@@ -20,6 +20,9 @@ pub struct Query {
     /// Only used by [`crate::score`] (an exact match gives 1.0). Lookups take the id directly.
     pub isbn: Option<String>,
     pub asin: Option<String>,
+    /// The length of the whole audiobook we have, when it is known. Only used by
+    /// [`crate::score`].
+    pub duration_secs: Option<u32>,
 }
 
 impl Query {
@@ -123,6 +126,14 @@ pub struct SimilarList {
     pub ids: Vec<i64>,
     /// The books it could describe, in the same order.
     pub books: Vec<SimilarBook>,
+}
+
+/// The chapters of one audiobook edition (Audnexus).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChapterList {
+    /// The length of the edition they belong to.
+    pub runtime_ms: Option<u64>,
+    pub chapters: Vec<Chapter>,
 }
 
 /// A chapter of an audiobook (Audnexus).

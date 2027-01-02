@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::http::{Http, Redirects, per_second, str_of, year_of};
 use crate::isbn::both_forms;
 use crate::lang::normalize_language;
-use crate::model::{Candidate, Chapter, Query};
+use crate::model::{Candidate, Chapter, ChapterList, Query};
 use crate::provider::MetadataProvider;
 use crate::text::strip_html;
 
@@ -60,8 +60,7 @@ impl Audnexus {
         self.http.json(req, what).await
     }
 
-    /// The chapter list of an audiobook. `Ok(None)`: unknown ASIN.
-    pub async fn chapters(&self, asin: &str) -> Result<Option<Vec<Chapter>>> {
+    async fn chapter_list(&self, asin: &str) -> Result<Option<ChapterList>> {
         let asin = check_asin(asin)?;
         let v = match self.get(&format!("/books/{asin}/chapters"), asin).await {
             Ok(v) => v,
@@ -72,8 +71,10 @@ impl Audnexus {
             provider: NAME,
             message: "no chapters array".into(),
         })?;
-        Ok(Some(
-            list.iter()
+        Ok(Some(ChapterList {
+            runtime_ms: v["runtimeLengthMs"].as_u64(),
+            chapters: list
+                .iter()
                 .filter_map(|c| {
                     Some(Chapter {
                         title: str_of(&c["title"])?,
@@ -82,7 +83,7 @@ impl Audnexus {
                     })
                 })
                 .collect(),
-        ))
+        }))
     }
 }
 
@@ -170,6 +171,10 @@ impl MetadataProvider for Audnexus {
             provider: NAME,
             operation: "ISBN lookup",
         })
+    }
+
+    async fn chapters(&self, asin: &str) -> Result<Option<ChapterList>> {
+        self.chapter_list(asin).await
     }
 
     async fn lookup_asin(&self, asin: &str) -> Result<Option<Candidate>> {
