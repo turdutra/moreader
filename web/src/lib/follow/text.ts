@@ -156,7 +156,7 @@ export interface Span {
 }
 
 /** How far from the server's offset the words are looked for. */
-const SEARCH = 4000;
+export const SEARCH = 4000;
 /** Words this short are everywhere: only near the offset. */
 const SHORT = 12;
 const SHORT_SEARCH = 200;

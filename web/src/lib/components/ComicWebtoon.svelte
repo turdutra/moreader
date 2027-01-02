@@ -77,18 +77,20 @@
 		})
 	);
 
-	function items(): HTMLElement[] {
-		return scroller ? Array.from(scroller.querySelectorAll<HTMLElement>('li[data-page]')) : [];
-	}
+	let strip: HTMLElement | undefined = $state();
+	const pageAt = (index: number) => strip?.children[index] as HTMLElement | undefined;
 
 	function report() {
 		frame = 0;
 		if (!scroller) return;
 		if (restoring) return onpage(start); // still settling on the opened page
-		const list = items();
-		const tops = list.map((li) => li.offsetTop);
-		const heights = list.map((li) => li.offsetHeight);
-		const index = visiblePage(tops, heights, scroller.scrollTop, scroller.clientHeight);
+		const index = visiblePage(
+			strip?.children.length ?? 0,
+			(i) => pageAt(i)?.offsetTop ?? 0,
+			(i) => pageAt(i)?.offsetHeight ?? 0,
+			scroller.scrollTop,
+			scroller.clientHeight
+		);
 		if (index !== inView && Date.now() - scrolledAt < SCROLL_MS) onturn?.();
 		inView = index;
 		onpage(index);
@@ -125,7 +127,7 @@
 	}
 
 	function jump(index: number, smooth = false) {
-		const li = items()[Math.min(Math.max(0, index), pages.length - 1)];
+		const li = pageAt(Math.min(Math.max(0, index), pages.length - 1));
 		if (!li || !scroller) return;
 		scroller.scrollTo({
 			top: li.offsetTop,
@@ -197,7 +199,7 @@
 	data-testid="comic-webtoon"
 >
 	{#key retryTick}
-		<ol class="strip">
+		<ol class="strip" bind:this={strip}>
 			{#each pages as page, i (page.index)}
 				<li
 					data-page={i}

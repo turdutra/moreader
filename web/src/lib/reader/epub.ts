@@ -259,6 +259,8 @@ export function createEpubEngine(): EpubEngine {
 	let searchRun = 0;
 	/** The sentence of the voice, drawn again when its chapter is laid out anew. */
 	let voiced: { index: number; sentence: SentenceRef } | null = null;
+	/** The offsets of a page, found once: the range of a page is made anew with each relocation. */
+	const pageSpans = new WeakMap<Range, Span>();
 	let textTap: (offset: number) => boolean = () => false;
 	const texts = new WeakMap<Document, ChapterText<Node>>();
 
@@ -897,6 +899,8 @@ export function createEpubEngine(): EpubEngine {
 			if (settings.flow === 'paginated' && !still) r.setAttribute('animated', '');
 			else r.removeAttribute('animated');
 			r.setStyles?.(epubCss(settings, systemDark, faces));
+			// In the accent of the theme.
+			if (voiced) drawVoice();
 		},
 
 		onRelocate(listener) {
@@ -1072,10 +1076,15 @@ export function createEpubEngine(): EpubEngine {
 			const content = shown();
 			const visible = view?.lastLocation?.range;
 			if (!content || !visible || visible.startContainer.ownerDocument !== content.doc) return null;
-			return {
-				from: offsetOfPosition(content.doc, visible.startContainer, visible.startOffset),
-				to: offsetOfPosition(content.doc, visible.endContainer, visible.endOffset)
-			};
+			let span = pageSpans.get(visible);
+			if (!span) {
+				span = {
+					from: offsetOfPosition(content.doc, visible.startContainer, visible.startOffset),
+					to: offsetOfPosition(content.doc, visible.endContainer, visible.endOffset)
+				};
+				pageSpans.set(visible, span);
+			}
+			return span;
 		},
 
 		markSentence(sentence) {

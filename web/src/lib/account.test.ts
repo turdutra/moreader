@@ -19,7 +19,8 @@ import {
 	loadAccountSettings,
 	needsSetup,
 	resetAccountSettings,
-	restoreSetupOriginals
+	restoreSetupOriginals,
+	settingsAhead
 } from './account.svelte';
 import { loadTargetLanguage, safeStorage } from './dictionary/language';
 import { languageChoice, locale, setLanguage } from './i18n/index.svelte';
@@ -199,6 +200,45 @@ describe('account settings', () => {
 		keepSetupOriginals();
 		forgetSetupOriginals();
 		restoreSetupOriginals();
+		expect(theme.preference).toBe('dark');
+	});
+});
+
+describe('the settings before the user is known', () => {
+	it('are asked for only where somebody was signed in, and not asked for again', async () => {
+		server.get.mockResolvedValue(settings({ ui_language: 'pt-BR' }));
+		expect(await settingsAhead()).toBeNull();
+		expect(server.get).not.toHaveBeenCalled();
+
+		await loadAccountSettings(1);
+		expect(server.get).toHaveBeenCalledTimes(1);
+		await loadAccountSettings(1, settingsAhead());
+		expect(server.get).toHaveBeenCalledTimes(2);
+		expect(locale()).toBe('pt-BR');
+
+		// Signed out: the next one starts without.
+		resetAccountSettings();
+		expect(await settingsAhead()).toBeNull();
+	});
+
+	it('are asked for again when they did not come', async () => {
+		server.get.mockResolvedValueOnce(settings());
+		await loadAccountSettings(1);
+		server.get.mockRejectedValueOnce(new ApiError(0, 'network', 'away'));
+		server.get.mockResolvedValueOnce(settings({ appearance: 'dark' }));
+		await loadAccountSettings(1, settingsAhead());
+		expect(theme.preference).toBe('dark');
+	});
+
+	it('are not believed when a change is still to be sent', async () => {
+		server.get.mockResolvedValue(settings({ appearance: 'light' }));
+		await loadAccountSettings(1);
+		server.update.mockRejectedValueOnce(new ApiError(0, 'network', 'away'));
+		await chooseAppearance('dark');
+		const ahead = settingsAhead(); // still says light
+		server.update.mockResolvedValue(settings({ appearance: 'dark' }));
+		server.get.mockResolvedValue(settings({ appearance: 'dark' }));
+		await loadAccountSettings(1, ahead);
 		expect(theme.preference).toBe('dark');
 	});
 });

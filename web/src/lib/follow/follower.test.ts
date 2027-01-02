@@ -17,7 +17,7 @@ const chapters = [
 ];
 const PAGE = 150;
 
-function book() {
+function book(first = chapters[0]) {
 	const state = {
 		chapter: 0,
 		page: 0,
@@ -25,6 +25,9 @@ function book() {
 		turns: [] as number[],
 		loaded: [] as number[],
 		missing: new Set<number>(),
+		/** How often a sentence was marked, and looked for. */
+		marks: 0,
+		located: 0,
 		fail: false
 	};
 	const view = {
@@ -35,14 +38,17 @@ function book() {
 		},
 		page: (): Span => ({ from: state.page * PAGE, to: (state.page + 1) * PAGE }),
 		mark: (sentence: { offset: number; length: number } | null) => {
+			state.marks += 1;
 			const span = sentence && view.locate(sentence);
 			state.marked = span ? span.from : null;
 			return span;
 		},
-		locate: (sentence: { offset: number; length: number }): Span | null =>
-			state.missing.has(sentence.offset)
+		locate: (sentence: { offset: number; length: number }): Span | null => {
+			state.located += 1;
+			return state.missing.has(sentence.offset)
 				? null
-				: { from: sentence.offset, to: sentence.offset + sentence.length },
+				: { from: sentence.offset, to: sentence.offset + sentence.length };
+		},
 		reveal: async (offset: number) => {
 			state.page = Math.floor(offset / PAGE);
 			state.turns.push(state.page);
@@ -56,7 +62,7 @@ function book() {
 		load: async (chapter) => {
 			state.loaded.push(chapter);
 			if (state.fail) throw new Error('away');
-			return chapters[chapter];
+			return chapter === 0 ? first : chapters[chapter];
 		},
 		now: () => now
 	});
@@ -163,6 +169,44 @@ describe('following', () => {
 		await follower.update(12);
 		expect(follower.sentenceIn(0, 120)?.start).toBe(20);
 		expect(follower.sentenceIn(0, 320)).toBeNull();
+	});
+
+	it('marks a sentence once, however often the audio says where it is', async () => {
+		const { state, follower } = book();
+		for (let t = 10; t < 20; t += 0.25) await follower.update(t);
+		expect(state.marks).toBe(1);
+		await follower.update(20);
+		expect(state.marks).toBe(2);
+		// One whose words are not in the file is not looked for again and again either.
+		state.missing.add(200);
+		for (let t = 30; t < 40; t += 0.25) await follower.update(t);
+		expect(state.marks).toBe(3);
+	});
+
+	it('marks it again when its chapter is back on screen', async () => {
+		const { state, follower } = book();
+		await follower.update(12);
+		follower.letGo();
+		state.chapter = 1;
+		await follower.update(13);
+		expect(follower.spoken?.span).toBeNull();
+		state.chapter = 0;
+		await follower.update(14);
+		expect(state.marks).toBe(2);
+		expect(follower.spoken?.span).toEqual({ from: 0, to: 100 });
+	});
+
+	it('looks only at the sentences near a tap', async () => {
+		const list = Array.from({ length: 1000 }, (_, i) => s(i, i + 1, i * 100));
+		const { state, follower } = book(list);
+		await follower.update(12);
+		state.located = 0;
+		expect(follower.sentenceIn(0, 50_020)?.start).toBe(500);
+		expect(state.located).toBe(1);
+		// On no sentence: those whose words could be there, 4,000 characters to each side.
+		state.missing = new Set(list.map((one) => one.offset));
+		expect(follower.sentenceIn(0, 50_020)).toBeNull();
+		expect(state.located).toBeLessThan(100);
 	});
 
 	it('does not look anywhere before the audio said where it is', async () => {

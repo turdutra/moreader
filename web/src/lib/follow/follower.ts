@@ -1,6 +1,6 @@
 // Following the voice (ADR 0040, level 2): which sentence is spoken at a moment of the audio, when
 // the page turns, and letting go and returning. Pure: the book is behind `FollowView`.
-import type { SentenceRef, Span } from './text';
+import { SEARCH, type SentenceRef, type Span } from './text';
 
 export interface TimedSentence extends SentenceRef {
 	/** Seconds on the whole audiobook. */
@@ -89,6 +89,11 @@ export class Follower {
 	private running: Promise<void> | null = null;
 	private again = false;
 	private stopped = false;
+	/**
+	 * The sentence that is marked in the chapter on screen, and where it is (null: looked for and not
+	 * found). The audio says where it is several times a second, and marking it is work.
+	 */
+	private marked: { sentence: TimedSentence; span: Span | null } | null = null;
 	/** The turn last asked for: never asked twice, so an odd layout cannot loop. */
 	private asked = '';
 
@@ -135,7 +140,7 @@ export class Follower {
 
 	stop(): void {
 		this.stopped = true;
-		this.options.view.mark(null);
+		this.unmark();
 		this.spoken = null;
 	}
 
@@ -143,7 +148,10 @@ export class Follower {
 	sentenceIn(chapter: number, offset: number): TimedSentence | null {
 		const list = this.cache.get(chapter);
 		if (!Array.isArray(list)) return null;
-		const found = list.find((s) => {
+		// Only those whose words may be there are looked for, the likeliest first.
+		const away = (s: TimedSentence) => Math.max(s.offset - offset, offset - s.offset - s.length, 0);
+		const near = list.filter((s) => away(s) <= SEARCH).sort((a, b) => away(a) - away(b));
+		const found = near.find((s) => {
 			const span = this.options.view.locate(s);
 			return span !== null && offset >= span.from && offset < span.to;
 		});
@@ -232,11 +240,15 @@ export class Follower {
 			if (this.stopped) return;
 		}
 		if (!sentence || silent) {
-			view.mark(null);
+			if (this.marked) this.unmark();
 			this.setSpoken(null);
 			return;
 		}
-		const span = view.chapter() === chapter ? view.mark(sentence) : null;
+		if (view.chapter() !== chapter) this.marked = null;
+		else if (this.marked?.sentence !== sentence) {
+			this.marked = { sentence, span: view.mark(sentence) };
+		}
+		const span = this.marked?.span ?? null;
 		this.setSpoken({ chapter, sentence, span });
 		if (!span || !this.attached) return;
 		const page = view.page();
@@ -247,6 +259,11 @@ export class Follower {
 		if (this.asked === key) return;
 		this.asked = key;
 		await view.reveal(offset);
+	}
+
+	private unmark(): void {
+		this.marked = null;
+		this.options.view.mark(null);
 	}
 
 	private setSpoken(spoken: Spoken | null): void {

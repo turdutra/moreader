@@ -4,7 +4,7 @@
 	import { getJournalSummary, putReadingGoal, type JournalSummary } from '../../api/journal';
 	import { errorMessage } from '../../format';
 	import { intlLocale, t } from '../../i18n/index.svelte';
-	import StatsCharts from './StatsCharts.svelte';
+	import Lazy from '../Lazy.svelte';
 
 	interface Props {
 		year: number;
@@ -136,7 +136,7 @@
 	</div>
 
 	{#if expanded}
-		<StatsCharts {year} />
+		<Lazy load={() => import('./StatsCharts.svelte')} props={{ year }} />
 	{/if}
 </section>
 

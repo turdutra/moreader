@@ -4,20 +4,17 @@ import { getInStep, inStepSupported, type InStep } from '../api/inStep';
 import { getProgress, type ProgressInfo } from '../api/progress';
 import { session } from '../session.svelte';
 
-export interface Other {
-	map: InStep;
-	/** The saved position in the other format. */
-	progress: ProgressInfo | null;
+/** The map of the pair with this item; null without one, and when it cannot be had. */
+export async function loadMap(workId: number, itemId: number): Promise<InStep | null> {
+	if (!inStepSupported(session.info)) return null;
+	return getInStep(workId, itemId).catch(() => null);
 }
 
-export async function loadOther(workId: number, itemId: number): Promise<Other | null> {
-	if (!inStepSupported(session.info)) return null;
-	try {
-		const map = await getInStep(workId, itemId);
-		if (!map) return null;
-		const other = map.ebook_item_id === itemId ? map.audio_item_id : map.ebook_item_id;
-		return { map, progress: await getProgress(other) };
-	} catch {
-		return null;
-	}
+/** The saved position in the other format; undefined when it cannot be had. */
+export function otherProgress(
+	map: InStep,
+	itemId: number
+): Promise<ProgressInfo | null | undefined> {
+	const other = map.ebook_item_id === itemId ? map.audio_item_id : map.ebook_item_id;
+	return getProgress(other).catch(() => undefined);
 }

@@ -232,28 +232,3 @@ export function mayFetchAhead(
 ): boolean {
 	return !!nav && nav.onLine !== false && !nav.connection?.saveData;
 }
-
-/** The page list of a volume got ready before it is opened; each is asked for once, and handed over once. */
-export class NextVolume<T> {
-	readonly #asked = new Set<number>();
-	readonly #ready = new Map<number, T>();
-
-	async prepare(itemId: number, may: boolean, list: () => Promise<T>): Promise<T | null> {
-		if (!may || this.#asked.has(itemId)) return null;
-		this.#asked.add(itemId);
-		try {
-			const got = await list();
-			this.#ready.set(itemId, got);
-			return got;
-		} catch {
-			this.#asked.delete(itemId);
-			return null;
-		}
-	}
-
-	take(itemId: number): T | null {
-		const got = this.#ready.get(itemId) ?? null;
-		this.#ready.delete(itemId);
-		return got;
-	}
-}

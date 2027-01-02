@@ -278,35 +278,54 @@ describe('webtoon: the page in view', () => {
 	const heights = [1000, 1000, 1000, 1000, 1000];
 	const view = 800;
 
+	const at = (t: number[], h: number[], scrollTop: number, viewport: number) =>
+		visiblePage(
+			t.length,
+			(i) => t[i],
+			(i) => h[i],
+			scrollTop,
+			viewport
+		);
+
 	it('is the first page at the top', () => {
-		expect(visiblePage(tops, heights, 0, view)).toBe(0);
-		expect(visiblePage(tops, heights, -20, view)).toBe(0);
+		expect(at(tops, heights, 0, view)).toBe(0);
+		expect(at(tops, heights, -20, view)).toBe(0);
 	});
 
 	it('is the page under the reading line, 40% down the screen', () => {
 		// scrollTop 700: line at 700 + 320 = 1020 -> page 1
-		expect(visiblePage(tops, heights, 700, view)).toBe(1);
+		expect(at(tops, heights, 700, view)).toBe(1);
 		// scrollTop 600: line at 920 -> still page 0
-		expect(visiblePage(tops, heights, 600, view)).toBe(0);
-		expect(visiblePage(tops, heights, 2000, view)).toBe(2);
+		expect(at(tops, heights, 600, view)).toBe(0);
+		expect(at(tops, heights, 2000, view)).toBe(2);
 	});
 
 	it('is the last page when the end is in view', () => {
-		expect(visiblePage(tops, heights, 4200, view)).toBe(4);
-		expect(visiblePage(tops, heights, 5000 - view, view)).toBe(4);
+		expect(at(tops, heights, 4200, view)).toBe(4);
+		expect(at(tops, heights, 5000 - view, view)).toBe(4);
 	});
 
 	it('works with pages of different heights', () => {
 		const t = [0, 300, 2300];
 		const h = [300, 2000, 500];
-		expect(visiblePage(t, h, 20, 600)).toBe(0); // line at 260
-		expect(visiblePage(t, h, 100, 600)).toBe(1); // line at 340
-		expect(visiblePage(t, h, 1500, 600)).toBe(1);
-		expect(visiblePage(t, h, 2100, 600)).toBe(2);
+		expect(at(t, h, 20, 600)).toBe(0); // line at 260
+		expect(at(t, h, 100, 600)).toBe(1); // line at 340
+		expect(at(t, h, 1500, 600)).toBe(1);
+		expect(at(t, h, 2100, 600)).toBe(2);
 	});
 
 	it('copes with no pages', () => {
-		expect(visiblePage([], [], 100, 800)).toBe(0);
+		expect(at([], [], 100, 800)).toBe(0);
+	});
+
+	it('asks for the place of a few pages only, however long the strip is', () => {
+		let asked = 0;
+		const top = (i: number) => {
+			asked += 1;
+			return i * 1000;
+		};
+		expect(visiblePage(800, top, () => 1000, 400_000, view)).toBe(400);
+		expect(asked).toBeLessThan(15);
 	});
 
 	it('gives a placeholder the shape of the page', () => {

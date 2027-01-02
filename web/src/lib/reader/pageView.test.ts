@@ -8,7 +8,6 @@ import {
 	isInSecondHalf,
 	isWide,
 	mayFetchAhead,
-	NextVolume,
 	PageLooks,
 	toneFilter,
 	toShown,
@@ -16,6 +15,7 @@ import {
 	WHOLE,
 	type PageBox
 } from './pageView';
+import { NextVolume } from './pageList';
 
 const box = ([x, y, w, h]: number[]): PageBox => ({ x, y, w, h });
 

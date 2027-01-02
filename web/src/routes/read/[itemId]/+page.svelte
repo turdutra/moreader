@@ -16,22 +16,50 @@
 	import { spotAt } from '../../../lib/journal/words';
 	import { clippingsHref } from '../../../lib/journal/url';
 	import { session } from '../../../lib/session.svelte';
-	import { getSeries, type ComicWorkDetail, type SeriesDetail } from '../../../lib/api/comics';
-	import ComicReader from '../../../lib/components/ComicReader.svelte';
-	import EpubReader from '../../../lib/components/EpubReader.svelte';
-	import PdfReader from '../../../lib/components/PdfReader.svelte';
+	import {
+		getSeries,
+		type ComicPage,
+		type ComicWorkDetail,
+		type SeriesDetail
+	} from '../../../lib/api/comics';
 	import { errorMessage } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
+	import { lazy } from '../../../lib/lazy';
 	import { openAudio } from '../../../lib/player/player.svelte';
+	import { openPages } from '../../../lib/reader/pageList';
 	import { bookFileHint, readerFor } from '../../../lib/reader/route';
 	import { entryLabel, nextWork } from '../../../lib/series';
 
+	// Each reader brings its own engine: only the one that is needed is loaded.
+	const readers = {
+		ebook: () => import('../../../lib/components/EpubReader.svelte'),
+		comic: () => import('../../../lib/components/ComicReader.svelte'),
+		pdf: () => import('../../../lib/components/PdfReader.svelte')
+	};
+	type Reader = {
+		[Kind in keyof typeof readers]: {
+			kind: Kind;
+			View: Awaited<ReturnType<(typeof readers)[Kind]>>['default'];
+		};
+	}[keyof typeof readers];
+
+	async function loadReader(kind: string): Promise<Reader | null> {
+		if (!Object.hasOwn(readers, kind)) return null;
+		const wanted = kind as keyof typeof readers;
+		const { default: View } = await lazy<{ default: unknown }>(readers[wanted]);
+		return { kind: wanted, View } as Reader;
+	}
+
+	let code = $state.raw<Reader | null>(null);
 	let item = $state<ItemDetail | null>(null);
 	let file = $state<FileInfo | null>(null);
 	let initial = $state<ProgressInfo | null>(null);
 	/** For a comic: its work (reading direction) and series (the next volume). Best effort. */
 	let comicWork = $state<ComicWorkDetail | null>(null);
 	let series = $state<SeriesDetail | null>(null);
+	let listing = $state.raw<Promise<ComicPage[]> | null>(null);
+	/** For an ebook: the book may have an audiobook. */
+	let withAudio = $state(true);
 	/** For ebooks and PDFs: the work's language (dictionary, read aloud). Best effort. */
 	let workLanguage = $state<string | null>(null);
 	/** Opened from a clipping (`?clipping=<id>`): where in the book. */
@@ -55,6 +83,8 @@
 		initial = null;
 		comicWork = null;
 		series = null;
+		listing = null;
+		withAudio = true;
 		workLanguage = null;
 		spot = null;
 		error = null;
@@ -80,23 +110,41 @@
 					? ({ ...saved, item_id: id, locator: mark.locator } as ProgressInfo)
 					: saved;
 				if (!current) return;
-				let loadedWork: ComicWorkDetail | null = null;
-				let loadedSeries: SeriesDetail | null = null;
-				let language: string | null = null;
 				const reader = readerFor(detail.kind);
+				// Beside what is still asked for; a failure is reported below, or by the reader.
+				const arriving = loadReader(reader);
+				arriving.catch(() => {});
+				const pages = reader === 'comic' ? openPages(id) : null;
+				pages?.catch(() => {});
+				let loadedWork: ComicWorkDetail | null = null;
+				let language: string | null = null;
 				if (reader === 'ebook' || reader === 'pdf') {
 					// Only a reader-2 server has something that needs it.
 					if (untrack(() => reader2Supported(session.info))) {
-						language = (await getWork(detail.work_id).catch(() => null))?.language ?? null;
+						const work = await getWork(detail.work_id).catch(() => null);
+						if (!current) return;
+						language = work?.language ?? null;
+						if (work) withAudio = work.items.some((i) => i.kind === 'audio');
+					}
+				}
+				if (reader === 'comic') {
+					loadedWork = await getWork(detail.work_id).catch(() => null);
+					if (!current) return;
+					if (loadedWork?.series) {
+						// For the next volume, which can come later; but it may know how the pages are turned.
+						const asked = getSeries(loadedWork.series.id).then(
+							(found) => {
+								if (current) series = found;
+							},
+							() => {}
+						);
+						if (!loadedWork.reading_direction) await asked;
 						if (!current) return;
 					}
 				}
-				if (readerFor(detail.kind) === 'comic') {
-					loadedWork = await getWork(detail.work_id).catch(() => null);
-					if (loadedWork?.series)
-						loadedSeries = await getSeries(loadedWork.series.id).catch(() => null);
-					if (!current) return;
-				}
+				const loaded = await arriving;
+				if (!current) return;
+				code = loaded;
 				item = detail;
 				file = files.find((f) => !f.missing) ?? null;
 				initial = progress;
@@ -106,7 +154,7 @@
 				else if (reader === 'audio' && untrack(() => look))
 					void openAudio(id, { autoplay: true, look: true });
 				comicWork = loadedWork;
-				series = loadedSeries;
+				listing = pages;
 				workLanguage = language;
 			} catch (e) {
 				if (!current) return;
@@ -170,10 +218,10 @@
 		<a class="btn" href={backHref}>{t('web.reader.backToBook')}</a>
 	</div>
 {:else if item && file}
-	{#if reader === 'ebook'}
+	{#if code?.kind === 'ebook'}
 		<!-- EPUB, and MOBI/AZW3/FB2 (ADR 0012): foliate-js opens them all -->
 		{#key `${item.id}:${look}`}
-			<EpubReader
+			<code.View
 				itemId={item.id}
 				fileUrl={fileContentUrl(file.id)}
 				fileHint={bookFileHint(item.kind, file.path)}
@@ -182,19 +230,21 @@
 				{initial}
 				workId={item.work_id}
 				{workLanguage}
+				{withAudio}
 				{spot}
 				{look}
 				fromListening={page.url.searchParams.has('instep')}
 			/>
 		{/key}
-	{:else if reader === 'comic'}
+	{:else if code?.kind === 'comic'}
 		{#key `${item.id}:${look}`}
-			<ComicReader
+			<code.View
 				itemId={item.id}
 				title={item.work_title}
 				{backHref}
 				{initial}
 				workId={item.work_id}
+				{listing}
 				seriesId={series?.id ?? comicWork?.series?.id ?? null}
 				direction={comicWork?.reading_direction ?? series?.reading_direction ?? null}
 				next={upcoming}
@@ -203,9 +253,9 @@
 				{look}
 			/>
 		{/key}
-	{:else if reader === 'pdf'}
+	{:else if code?.kind === 'pdf'}
 		{#key `${item.id}:${look}`}
-			<PdfReader
+			<code.View
 				itemId={item.id}
 				fileUrl={fileContentUrl(file.id)}
 				title={item.work_title}

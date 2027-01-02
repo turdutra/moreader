@@ -17,8 +17,8 @@
 	import BookTerms from '../../../lib/components/BookTerms.svelte';
 	import Chips from '../../../lib/components/Chips.svelte';
 	import Cover from '../../../lib/components/Cover.svelte';
+	import Lazy from '../../../lib/components/Lazy.svelte';
 	import SourceCredit from '../../../lib/components/SourceCredit.svelte';
-	import TermsDialog from '../../../lib/components/TermsDialog.svelte';
 	import { errorMessage, groupCredits, identifiedText, joinNames } from '../../../lib/format';
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { formatsOfKinds } from '../../../lib/library/filters';
@@ -39,11 +39,12 @@
 	let mine = $state<{ hidden: boolean; folders: FolderRef[] }>({ hidden: false, folders: [] });
 
 	async function loadFiles(item: ItemInfo): Promise<LoadedItem> {
-		const progress = await getProgress(item.id).catch(() => null);
+		const asked = getProgress(item.id).catch(() => null);
 		try {
-			return { item, files: await listItemFiles(item.id), error: null, progress };
+			const files = await listItemFiles(item.id);
+			return { item, files, error: null, progress: await asked };
 		} catch (e) {
-			return { item, files: [], error: errorMessage(e), progress };
+			return { item, files: [], error: errorMessage(e), progress: await asked };
 		}
 	}
 
@@ -305,7 +306,10 @@
 				/>
 			{/key}
 			{#if editingTerms && work.can_identify}
-				<TermsDialog {work} onchanged={reload} onclose={() => (editingTerms = false)} />
+				<Lazy
+					load={() => import('../../../lib/components/TermsDialog.svelte')}
+					props={{ work, onchanged: reload, onclose: () => (editingTerms = false) }}
+				/>
 			{/if}
 
 			{#if work.description}
