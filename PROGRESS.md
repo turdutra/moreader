@@ -13,13 +13,13 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 | 4 KOReader places | merged (#82; 1,507 places compared with the real engine, not tried on a device) |
 | 5 Audiobook matching, chapters, watching folders | merged (#89; not tried on the NAS, ZFS or a network share, nor against the real Audnexus) |
 | 6 Import from Goodreads and StoryGraph | #92 (no real export was read yet) |
-| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | server and web in #88; app building |
+| 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | #88 (server, web), #93 (app) |
 | 8 Comic readers: margins, wide pages, colours, tall pages, next volume | merged (#85; decoding times and seams of tall pages, and borders of real scans, not seen on a phone) |
 | 9 PDF in the app (androidx.pdf), a switch, off by default (the owner, 2027-01-02) | merged (#87; the new view was never seen on a phone) |
 | 10 Voices from one's own speech server | left out (the owner, 2027-01-02; built in #91, closed) |
-| 11 Ebook and audiobook in step (ADR 0040), in the one container | chapters building; trial of the aligner for sentences running |
-| 12 Finding duplicates (the owner, later the same day) | #90 |
-| 13 Repeated pages in comics (the same) | building |
+| 11 Ebook and audiobook in step (ADR 0040), in the one container | chapters in #95; trial of the aligner for sentences running |
+| 12 Finding duplicates (the owner, later the same day) | merged (#90; not timed with 20,000 books) |
+| 13 Repeated pages in comics (the same) | #94 |
 
 ## Done
 - 2026-12-31: a restored database (ADR 0038, accepted by the owner), on `feature/restored-database`, on top of #78. The server keeps which
