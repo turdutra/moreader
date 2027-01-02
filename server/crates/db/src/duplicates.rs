@@ -44,6 +44,8 @@ struct WorkRow {
     series_index: Option<f64>,
     volume_number: Option<f64>,
     chapter_number: Option<f64>,
+    volume_end: Option<f64>,
+    chapter_end: Option<f64>,
     language: Option<String>,
     isbn: Option<String>,
     asin: Option<String>,
@@ -77,7 +79,7 @@ async fn pairs_of(db: &Db, sql: &'static str) -> Result<HashSet<(i64, i64)>> {
 pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
     let works: Vec<WorkRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT w.id, w.title, w.subtitle, w.series_id, w.series_index, w.volume_number,
-             w.chapter_number, w.language, w.isbn, w.asin
+             w.chapter_number, w.volume_end, w.chapter_end, w.language, w.isbn, w.asin
          FROM works w WHERE {} AND {} ORDER BY w.id",
         access.work_cond("w"),
         access.shown_cond("w"),
@@ -141,6 +143,8 @@ pub async fn find(db: &Db, access: &Access) -> Result<Duplicates> {
                 series_index: w.series_index,
                 volume: w.volume_number,
                 chapter: w.chapter_number,
+                volume_end: w.volume_end,
+                chapter_end: w.chapter_end,
                 language: w.language.as_deref(),
                 comic: held.comic,
                 ebook: held.ebook,
@@ -317,6 +321,8 @@ pub struct Details {
     pub series_index: Option<f64>,
     pub volume_number: Option<f64>,
     pub chapter_number: Option<f64>,
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
     pub published_year: Option<i64>,
     pub language: Option<String>,
     pub isbn: Option<String>,
@@ -352,7 +358,7 @@ pub async fn details(
     let ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
     let works = sqlx::query_as(
         "SELECT w.id, w.title, w.subtitle, w.series_id, s.name AS series_name, w.series_index,
-             w.volume_number, w.chapter_number, w.published_year, w.language, w.isbn, w.asin,
+             w.volume_number, w.chapter_number, w.volume_end, w.chapter_end, w.published_year, w.language, w.isbn, w.asin,
              EXISTS (SELECT 1 FROM covers c WHERE c.work_id = w.id) AS has_cover
          FROM works w LEFT JOIN series s ON s.id = w.series_id
          WHERE w.id IN (SELECT value FROM json_each(?))",

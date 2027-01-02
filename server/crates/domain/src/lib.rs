@@ -2,6 +2,7 @@
 
 pub mod age;
 pub mod author;
+pub mod completeness;
 pub mod duplicate;
 pub mod genre;
 pub mod link;

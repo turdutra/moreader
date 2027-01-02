@@ -24,7 +24,7 @@
 	import { formatsOfKinds } from '../../../lib/library/filters';
 	import { formatName } from '../../../lib/organise/filter';
 	import { organisationOn } from '../../../lib/organise/folders.svelte';
-	import { formatNumber, readingDirectionLabel } from '../../../lib/series';
+	import { formatRange, readingDirectionLabel } from '../../../lib/series';
 	import { listenTo } from '../../../lib/player/player.svelte';
 	import { session } from '../../../lib/session.svelte';
 	import { loadBookRow } from '../../../lib/similar';
@@ -236,12 +236,16 @@
 					{/if}
 					{#if comic?.volume_number != null}
 						<span class="muted">
-							{t('web.book.volume', { number: formatNumber(comic.volume_number) })}
+							{t('web.book.volume', {
+								number: formatRange(comic.volume_number, comic.volume_end)
+							})}
 						</span>
 					{/if}
 					{#if comic?.chapter_number != null}
 						<span class="muted">
-							{t('web.book.chapter', { number: formatNumber(comic.chapter_number) })}
+							{t('web.book.chapter', {
+								number: formatRange(comic.chapter_number, comic.chapter_end)
+							})}
 						</span>
 					{/if}
 				</p>

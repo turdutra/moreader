@@ -183,6 +183,9 @@ pub struct Facts<'a> {
     pub series_index: Option<f64>,
     pub volume: Option<f64>,
     pub chapter: Option<f64>,
+    /// The last number of a file that holds several (`v01-03`).
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
     pub language: Option<&'a str>,
     /// It has a comic among its items.
     pub comic: bool,
@@ -211,6 +214,7 @@ pub struct Candidate {
     series_index: Option<f64>,
     volume: Option<f64>,
     chapter: Option<f64>,
+    ends: (Option<f64>, Option<f64>),
     language: Option<String>,
     comic: bool,
     ebook: bool,
@@ -382,6 +386,7 @@ impl Candidate {
             series_index: facts.series_index,
             volume: facts.volume,
             chapter: facts.chapter,
+            ends: (facts.volume_end, facts.chapter_end),
             language: facts.language.and_then(primary_language),
             comic: facts.comic,
             ebook: facts.ebook,
@@ -402,8 +407,13 @@ impl Candidate {
                 return Vec::new();
             }
             return vec![format!(
-                "c {:?} {:?} {:?} {:?} {:?}",
-                self.series_id, self.series_index, self.volume, self.chapter, self.language
+                "c {:?} {:?} {:?} {:?} {:?} {:?}",
+                self.series_id,
+                self.series_index,
+                self.volume,
+                self.chapter,
+                self.ends,
+                self.language
             )];
         }
         let Some(first) = self.main.first().and_then(|w| w.chars().next()) else {
@@ -427,6 +437,7 @@ impl Candidate {
             && self.series_index == other.series_index
             && self.volume == other.volume
             && self.chapter == other.chapter
+            && self.ends == other.ends
             && self.language == other.language
     }
 
@@ -441,6 +452,7 @@ impl Candidate {
         numbers(self.series_index, other.series_index)
             || numbers(self.volume, other.volume)
             || numbers(self.chapter, other.chapter)
+            || self.ends != other.ends
             || matches!((&self.language, &other.language), (Some(a), Some(b)) if a != b)
             || self.numbers != other.numbers
             || self.abridged != other.abridged
@@ -782,7 +794,21 @@ mod tests {
                 "{a} / {b}"
             );
         }
+        let several = candidate(Facts {
+            title: "Saga",
+            comic: true,
+            series_id: Some(7),
+            volume: Some(1.0),
+            volume_end: Some(3.0),
+            language: Some("en"),
+            ..Facts::default()
+        });
         for (what, x, y) in [
+            (
+                "one volume and three in one file",
+                comic("Saga", 7, 1.0, "en"),
+                several,
+            ),
             (
                 "series numbers",
                 numbered("The Saga", 1.0),

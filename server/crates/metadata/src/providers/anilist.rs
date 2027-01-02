@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use domain::completeness::{Status, Totals};
 use domain::manga::Entry;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -362,6 +363,21 @@ pub fn rules_entry(candidate: &Candidate) -> Entry {
         volumes: m["volumes"].as_i64(),
         chapters: m["chapters"].as_i64(),
         authors: staff(m).into_iter().map(|(_, s)| s).collect(),
+    }
+}
+
+/// Where it was made: `JP`, `KR`, `CN`, `TW`...
+pub fn country(candidate: &Candidate) -> Option<String> {
+    str_of(&candidate.raw["countryOfOrigin"])
+}
+
+/// Its status and how many volumes and chapters it has in all.
+pub fn totals(candidate: &Candidate) -> Totals {
+    let m = &candidate.raw;
+    Totals {
+        status: m["status"].as_str().and_then(Status::from_anilist),
+        volumes: m["volumes"].as_i64(),
+        chapters: m["chapters"].as_i64(),
     }
 }
 

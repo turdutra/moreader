@@ -26,7 +26,9 @@ function language(code: string | null | undefined): string {
 
 function series(work: DuplicateWork): string {
 	const number = work.series?.index ?? work.volume_number ?? work.chapter_number;
-	return [work.series?.name, number === null || number === undefined ? '' : `#${number}`]
+	const end = work.volume_end ?? work.chapter_end;
+	const range = end === null || end === undefined ? `${number}` : `${number}–${end}`;
+	return [work.series?.name, number === null || number === undefined ? '' : `#${range}`]
 		.filter(Boolean)
 		.join(' ');
 }

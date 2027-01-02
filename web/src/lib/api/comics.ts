@@ -15,7 +15,14 @@ export type ReadingDirection = Schemas['ReadingDirection'];
 /** The comic fields of `WorkDetail` (volume, chapter, direction, rating, genres, tags). */
 export type ComicWorkFields = Pick<
 	WorkDetail,
-	'volume_number' | 'chapter_number' | 'reading_direction' | 'age_rating' | 'genres' | 'tags'
+	| 'volume_number'
+	| 'chapter_number'
+	| 'volume_end'
+	| 'chapter_end'
+	| 'reading_direction'
+	| 'age_rating'
+	| 'genres'
+	| 'tags'
 >;
 export type ComicWorkDetail = WorkDetail;
 export type ComicWorkSummary = WorkSummary;

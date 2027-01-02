@@ -29,6 +29,8 @@ const work = (id: number, title: string, items: ReturnType<typeof item>[]) => ({
 	series: null,
 	volume_number: null,
 	chapter_number: null,
+	volume_end: null,
+	chapter_end: null,
 	published_year: null,
 	language: 'en',
 	isbn: null,

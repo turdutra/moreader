@@ -1,6 +1,7 @@
 package app.moreader
 
 import app.moreader.ahead.ContinueAhead
+import app.moreader.ahead.NextVolumeAhead
 import app.moreader.data.account.AccountSettingsRepository
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.db.MoreaderDatabase
@@ -73,6 +74,8 @@ class AccountServices(
     val recentFiles: RecentFiles = RecentFiles(),
     /** Makes the books that are read at the moment ready (ADR 0035); null in tests that need none. */
     val ahead: ContinueAhead? = null,
+    /** Makes the next volume of a comic ready near the end of one (ADR 0039 slice 8); null in tests that need none. */
+    val nextVolume: NextVolumeAhead? = null,
     /** What a server restored from an older copy does not have (ADR 0038); null in tests that need none. */
     val lost: LostChanges? = null,
 ) {

@@ -78,6 +78,9 @@ pub struct DuplicateWork {
     /// Comics: the volume and chapter.
     pub volume_number: Option<f64>,
     pub chapter_number: Option<f64>,
+    /// The last number of a file that holds several.
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
     pub published_year: Option<i64>,
     pub language: Option<String>,
     pub isbn: Option<String>,
@@ -181,6 +184,8 @@ pub(crate) async fn list(
                         }),
                         volume_number: w.volume_number,
                         chapter_number: w.chapter_number,
+                        volume_end: w.volume_end,
+                        chapter_end: w.chapter_end,
                         published_year: w.published_year,
                         language: w.language.clone(),
                         isbn: w.isbn.clone(),

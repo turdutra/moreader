@@ -1595,6 +1595,7 @@ fun SignedInRoot(
                                                 known = libraryViewModel.repository,
                                                 bookmarkStore = deps.account?.bookmarks,
                                                 visit = visit,
+                                                nextVolume = deps.account?.nextVolume,
                                             )
                                         }
                                     },
