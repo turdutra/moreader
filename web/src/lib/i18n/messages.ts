@@ -42,6 +42,8 @@ export interface MessageArgs {
 	'common.books': 'count';
 	'common.selected': 'count';
 	'common.continueAt': 'where';
+	'common.readAt': 'where';
+	'common.listenAt': 'where';
 	'common.volume': 'number';
 	'common.chapter': 'number';
 	'common.created': 'when';

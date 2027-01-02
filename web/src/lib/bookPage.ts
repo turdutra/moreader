@@ -104,18 +104,33 @@ export function primaryFormat(formats: Format[]): Format | null {
 	return last ?? usable[0] ?? null;
 }
 
-/** "Read", "Listen", "Continue at 42%", "Continue at 1:02:05"; Pause / Resume while loaded. */
+/** The buttons of the book page: one to read and one to listen, each when the book has that. */
+export function mainFormats(formats: Format[]): Format[] {
+	return [
+		primaryFormat(formats.filter((f) => !f.audio)),
+		primaryFormat(formats.filter((f) => f.audio))
+	].filter((f) => f !== null);
+}
+
+/**
+ * "Read", "Listen", "Continue at 42%", "Continue at 1:02:05"; Pause / Resume while loaded. Of two
+ * buttons (`both`) each says what it does: "Read · 42%", "Listen · 1:02:05".
+ */
 export function primaryLabel(
 	format: Format,
-	player: { itemId: number | null; ready: boolean; playing: boolean }
+	player: { itemId: number | null; ready: boolean; playing: boolean },
+	both = false
 ): string {
 	const { progress, audio, item } = format;
 	if (audio && player.ready && player.itemId === item.id)
 		return player.playing ? t('common.pause') : t('common.resume');
 	if (progress && inProgress(progress)) {
-		if (audio && progress.position_s)
-			return t('common.continueAt', { where: formatClock(progress.position_s) });
-		return t('common.continueAt', { where: `${Math.round(progress.percent)}%` });
+		const where =
+			audio && progress.position_s
+				? formatClock(progress.position_s)
+				: `${Math.round(progress.percent)}%`;
+		if (!both) return t('common.continueAt', { where });
+		return audio ? t('common.listenAt', { where }) : t('common.readAt', { where });
 	}
 	return audio ? t('common.listen') : t('common.read');
 }

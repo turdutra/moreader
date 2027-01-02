@@ -30,6 +30,7 @@
 		formatSections,
 		formatsOf,
 		gearSections,
+		mainFormats,
 		primaryFormat,
 		primaryLabel,
 		reviewWrite,
@@ -37,6 +38,7 @@
 		statusChange,
 		statusLabel,
 		statusSections,
+		type Format,
 		type LoadedItem
 	} from '../bookPage';
 	import { todayLocal } from '../dates';
@@ -53,6 +55,7 @@
 	import { readError } from '../reads';
 	import { starsText } from '../rating';
 	import GearIcon from './GearIcon.svelte';
+	import HeadphonesIcon from './HeadphonesIcon.svelte';
 	import Lazy from './Lazy.svelte';
 	import Menu from './Menu.svelte';
 	import ReviewDialog from './ReviewDialog.svelte';
@@ -170,15 +173,20 @@
 	const readHref = (itemId: number) => resolve('/read/[itemId]', { itemId: String(itemId) });
 	const formats = $derived(formatsOf(items));
 	const primary = $derived(primaryFormat(formats));
-	const label = $derived(
-		primary
-			? primaryLabel(primary, {
-					itemId: visiting(player.itemId) ? null : player.itemId,
-					ready: player.status === 'ready',
-					playing: player.playing
-				})
-			: t('common.missingCapital')
-	);
+	/** To read and to listen: the formats are behind the ▾ of the first. */
+	const buttons = $derived(mainFormats(formats));
+	/** The one used last stands out. */
+	const styleOf = (format: Format) => (format === primary ? 'btn' : 'btn secondary');
+	const labelOf = (format: Format) =>
+		primaryLabel(
+			format,
+			{
+				itemId: visiting(player.itemId) ? null : player.itemId,
+				ready: player.status === 'ready',
+				playing: player.playing
+			},
+			buttons.length > 1
+		);
 
 	// The other format's place, when it is worth going to (ADR 0040).
 	let map = $state.raw<InStep | null>(null);
@@ -411,25 +419,29 @@
 </div>
 
 <div class="actions" data-testid="book-actions">
-	{#if primary}
+	{#each buttons as format, i (format.audio)}
 		<div class="split">
-			{#if primary.audio}
-				<button class="btn" type="button" onclick={() => listenTo(primary.item.id)}>{label}</button>
+			{#if format.audio}
+				<button class={styleOf(format)} type="button" onclick={() => listenTo(format.item.id)}>
+					{#if buttons.length > 1}<HeadphonesIcon />{/if}{labelOf(format)}
+				</button>
 			{:else}
-				<a class="btn" href={readHref(primary.item.id)}>{label}</a>
+				<a class={styleOf(format)} href={readHref(format.item.id)}>{labelOf(format)}</a>
 			{/if}
-			<Menu
-				label={formats.length > 1 ? t('common.chooseFormat') : t('common.moreActions')}
-				sections={readSections}
-				onselect={chooseFormat}
-				buttonClass="btn caret"
-			>
-				{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
-			</Menu>
+			{#if i === 0}
+				<Menu
+					label={formats.length > 1 ? t('common.chooseFormat') : t('common.moreActions')}
+					sections={readSections}
+					onselect={chooseFormat}
+					buttonClass="{styleOf(format)} caret"
+				>
+					{#snippet icon()}<span aria-hidden="true">▾</span>{/snippet}
+				</Menu>
+			{/if}
 		</div>
 	{:else}
-		<button class="btn" type="button" disabled>{label}</button>
-	{/if}
+		<button class="btn" type="button" disabled>{t('common.missingCapital')}</button>
+	{/each}
 
 	<Menu
 		label={t('common.download')}
@@ -603,6 +615,7 @@
 	.split :global(> .btn) {
 		display: inline-flex;
 		align-items: center;
+		gap: 0.45rem;
 	}
 
 	.split:has(:global(.caret)) :global(> .btn) {

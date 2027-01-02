@@ -2821,6 +2821,69 @@ test('admin: duplicate books are found, and can be said to be different', async 
 	await page.setViewportSize(size);
 });
 
+test('Continue has one card for a book, and the book page a button for each of its formats', async () => {
+	// The Raven, as an ebook and as an audiobook, made one book.
+	const list = await (await page.request.get('/api/v1/works?limit=100&q=raven')).json();
+	const ravens = [] as { id: number; title: string; items: WorkItem[] }[];
+	for (const work of list.items as WorkRow[])
+		ravens.push(await (await page.request.get(`/api/v1/works/${work.id}`)).json());
+	const read = ravens.find((w) => w.items.some((i) => i.kind === 'epub'))!;
+	const heard = ravens.find((w) => w.items.some((i) => i.kind === 'audio' && i.files_count === 1))!;
+	if (read.id !== heard.id) {
+		const merged = await page.request.post('/api/v1/works/merge', {
+			headers: CSRF,
+			data: { into: read.id, from: [heard.id] }
+		});
+		expect(merged.ok(), await merged.text()).toBe(true);
+	}
+	const ebook = read.items.find((i) => i.kind === 'epub')!.id;
+	const audio = heard.items.find((i) => i.kind === 'audio' && i.files_count === 1)!.id;
+	const at = (progression: number) => ({
+		locator: { href: 'somewhere', type: 'text/html', locations: { totalProgression: progression } },
+		percent: progression * 100
+	});
+	await setProgress(page, audio, { locator: { position_s: 65 }, percent: 12, position_s: 65 });
+	await setProgress(page, ebook, at(0.6));
+
+	// One card: a click opens the ebook, the round button the audiobook.
+	await page.goto('/');
+	const card = page
+		.getByTestId('continue-row')
+		.getByRole('listitem')
+		.filter({ has: page.getByText(read.title, { exact: true }) });
+	await expect(card).toHaveCount(1);
+	await expect(card).toContainText('Reading · 60%');
+	await expect(card.getByRole('link')).toHaveAttribute('href', `/read/${ebook}`);
+	const listen = card.getByRole('button', { name: `Continue listening to ${read.title}` });
+	const box = (await listen.boundingBox())!;
+	expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+	await listen.click();
+	await expect(listen).toHaveAttribute('aria-pressed', 'true');
+	await listen.click();
+
+	// The book page: one button to read, one to listen.
+	await page.goto(`/works/${read.id}`);
+	const actions = page.getByTestId('book-actions');
+	await expect(actions.getByRole('link', { name: 'Read · 60%' })).toHaveAttribute(
+		'href',
+		`/read/${ebook}`
+	);
+	await expect(actions.getByRole('button', { name: /^(Listen|Resume|Pause)/ })).toBeVisible();
+
+	// A place of an earlier reading does not count for the "Next" of Continue; a later one does.
+	const place = page.getByRole('slider', { name: 'Position in the book' });
+	const now = Math.floor(Date.now() / 1000);
+	await page.goto(`/read/${ebook}?since=${now - 3600}`);
+	await expect(place).toBeEnabled();
+	await expect(place).toHaveValue(/^[5-6]\d\d$/);
+	await page.goto(`/read/${ebook}?since=${now + 60}`);
+	await expect(place).toBeEnabled();
+	await expect(place).toHaveValue(/^\d{1,2}$/);
+	// Only opened: nothing was written over the place until a page is turned.
+	await page.goto('/');
+	expect((await progressOf(page, ebook))?.percent).toBe(60);
+});
+
 test('admin, then log out', async () => {
 	await page.goto('/admin');
 	await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toBeVisible();

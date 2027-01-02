@@ -6,6 +6,7 @@ import type { components } from './schema';
 export type ProgressInfo = components['schemas']['ProgressInfo'];
 export type PutProgressRequest = components['schemas']['PutProgressRequest'];
 export type ContinueEntry = components['schemas']['ContinueEntry'];
+export type ContinueOther = components['schemas']['ContinueOther'];
 export type ChapterInfo = components['schemas']['ChapterInfo'];
 export type ItemDetail = components['schemas']['ItemDetail'];
 export type ListeningRequest = components['schemas']['ListeningRequest'];
