@@ -71,6 +71,7 @@
 //! Memory (ADR 0018): the runtime has few threads (see [`WORKER_THREADS`], [`BLOCKING_THREADS`]),
 //! and the image sets the `MALLOC_*` variables of glibc (see the Dockerfile).
 
+mod align;
 mod config_dir;
 mod connections;
 mod dict;
@@ -106,6 +107,8 @@ fn main() -> anyhow::Result<()> {
             .enable_all()
             .build()?
             .block_on(healthcheck()),
+        // Hidden while it is a trial (ADR 0040).
+        Some("align") => align::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("dict") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
             let built_at = std::time::SystemTime::now()

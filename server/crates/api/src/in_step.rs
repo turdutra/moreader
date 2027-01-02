@@ -148,6 +148,72 @@ pub(crate) async fn get(
     Ok(response)
 }
 
+/// A sentence of the ebook and when it is said.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InStepSentence {
+    /// Seconds on the whole audiobook.
+    pub start: f64,
+    pub end: f64,
+    /// Characters into the chapter's text: the text of its `<body>` with white space collapsed.
+    pub offset: usize,
+    pub length: usize,
+    /// The sentence as it is in the file, white space collapsed to one space.
+    pub text: String,
+}
+
+/// The sentences of one file of the EPUB.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InStepChapter {
+    /// Index into the map's `chapters`.
+    pub chapter: usize,
+    pub href: String,
+    /// Characters of the chapter's text, what `offset` and `length` count in.
+    pub length: usize,
+    pub sentences: Vec<InStepSentence>,
+}
+
+/// The sentences that were found in the audiobook, in the order of the book.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct InStepSentences {
+    pub ebook_item_id: i64,
+    pub audio_item_id: i64,
+    pub made_at: i64,
+    pub chapters: Vec<InStepChapter>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SentencesQuery {
+    /// The ebook or audiobook being opened: only pairs with it are looked at.
+    pub item: Option<i64>,
+    /// Only this chapter (index into the map's `chapters`); without it the whole book.
+    pub chapter: Option<usize>,
+}
+
+/// The sentences and their times, for following the voice (ADR 0040, level 2).
+#[utoipa::path(
+    get, path = "/api/v1/works/{id}/in-step/sentences", operation_id = "in_step_sentences", tag = "progress",
+    security(("bearer" = []), ("cookie" = [])),
+    params(("id" = i64, Path, description = "Work id"), SentencesQuery),
+    responses(
+        (status = 200, description = "The sentences", body = InStepSentences),
+        (status = 204, description = "No alignment of sentences for this book"),
+        (status = 304, description = "Unchanged (`If-None-Match`)"),
+        (status = 401, description = "Not signed in", body = ErrorBody),
+        (status = 404, description = "No such work or item", body = ErrorBody),
+    )
+)]
+pub(crate) async fn sentences(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(work_id): ApiPath<i64>,
+    ApiQuery(_query): ApiQuery<SentencesQuery>,
+    _headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    crate::access::require_work(&state, &user.access, work_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 async fn find(
     state: &AppState,
     access: &Access,
