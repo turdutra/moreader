@@ -53,8 +53,9 @@ pub enum Saved {
 
 /// The columns of a [`Word`] over `user_words u`, its item `i` and work `w`.
 fn select(access: &Access) -> String {
-    let work = access.work_cond("w");
-    let item = access.item_cond("i");
+    // A missing row must not pass: `NULL NOT IN (an empty set)` is true in SQL.
+    let work = format!("(w.id IS NOT NULL AND {})", access.work_cond("w"));
+    let item = format!("(i.id IS NOT NULL AND {})", access.item_cond("i"));
     // A word with an item belongs to the item's work now (merges and splits move items).
     format!(
         "SELECT u.id, u.word, u.language, u.sentence, u.known, u.count,
