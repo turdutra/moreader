@@ -41,12 +41,10 @@ fn volume(n: u8, second: Option<&[u8]>, last: Option<&[u8]>) -> Vec<(String, Vec
         .collect()
 }
 
-fn write(
-    lib: &Library,
-    name: &str,
-    pages: &[(String, Vec<u8>)],
-    writer: fn(&std::path::Path, &[(&str, &[u8])]),
-) {
+/// `write_zip` or `write_tar`.
+type Writer = fn(&std::path::Path, &[(&str, &[u8])]);
+
+fn write(lib: &Library, name: &str, pages: &[(String, Vec<u8>)], writer: Writer) {
     let entries: Vec<(&str, &[u8])> = pages
         .iter()
         .map(|(n, d)| (n.as_str(), d.as_slice()))
