@@ -28,6 +28,8 @@ export interface SpreadOptions {
 	coverAlone?: boolean;
 	/** A landscape page is already a spread: it stands alone and the pairing starts again after it. */
 	isWide?: (index: number) => boolean;
+	/** A page read in two halves is there twice, one after the other (`halfOf`); only when one page is shown. */
+	split?: (index: number) => boolean;
 }
 
 /** True for a page known to be wider than tall. */
@@ -56,10 +58,20 @@ export function buildSpreads(count: number, options: SpreadOptions): number[][] 
 			i += 2;
 		} else {
 			spreads.push([i]);
+			if (!options.double && options.split?.(i)) spreads.push([i]);
 			i += 1;
 		}
 	}
 	return spreads;
+}
+
+/** Which half of its page the spread at `index` shows: 0 first in reading order, 1 second, null the whole. */
+export function halfOf(spreads: number[][], index: number): 0 | 1 | null {
+	const here = spreads[index];
+	if (!here || here.length !== 1) return null;
+	if (spreads[index - 1]?.length === 1 && spreads[index - 1][0] === here[0]) return 1;
+	if (spreads[index + 1]?.length === 1 && spreads[index + 1][0] === here[0]) return 0;
+	return null;
 }
 
 /** The index of the spread that shows `page` (clamped into range). */
@@ -191,6 +203,8 @@ export interface WidthRequest {
 	aspect?: number;
 	/** The widest a page is shown (CSS px), e.g. in a webtoon. */
 	maxCssWidth?: number;
+	/** 2 when a half of the page is shown at a time: the page is then asked for twice as wide. */
+	halves?: number;
 }
 
 /**
@@ -203,10 +217,11 @@ export function requestWidth(r: WidthRequest): number | undefined {
 	const dpr = Math.min(3, Math.max(1, Number.isFinite(r.dpr) ? r.dpr : 1));
 	const across = Math.max(1, r.across);
 	const share = r.viewportWidth / across;
-	const aspect = r.aspect ?? 0.7;
+	const halves = r.halves ?? 1;
+	const aspect = r.aspect === undefined ? 0.7 : r.aspect / halves;
 	let css = r.fit === 'height' ? Math.min(share, r.viewportHeight * aspect) : share;
 	if (r.maxCssWidth !== undefined) css = Math.min(css, r.maxCssWidth);
-	return bucketWidth(css * r.zoom * dpr);
+	return bucketWidth(css * r.zoom * dpr * halves);
 }
 
 /**
@@ -310,17 +325,40 @@ export interface ComicSettings {
 	direction: DirectionSetting;
 	/** In double-page mode, page 1 stands alone. */
 	coverAlone: boolean;
+	/** Borders of one even colour are not shown (paged modes). */
+	cutMargins: boolean;
+	/** A wide page is read as two halves when one page is shown at a time. */
+	splitWide: boolean;
+	/** In percent, 100 as the page is. */
+	brightness: number;
+	/** Less blue, for the evening: 0 to 100. */
+	warmth: number;
+	grey: boolean;
 }
+
+export const BRIGHTNESS_MIN = 25;
+export const BRIGHTNESS_MAX = 150;
 
 export const DEFAULT_COMIC_SETTINGS: ComicSettings = {
 	mode: 'auto',
 	fit: 'height',
 	direction: 'auto',
-	coverAlone: true
+	coverAlone: true,
+	cutMargins: false,
+	splitWide: false,
+	brightness: 100,
+	warmth: 0,
+	grey: false
 };
 
 const STORAGE_KEY = 'moreader.comic.settings';
 const MAX_SCOPES = 200;
+
+function percentBetween(value: unknown, min: number, max: number, fallback: number): number {
+	return typeof value === 'number' && Number.isFinite(value)
+		? Math.round(Math.min(max, Math.max(min, value)))
+		: fallback;
+}
 
 export function normalizeComicSettings(raw: unknown): ComicSettings {
 	const o = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -332,7 +370,12 @@ export function normalizeComicSettings(raw: unknown): ComicSettings {
 				: d.mode,
 		fit: o.fit === 'width' || o.fit === 'original' || o.fit === 'height' ? o.fit : d.fit,
 		direction: o.direction === 'ltr' || o.direction === 'rtl' ? o.direction : d.direction,
-		coverAlone: typeof o.coverAlone === 'boolean' ? o.coverAlone : d.coverAlone
+		coverAlone: typeof o.coverAlone === 'boolean' ? o.coverAlone : d.coverAlone,
+		cutMargins: typeof o.cutMargins === 'boolean' ? o.cutMargins : d.cutMargins,
+		splitWide: typeof o.splitWide === 'boolean' ? o.splitWide : d.splitWide,
+		brightness: percentBetween(o.brightness, BRIGHTNESS_MIN, BRIGHTNESS_MAX, d.brightness),
+		warmth: percentBetween(o.warmth, 0, 100, d.warmth),
+		grey: typeof o.grey === 'boolean' ? o.grey : d.grey
 	};
 }
 
@@ -342,6 +385,9 @@ export function settingsScope(workId: number, seriesId?: number | null): string 
 }
 
 interface Stored {
+	/** What "Use for all comics" chose. */
+	defaults?: unknown;
+	/** Before there was a default: the settings used last anywhere, which was what a new series got. */
 	last?: unknown;
 	scopes?: Record<string, unknown>;
 }
@@ -360,37 +406,64 @@ function readStored(storage: Pick<Storage, 'getItem'> | null): Stored {
 }
 
 /**
- * The settings for a series (or work): its own if it has any, else the ones used last anywhere,
- * else the defaults. Never throws.
+ * The settings for a series (or work): its own if it has any, else the default for all comics (what was
+ * chosen before there was one stays it), else the built-in ones. With a default, a book that says how it is
+ * read keeps that. Never throws.
  */
 export function loadComicSettings(
 	storage: Pick<Storage, 'getItem'> | null,
-	scope: string
+	scope: string,
+	workDirection: WorkDirection | null = null
 ): ComicSettings {
 	const stored = readStored(storage);
-	const own =
-		stored.scopes && Object.hasOwn(stored.scopes, scope) ? stored.scopes[scope] : undefined;
-	return normalizeComicSettings(own ?? stored.last);
+	if (stored.scopes && Object.hasOwn(stored.scopes, scope)) {
+		return normalizeComicSettings(stored.scopes[scope]);
+	}
+	const all = normalizeComicSettings(stored.defaults ?? stored.last);
+	if (workDirection) all.direction = 'auto';
+	if (workDirection === 'webtoon') all.mode = 'auto';
+	return all;
 }
 
-/** Remember the settings for this scope and as the ones used last. Never throws. */
+function writeStored(
+	storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+	change: (stored: Stored) => void
+): void {
+	try {
+		if (!storage) return;
+		const { last, ...stored } = readStored(storage);
+		if (stored.defaults === undefined && last !== undefined) stored.defaults = last;
+		change(stored);
+		storage.setItem(STORAGE_KEY, JSON.stringify(stored));
+	} catch {
+		// private mode or a full disk: the settings last for this visit
+	}
+}
+
+/** Remember the settings for this scope. Never throws. */
 export function saveComicSettings(
 	storage: Pick<Storage, 'getItem' | 'setItem'> | null,
 	scope: string,
 	settings: ComicSettings
 ): void {
-	try {
-		if (!storage) return;
-		const stored = readStored(storage);
+	writeStored(storage, (stored) => {
 		const scopes: Record<string, unknown> = { ...(stored.scopes ?? {}) };
 		delete scopes[scope]; // re-insert: the most recently used scope goes last
 		scopes[scope] = settings;
 		const keys = Object.keys(scopes);
 		for (const old of keys.slice(0, Math.max(0, keys.length - MAX_SCOPES))) delete scopes[old];
-		storage.setItem(STORAGE_KEY, JSON.stringify({ last: settings, scopes }));
-	} catch {
-		// private mode or a full disk: the settings last for this visit
-	}
+		stored.scopes = scopes;
+	});
+}
+
+/** "Use for all comics": what series without settings of their own start with. Never throws. */
+export function saveDefaultComicSettings(
+	storage: Pick<Storage, 'getItem' | 'setItem'> | null,
+	settings: ComicSettings
+): void {
+	writeStored(storage, (stored) => {
+		stored.defaults = settings;
+	});
 }
 
 /** The direction in use: the reader's own choice, else what the work says. */

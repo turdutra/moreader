@@ -1,5 +1,6 @@
 package app.moreader.feature.comic
 
+import android.app.ActivityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
@@ -26,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -66,6 +69,7 @@ import coil3.ImageLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private sealed interface PagesState {
     data object Loading : PagesState
@@ -112,6 +116,8 @@ fun ComicReader(
     clips: ComicClips? = null,
     /** An image of a page is on screen (called for each). */
     onPageShown: () -> Unit = {},
+    /** Makes these settings the ones every comic starts with; null offers no such thing. */
+    onUseForAll: ((ComicSettings) -> Unit)? = null,
 ) {
     val palette = settings.theme.palette()
     MaterialTheme(colorScheme = palette.colorScheme()) {
@@ -159,6 +165,7 @@ fun ComicReader(
                             bookmarks = bookmarks,
                             clips = clips,
                             onPageShown = onPageShown,
+                            onUseForAll = onUseForAll,
                         )
                     }
             }
@@ -206,6 +213,7 @@ private fun ReaderScaffold(
     bookmarks: ComicBookmarks?,
     clips: ComicClips?,
     onPageShown: () -> Unit,
+    onUseForAll: ((ComicSettings) -> Unit)?,
 ) {
     val count = pages.size
     // The page the reader is on (0-based). Survives rotation and a change of mode.
@@ -218,6 +226,16 @@ private fun ReaderScaffold(
     val latestPageChanged by rememberUpdatedState(onPageChanged)
     val natural = remember(source) { mutableStateMapOf<Int, IntSize>() }
     val order = remember(source) { LoadOrder() }
+    val looks = remember(source) { mutableStateMapOf<Int, PageLook>() }
+    val context = LocalContext.current
+    val tallLimit =
+        remember {
+            context.getSystemService(ActivityManager::class.java).let { tallLimitBytes(it.memoryClass, it.isLowRamDevice) }
+        }
+    val tone =
+        remember(settings.brightness, settings.warmth, settings.grey) {
+            toneMatrix(settings.brightness, settings.warmth, settings.grey)
+        }
     val latestShown by rememberUpdatedState(onPageShown)
     val density = LocalDensity.current.density
 
@@ -242,13 +260,29 @@ private fun ReaderScaffold(
         val mode = effectiveMode(settings, widthDp, heightDp)
         val rtl = settings.direction == ReadingDirection.RTL
         val env =
-            remember(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline) {
-                ReaderEnv(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline, order) {
-                    latestShown()
+            run {
+                // Borders stay in a webtoon, whose pages are one strip; halves are for one page at a time.
+                val cut = settings.cutMargins && mode != ReaderMode.WEBTOON
+                val split = settings.splitWide && mode == ReaderMode.SINGLE
+                remember(
+                    listOf(pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp),
+                    listOf(clips?.outline, cut, split, rtl, tone),
+                ) {
+                    ReaderEnv(
+                        pages, source, imageLoader, palette, settings.fit, density, widthDp, heightDp, natural, clips?.outline,
+                        order,
+                        onPageShown = { latestShown() },
+                        cut = cut,
+                        split = split,
+                        rtl = rtl,
+                        tone = tone,
+                        tallLimit = tallLimit,
+                        looks = looks,
+                    )
                 }
             }
         // A new pager (or list) per mode, direction, pairing and number of pages, opened on the page the reader is on.
-        key(mode, rtl, settings.coverAlone, count) {
+        key(mode, rtl, settings.coverAlone, settings.splitWide, count) {
             ReaderBody(
                 env = env,
                 mode = mode,
@@ -279,6 +313,7 @@ private fun ReaderScaffold(
                     if (it) showSettings = false
                 },
                 onSettingsChanged = onSettingsChanged,
+                onUseForAll = onUseForAll,
                 onExit = onExit,
             )
         }
@@ -305,23 +340,41 @@ private fun ReaderBody(
     clips: ComicClips?,
     showBookmarks: Boolean,
     onShowBookmarks: (Boolean) -> Unit,
+    onUseForAll: ((ComicSettings) -> Unit)?,
 ) {
     val count = env.pages.size
     val nav = remember { PageNav() }
     val reducedMotion = rememberReducedMotion()
     val palette = env.palette
     val webtoon = mode == ReaderMode.WEBTOON
-    val spreads =
-        remember(count, mode, settings.coverAlone, env.pages) {
-            buildSpreads(count, mode == ReaderMode.DOUBLE, settings.coverAlone) { env.pages[it].isLandscape }
+    val spreads by
+        remember(count, mode, settings.coverAlone, env) {
+            derivedStateOf {
+                buildSpreads(
+                    count,
+                    mode == ReaderMode.DOUBLE,
+                    settings.coverAlone,
+                    isWide = { env.pages[it].isLandscape },
+                    split = env::splits,
+                )
+            }
         }
-    val startSpread = remember { spreadIndexOf(spreads, current) }
+    val startSpread =
+        remember {
+            val at = spreadIndexOf(spreads, current)
+            // Opened at a clipping that is in the half read second.
+            val region = env.outline?.takeIf { it.page == env.pages[current].index }
+            val second =
+                region != null && halfOf(spreads, at) == 0 &&
+                    isInSecondHalf(PageBox(region.x, region.y, region.width, region.height), PageBox.WHOLE, rtl)
+            if (second) at + 1 else at
+        }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
     // Fetch the next pages (and the one before) at the width they will be shown at, after the one on screen.
     val ledger = remember(env) { PreloadLedger() }
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     LaunchedEffect(env, spreads, current, webtoon) {
         val onScreen = if (webtoon) listOf(current) else spreads.getOrNull(spreadIndexOf(spreads, current)).orEmpty()
         snapshotFlow { env.order.here(onScreen) }.first { it }
@@ -335,8 +388,19 @@ private fun ReaderBody(
         for (page in plan) {
             val width = if (webtoon) env.webtoonWidth() else env.widthFor(page, spreads.firstOrNull { page in it }?.size ?: 1)
             if (ledger.markNew(page, width)) {
-                val asked = env.imageLoader.enqueue(pageRequest(context, env.model(page, width), width, env.pages[page]))
+                // A tall page is only brought to the disk: decoded ahead it would be too large to keep.
+                val tall = env.tallLimit > 0 && env.pages[page].aspectRatio?.let { it <= 1f / 3 } == true
+                // The same request as the one that shows it, or a scaled-down copy would be found in the memory cache.
+                val request = pageRequest(context, env.model(page, width), width, env.pages[page], tallLimit = env.tallLimit)
+                val asked = env.imageLoader.enqueue(if (tall) request.fetchOnly() else request)
                 if (next == null) next = asked.job
+                // A neighbour is ready to be shown as it will be shown: borders and halves are known.
+                if (!tall) {
+                    launch {
+                        asked.job.await()
+                        env.look(context, page, width)
+                    }
+                }
             }
         }
         next?.join()
@@ -459,6 +523,7 @@ private fun ReaderBody(
                         palette = palette,
                         onChange = onSettingsChanged,
                         onClose = { onShowSettings(false) },
+                        onUseForAll = onUseForAll?.let { use -> { use(settings) } },
                     )
                 }
                 if (showBookmarks && bookmarks != null) {

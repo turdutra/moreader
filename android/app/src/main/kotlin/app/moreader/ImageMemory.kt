@@ -2,10 +2,13 @@ package app.moreader
 
 import android.content.Context
 import coil3.annotation.ExperimentalCoilApi
+import coil3.decode.BlackholeDecoder
 import coil3.memory.MemoryCache
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import okhttp3.Call
 
 /**
@@ -24,6 +27,19 @@ object ImageMemory {
 
     fun covers(context: Context): MemoryCache = MemoryCache.Builder().maxSizePercent(context, COVERS_PERCENT).build()
 }
+
+/** A request that brings an image to the disk cache and no further. */
+@OptIn(ExperimentalCoilApi::class)
+fun imageToDisk(
+    context: Context,
+    model: Any,
+): ImageRequest =
+    ImageRequest
+        .Builder(context)
+        .data(model)
+        .decoderFactory(BlackholeDecoder.Factory())
+        .memoryCachePolicy(CachePolicy.DISABLED)
+        .build()
 
 /**
  * Loads images with the app's client. The same image asked for twice at once is fetched once: a comic's next page is

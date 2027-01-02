@@ -2626,6 +2626,25 @@ export interface components {
 			/** Format: int64 */
 			work_id: number;
 		};
+		/** @description What there is of a series and what is missing (ADR 0039). */
+		Completeness: {
+			/**
+			 * Format: int64
+			 * @description How many different whole numbers you have; null when that is not certain.
+			 */
+			have?: number | null;
+			/**
+			 * @description Numbers (`5`) and ranges (`7–9`) you do not have: between the first and the last one, and
+			 *     from 1 to the total of a finished series. Empty when that is not certain.
+			 */
+			missing: string[];
+			status?: components['schemas']['SeriesStatus'] | null;
+			/** Format: int64 */
+			total_chapters?: number | null;
+			/** Format: int64 */
+			total_volumes?: number | null;
+			unit?: components['schemas']['SeriesUnit'] | null;
+		};
 		/** @description One entry of the Continue row. */
 		ContinueEntry: {
 			authors: components['schemas']['ContributorInfo'][];
@@ -4260,6 +4279,7 @@ export interface components {
 			age_rating?: string | null;
 			/** @description The people credited as authors of its works (each once). */
 			authors: components['schemas']['ContributorInfo'][];
+			completeness?: components['schemas']['Completeness'] | null;
 			cover_url?: string | null;
 			/** Format: int64 */
 			cover_work_id?: number | null;
@@ -4318,6 +4338,11 @@ export interface components {
 			index?: number | null;
 			name: string;
 		};
+		/**
+		 * @description How a series stands as a whole.
+		 * @enum {string}
+		 */
+		SeriesStatus: 'ongoing' | 'finished' | 'hiatus' | 'cancelled';
 		/** @description A series as the grid shows it. */
 		SeriesSummary: {
 			/** @description `/api/v1/works/{id}/cover` of that work. */
@@ -4349,8 +4374,15 @@ export interface components {
 			 */
 			work_count: number;
 		};
+		/**
+		 * @description What `missing`, `have` count.
+		 * @enum {string}
+		 */
+		SeriesUnit: 'volume' | 'chapter' | 'book';
 		/** @description One work of a series. */
 		SeriesWork: {
+			/** Format: double */
+			chapter_end?: number | null;
 			/** Format: double */
 			chapter_number?: number | null;
 			cover_url?: string | null;
@@ -4386,6 +4418,11 @@ export interface components {
 			series_index?: number | null;
 			subtitle?: string | null;
 			title: string;
+			/**
+			 * Format: double
+			 * @description The last volume and chapter of a file that holds a range. Absent from older servers.
+			 */
+			volume_end?: number | null;
 			/** Format: double */
 			volume_number?: number | null;
 		};
@@ -4841,6 +4878,8 @@ export interface components {
 			 *     as having no match? Use it to offer "Identify".
 			 */
 			can_identify: boolean;
+			/** Format: double */
+			chapter_end?: number | null;
 			/**
 			 * Format: double
 			 * @description Comics: the chapter this work is (`c044.5` is 44.5), if it is one.
@@ -4907,6 +4946,12 @@ export interface components {
 			updated_at: number;
 			/**
 			 * Format: double
+			 * @description The last volume and chapter of a file that holds a range (`v01-03`). Absent from older
+			 *     servers.
+			 */
+			volume_end?: number | null;
+			/**
+			 * Format: double
 			 * @description Comics: the volume this work is (`v03` is 3), if it is one.
 			 */
 			volume_number?: number | null;
@@ -4942,7 +4987,8 @@ export interface components {
 			/**
 			 * @description Fields to unlock (hand back to metadata matching), from `title`, `subtitle`,
 			 *     `description`, `series`, `language`, `isbn`, `asin`, `published_year`, `authors`,
-			 *     `narrators`, `cover`, `genres`, `tags`. Wins over a lock caused by editing the same field in this request.
+			 *     `narrators`, `cover`, `genres`, `tags`,
+			 *     `reading_direction` (which also drops the chosen value: the match and the file say it again). Wins over a lock caused by editing the same field in this request.
 			 */
 			unlock?: string[] | null;
 		};
@@ -4995,6 +5041,8 @@ export interface components {
 			author_sort?: string | null;
 			/** @description Everyone credited (authors, narrators, translators), in credit order. */
 			authors: components['schemas']['ContributorInfo'][];
+			/** Format: double */
+			chapter_end?: number | null;
 			/**
 			 * Format: double
 			 * @description Comics: the chapter this work is, if it is one.
@@ -5043,6 +5091,12 @@ export interface components {
 			series?: components['schemas']['SeriesRef'] | null;
 			subtitle?: string | null;
 			title: string;
+			/**
+			 * Format: double
+			 * @description The last volume and chapter of a file that holds a range (`v01-03`). Absent from older
+			 *     servers.
+			 */
+			volume_end?: number | null;
 			/**
 			 * Format: double
 			 * @description Comics: the volume this work is, if it is one.

@@ -6,6 +6,7 @@ import app.moreader.data.api.ApiJson
 import app.moreader.data.api.SeriesDetailDto
 import app.moreader.data.db.MoreaderDatabase
 import app.moreader.data.model.MetadataSource
+import app.moreader.data.model.SeriesCompleteness
 import app.moreader.data.repo.SeriesCache
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.support.FakeServer
@@ -76,6 +77,20 @@ class SeriesMangaTest {
             assertNull(old.publishedYear)
             assertNull(old.source)
             assertNull(ApiJson.decodeFromString(SeriesDetailDto.serializer(), series()).source)
+        }
+
+    @Test fun `what is missing is read, kept for offline, and absent from an older server`() =
+        runBlocking {
+            val extra =
+                ""","completeness":{"status":"finished","total_volumes":14,"total_chapters":null,""" +
+                    """"missing":["5","7–9"],"unit":"volume","have":10}"""
+            fake.json("GET", "/api/v1/series/4", series(extra))
+            val expected = SeriesCompleteness(listOf("5", "7–9"), "finished", 14, null, "volume", 10)
+            assertEquals(expected, repository().detail(4).completeness)
+            assertEquals(expected, repository().cachedDetail(4)?.completeness)
+
+            fake.json("GET", "/api/v1/series/4", series())
+            assertNull(repository().detail(4).completeness)
         }
 
     @Test fun `only an https page of anilist is linked`() =

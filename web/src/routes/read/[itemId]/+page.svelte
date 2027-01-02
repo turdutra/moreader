@@ -120,7 +120,8 @@
 		if (!following || typeof following.item_id !== 'number') return null;
 		return {
 			href: resolve('/read/[itemId]', { itemId: String(following.item_id) }),
-			label: entryLabel(following) || following.title
+			label: entryLabel(following) || following.title,
+			itemId: following.item_id
 		};
 	});
 	const seriesHref = $derived(series ? resolve('/series/[id]', { id: String(series.id) }) : null);

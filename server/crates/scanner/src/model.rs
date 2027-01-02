@@ -157,6 +157,11 @@ pub struct Metadata {
 /// What only comics have.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ComicMeta {
+    /// The last volume and chapter of a file that holds a range.
+    pub volume_end: Option<f64>,
+    pub chapter_end: Option<f64>,
+    /// How many numbers the series has (`ComicInfo` `Count`).
+    pub count: Option<u32>,
     pub volume: Option<f64>,
     pub chapter: Option<f64>,
     /// `Some(Rtl)` when `ComicInfo.xml` says `YesAndRightToLeft`; `None` leaves it to the reader.

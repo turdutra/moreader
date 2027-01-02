@@ -1027,4 +1027,21 @@
     <string name="car_resume">Continuar</string>
     <string name="car_signed_out">Entre no moreader pelo celular</string>
     <string name="car_empty">Nada aqui ainda</string>
+    <plurals name="completeness_volumes">
+        <item quantity="one">%1$d volume</item>
+        <item quantity="many">%1$d volumes</item>
+        <item quantity="other">%1$d volumes</item>
+    </plurals>
+    <plurals name="completeness_chapters">
+        <item quantity="one">%1$d capítulo</item>
+        <item quantity="many">%1$d capítulos</item>
+        <item quantity="other">%1$d capítulos</item>
+    </plurals>
+    <string name="completeness_have">%1$s de %2$s</string>
+    <string name="completeness_missing">faltando %1$s</string>
+    <string name="completeness_list_last">%1$s e %2$s</string>
+    <string name="completeness_finished">concluída</string>
+    <string name="completeness_ongoing">em andamento</string>
+    <string name="completeness_hiatus">em hiato</string>
+    <string name="completeness_cancelled">cancelada</string>
 </resources>

@@ -13,8 +13,8 @@ import kotlin.math.sqrt
  * width x height x 4 bytes stays under [BUDGET_BYTES]; a bigger image is scaled down to fit (never up: the
  * request is `Precision.INEXACT`, so a page narrower than asked stays as narrow as it is).
  *
- * Scaling costs sharpness on very tall strips (an 800x30000 page decodes to about 480x18000); cutting such an
- * image into tiles that are decoded on demand would keep every pixel and is future work.
+ * A tall page would lose its sharpness that way: the reader decodes those in strips ([TallDecoder]), with a larger limit
+ * for all of them together.
  */
 internal object PageDecode {
     /** Largest decoded page: 32 MB, 8 megapixels. */
