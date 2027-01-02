@@ -120,6 +120,15 @@ services:
       # MOREADER_LIBRETRANSLATE_URL: http://libretranslate:5000
       # Its API key, if you made it ask for one.
       # MOREADER_LIBRETRANSLATE_KEY: ""
+      # Better voices for read aloud, from your own speech server (the kokoro service commented out
+      # at the end of this file). The text being read goes to that server only.
+      # MOREADER_TTS_URL: http://kokoro:8880/v1
+      # Its API key, if it asks for one.
+      # MOREADER_TTS_KEY: ""
+      # The model to ask for (default kokoro).
+      # MOREADER_TTS_MODEL: kokoro
+      # Only for a server that cannot list its voices: id:language:name, separated by commas.
+      # MOREADER_TTS_VOICES: "alloy:en:Alloy,nova:en:Nova"
       # Offline dictionaries are not set here: install them on the Admin page, which downloads them
       # from kaikki.org into /config/dictionaries (README, "Dictionaries").
 
@@ -152,3 +161,16 @@ services:
   #   security_opt:
   #     - no-new-privileges:true
   #   mem_limit: 2g
+
+  # Optional: better voices for read aloud (README, "Better voices"). Uncomment it and
+  # MOREADER_TTS_URL above. Kokoro-FastAPI on the CPU; the model is inside the image (a download of
+  # some GB). No `ports`: it has no login, so only moreader may reach it.
+  # kokoro:
+  #   image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0
+  #   container_name: kokoro
+  #   restart: unless-stopped
+  #   cap_drop:
+  #     - ALL
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   mem_limit: 3g

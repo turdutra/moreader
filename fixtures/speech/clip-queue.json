@@ -1,0 +1,135 @@
+[
+  {
+    "name": "one sentence ahead",
+    "steps": [
+      [["say", "a", ["b", "c"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [["ready", "b"], []],
+      [["ended"], []],
+      [
+        ["say", "b", ["c", "d"]],
+        ["drop:a", "play:b", "fetch:c"]
+      ]
+    ]
+  },
+  {
+    "name": "two ahead after a sentence had to be waited for",
+    "steps": [
+      [["say", "a", ["b", "c"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [["ended"], []],
+      [["say", "b", ["c", "d"]], ["drop:a"]],
+      [
+        ["ready", "b"],
+        ["play:b", "fetch:c"]
+      ],
+      [["ready", "c"], ["fetch:d"]],
+      [["ready", "d"], []]
+    ]
+  },
+  {
+    "name": "pause keeps what was fetched",
+    "steps": [
+      [["say", "a", ["b"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [["stop"], ["halt"]],
+      [["ready", "b"], []],
+      [["say", "a", ["b"]], ["play:a"]]
+    ]
+  },
+  {
+    "name": "seeking drops what is no longer wanted",
+    "steps": [
+      [["say", "a", ["b"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [
+        ["say", "c", ["d"]],
+        ["halt", "drop:a", "abort:b", "fetch:c"]
+      ],
+      [
+        ["say", "b", ["c"]],
+        ["abort:c", "fetch:b"]
+      ],
+      [["ready", "c"], []],
+      [
+        ["ready", "b"],
+        ["play:b", "fetch:c"]
+      ]
+    ]
+  },
+  {
+    "name": "a failed sentence is asked for once more",
+    "steps": [
+      [["say", "a", []], ["fetch:a"]],
+      [["failed", "a"], ["fetch:a"]],
+      [["ready", "a"], ["play:a"]]
+    ]
+  },
+  {
+    "name": "two failures give it up",
+    "steps": [
+      [["say", "a", ["b"]], ["fetch:a"]],
+      [["failed", "a"], ["fetch:a"]],
+      [["failed", "a"], ["giveup:a"]],
+      [["ready", "a"], []]
+    ]
+  },
+  {
+    "name": "a sentence that failed ahead is given up when it is its turn",
+    "steps": [
+      [["say", "a", ["b"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [["failed", "b"], ["fetch:b"]],
+      [["failed", "b"], []],
+      [["ended"], []],
+      [
+        ["say", "b", ["c"]],
+        ["drop:a", "giveup:b"]
+      ]
+    ]
+  },
+  {
+    "name": "a pause forgets the failures",
+    "steps": [
+      [["say", "a", ["b"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [["failed", "b"], ["fetch:b"]],
+      [["failed", "b"], []],
+      [["stop"], ["halt"]],
+      [
+        ["say", "b", []],
+        ["drop:a", "fetch:b"]
+      ]
+    ]
+  },
+  {
+    "name": "closing lets everything go",
+    "steps": [
+      [["say", "a", ["b"]], ["fetch:a"]],
+      [
+        ["ready", "a"],
+        ["play:a", "fetch:b"]
+      ],
+      [["close"], ["halt", "drop:a", "abort:b"]],
+      [["ready", "b"], []]
+    ]
+  }
+]

@@ -76,6 +76,7 @@ dependencies = [
  "dictionary",
  "domain",
  "flate2",
+ "futures-util",
  "http-body-util",
  "httpdate",
  "image",

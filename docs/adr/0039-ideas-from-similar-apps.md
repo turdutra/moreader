@@ -137,6 +137,22 @@ switch "Simple PDF view". Until it was tried on a phone, the new one is the opti
 `MOREADER_TTS_URL` names a speech server of one's own with OpenAI's interface (`/v1/audio/speech`), for example Kokoro. Web and app then offer its voices beside those of the
 device. The text goes to that server and nowhere else, sentence by sentence, prepared one ahead; it is not stored or logged.
 
+#### Decided while building (slice 10)
+- **The device's voice stays the default.** Nothing is sent to the speech server until somebody picks one of its voices. The
+  choice is kept per language of the book, on the device.
+- **The address.** With or without `/v1`: it is added when missing. Voices without a known language are offered for every book.
+  Kokoro's names give the language (`af_` en-US, `bf_` en-GB, `pf_`/`pm_` pt-BR, ...). `language` in `POST /api/v1/speech` is
+  accepted and not passed on: OpenAI's interface has no such field, the voice decides.
+- **Limits.** 1000 characters, 8 MiB and 60 s a sentence, 4 sentences at a time for everyone, 120 a minute per user.
+- **Only MP3** is passed on, asked at speed 1; players change the speed and keep the pitch.
+- **Fetching ahead:** one sentence, two once one had to be waited for, one request at a time. A failed sentence is asked for
+  once more; then the device's voice goes on, until a voice is chosen again or read aloud is started again. The rule is one
+  table, `fixtures/speech/clip-queue.json`, for the web and the app. Web: at the end of a chapter the next sentence is not
+  known, so there can be a short wait.
+- **Android EPUB** is read by the app's own sentence reader (as MOBI is) over Readium's content iterator when the server has a
+  speech server, because Readium's TTS navigator never tells an engine the next sentence. Without one, nothing changed.
+- **PDF** is not affected here: whatever reads a PDF aloud can use the same speaker (web) and voicebox (app).
+
 ### 12. Finding duplicates
 Added on 2027-01-01 (the owner), with 13. Today books are joined by themselves when the title and an author are the same and the formats differ (ADR 0006); nobody is told of
 the copies that are left.

@@ -1015,4 +1015,8 @@
     <string name="completeness_ongoing">ongoing</string>
     <string name="completeness_hiatus">on hiatus</string>
     <string name="completeness_cancelled">cancelled</string>
+    <string name="server_error_speech_disabled">This server has no speech server.</string>
+    <string name="server_error_speech_unavailable">The speech server cannot be reached.</string>
+    <string name="server_error_speech_failed">The speech server could not read this aloud.</string>
+    <string name="server_error_speech_busy">The speech server is busy. Try again shortly.</string>
 </resources>

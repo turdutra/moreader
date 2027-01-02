@@ -117,6 +117,25 @@ class ReadAloudControllerTest {
             assertSame(engine.player, router.speech.value)
         }
 
+    @Test fun `the voice chosen is kept for the book's language`() =
+        runTest {
+            val kept = mutableListOf<Pair<String?, String?>>()
+            val engine = FakeEngine()
+            val c =
+                ReadAloudController(
+                    scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+                    audiobook = { audiobook },
+                    router = router,
+                    voiceFor = { language -> "voice of $language" },
+                    saveVoice = { language, id -> kept += language to id },
+                )
+            assertEquals("voice of pt", c.savedVoice("pt"))
+            c.start("book") { engine }
+            c.setVoice("server:pf_dora", "pt")
+            assertEquals("voice server:pf_dora", engine.calls.last())
+            assertEquals(listOf<Pair<String?, String?>>("pt" to "server:pf_dora"), kept)
+        }
+
     @Test fun `leaving the book stops it, leaving another does not`() =
         runTest {
             val engine = FakeEngine()

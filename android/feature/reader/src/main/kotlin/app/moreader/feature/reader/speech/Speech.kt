@@ -10,6 +10,8 @@ data class SpeechVoice(
     val label: String,
     /** The voice sends the text to a server of its maker to speak it. */
     val needsNetwork: Boolean,
+    /** A voice of the server's speech server (ADR 0039). */
+    val server: Boolean = false,
 )
 
 /** What an engine is doing. */
@@ -27,6 +29,8 @@ data class SpeechState(
     val voices: List<SpeechVoice> = emptyList(),
     /** The chosen voice, or null for the phone's default. */
     val voiceId: String? = null,
+    /** The server's voice was not there and the phone's goes on; said once. */
+    val fellBack: Boolean = false,
 )
 
 /** One book being read aloud. Lives on the main thread. */
@@ -84,9 +88,19 @@ interface ReadAloud {
 
     fun setSpeed(speed: Float)
 
-    fun setVoice(id: String?)
+    /** [language] is the book's: the choice is kept for it. */
+    fun setVoice(
+        id: String?,
+        language: String? = null,
+    )
 
     fun stop()
+
+    /** The voices of the server's speech server, when the app can ask for them. */
+    val server: SpeechServer? get() = null
+
+    /** The voice chosen before for books in [language]. */
+    suspend fun savedVoice(language: String?): String? = null
 }
 
 /** The speeds the reader offers. */

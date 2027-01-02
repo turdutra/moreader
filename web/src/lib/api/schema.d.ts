@@ -1558,6 +1558,40 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/speech': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Speak a sentence: MP3 at normal speed (players change the speed themselves). */
+		post: operations['speak'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/speech/voices': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The voices of the speech server. */
+		get: operations['speech_voices'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/translate': {
 		parameters: {
 			query?: never;
@@ -3126,6 +3160,12 @@ export interface components {
 			 */
 			shelves?: boolean;
 			/**
+			 * @description `GET /api/v1/speech/voices` and `POST /api/v1/speech` work: the admin set
+			 *     `MOREADER_TTS_URL`. Always sent; optional here because older servers do not have it
+			 *     (absent means false).
+			 */
+			speech?: boolean;
+			/**
 			 * @description `POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always
 			 *     sent; optional here because older servers do not have it (absent means false).
 			 */
@@ -4535,6 +4575,22 @@ export interface components {
 			provider: string;
 			/** @description The https page of the entry there. */
 			url: string;
+		};
+		SpeechRequest: {
+			/** @description The language of the book (`en`, `pt-BR`); the voice decides how the text is read. */
+			language?: string;
+			/** @description 1 to 1000 characters. */
+			text: string;
+			/** @description The `id` of a voice. */
+			voice: string;
+		};
+		/** @description One voice of the speech server. */
+		SpeechVoice: {
+			/** @description What `POST /api/v1/speech` takes as `voice`. */
+			id: string;
+			/** @description `en-US`, `pt-BR`; empty when it is not known (offer the voice for every book). */
+			language: string;
+			name: string;
 		};
 		/** @description The answer of `POST /api/v1/items/{id}/split`. */
 		SplitResponse: {
@@ -10634,6 +10690,148 @@ export interface operations {
 			};
 			/** @description All password hashing slots are busy (`server_busy`); see `Retry-After` */
 			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	speak: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['SpeechRequest'];
+			};
+		};
+		responses: {
+			/** @description The audio, `Cache-Control: no-store` */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'audio/mpeg': number[];
+				};
+			};
+			/** @description Empty or too long text, or a bad voice (`invalid_request`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No speech server is set up (`speech_disabled`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The request body is too large (`invalid_request`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description More than 120 in a minute (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description The speech server cannot be reached (`speech_unavailable`) or did not answer properly (`speech_failed`) */
+			502: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Busy (`server_busy`, `speech_busy`); see `Retry-After` */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	speech_voices: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SpeechVoice'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No speech server is set up (`speech_disabled`; `GET /api/v1/info` says `features.speech: false`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description It cannot be reached (`speech_unavailable`) or did not answer properly (`speech_failed`) */
+			502: {
 				headers: {
 					[name: string]: unknown;
 				};

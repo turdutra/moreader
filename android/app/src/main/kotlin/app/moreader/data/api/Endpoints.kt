@@ -119,8 +119,13 @@ object Endpoints {
     val findDeletedItems = Endpoint("find_deleted_items", "POST", "/api/v1/items/deleted")
     val listItemAnnotations = Endpoint("list_item_annotations", "GET", "/api/v1/items/{id}/annotations")
 
+    val speechVoices = Endpoint("speech_voices", "GET", "/api/v1/speech/voices")
+    val speak = Endpoint("speak", "POST", "/api/v1/speech")
+
     val all =
         listOf(
+            speechVoices,
+            speak,
             info,
             login,
             logout,
@@ -241,6 +246,8 @@ object ApiSchemas {
             "EmptiedTrash" to EmptiedTrashDto.serializer().descriptor,
             "ServerInfo" to ServerInfoDto.serializer().descriptor,
             "Features" to FeaturesDto.serializer().descriptor,
+            "SpeechVoice" to SpeechVoiceDto.serializer().descriptor,
+            "SpeechRequest" to SpeechRequestDto.serializer().descriptor,
             "LibraryPage" to LibraryPageDto.serializer().descriptor,
             "LibraryEntry" to LibraryEntryDto.serializer().descriptor,
             "LoginRequest" to LoginRequestDto.serializer().descriptor,

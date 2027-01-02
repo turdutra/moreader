@@ -126,4 +126,7 @@
     <string name="reader_return_place">Voltar para onde eu estava</string>
     <string name="reader_footnote">Nota de rodapé</string>
     <string name="reader_go_to_note">Ir para a nota</string>
+    <string name="reader_speak_server_voices">Vozes deste servidor</string>
+    <string name="reader_speak_phone_voices">Vozes do celular</string>
+    <string name="reader_speak_voice_fell_back">A voz do servidor não está disponível. A leitura continua com a voz do aparelho.</string>
 </resources>

@@ -31,6 +31,22 @@ data class FeaturesDto(
     @SerialName("library_entries") val libraryEntries: Boolean = false,
     /** Shelves and one filter (ADR 0036). */
     val shelves: Boolean = false,
+    /** A speech server for read aloud (ADR 0039). */
+    val speech: Boolean = false,
+)
+
+@Serializable
+data class SpeechVoiceDto(
+    val id: String,
+    val name: String,
+    val language: String,
+)
+
+@Serializable
+data class SpeechRequestDto(
+    val text: String,
+    val voice: String,
+    val language: String,
 )
 
 @Serializable

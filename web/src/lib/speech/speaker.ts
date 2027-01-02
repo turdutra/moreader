@@ -13,6 +13,8 @@ export interface Sentence {
 }
 
 export interface SpeechSource {
+	/** The sentences of the block after the current one, without going there (for fetching ahead). */
+	peek?(): string[];
 	/** The sentences from where the reader is; null when there is nothing to read. */
 	first(): Promise<Sentence[] | null>;
 	/** The next block of sentences; null at the end of the book. */
@@ -30,7 +32,8 @@ export interface Utterance {
 }
 
 export interface Synth<U extends Utterance> {
-	speak(utterance: U): void;
+	/** `upcoming`: what will be said after this one, for a synthesiser that prepares ahead. */
+	speak(utterance: U, upcoming?: () => string[]): void;
 	cancel(): void;
 }
 
@@ -43,6 +46,10 @@ export interface SpeakerOptions<U extends Utterance> {
 	source: SpeechSource;
 	onState: (state: SpeechState) => void;
 	onError: (message: string) => void;
+	/** The longest piece the voice takes at once. */
+	maxLength?: () => number;
+	/** The server's voice failed: true to say the sentence again (with another voice). */
+	fallback?: () => boolean;
 }
 
 export class Speaker<U extends Utterance> {
@@ -138,7 +145,7 @@ export class Speaker<U extends Utterance> {
 	private say(run: number): void {
 		const sentence = this.queue[this.index];
 		if (!sentence) return void this.load(run, () => this.options.source.next());
-		const chunks = chunkText(sentence.text);
+		const chunks = chunkText(sentence.text, this.options.maxLength?.());
 		if (this.chunk >= chunks.length) {
 			this.index += 1;
 			this.chunk = 0;
@@ -154,12 +161,27 @@ export class Speaker<U extends Utterance> {
 		utterance.onerror = (event: { error?: string }) => {
 			if (run !== this.run) return;
 			if (event.error === 'interrupted' || event.error === 'canceled') return;
+			if (event.error === 'server' && this.options.fallback?.()) {
+				this.chunk = 0;
+				return this.say(run);
+			}
 			this.fail(
 				event.error === 'not-allowed' ? t('web.reader.speechBlocked') : t('web.reader.speechVoice')
 			);
 		};
 		this.current = utterance;
-		this.options.synth.speak(utterance);
+		this.options.synth.speak(utterance, () => this.upcoming(chunks));
+	}
+
+	/** The two pieces after the one being said. */
+	private upcoming(chunks: string[]): string[] {
+		const out = chunks.slice(this.chunk + 1, this.chunk + 3);
+		const add = (text: string) => out.push(...chunkText(text, this.options.maxLength?.()));
+		for (let i = this.index + 1; out.length < 2 && i < this.queue.length; i++) {
+			add(this.queue[i].text);
+		}
+		if (out.length < 2) this.options.source.peek?.().forEach(add);
+		return out.slice(0, 2);
 	}
 
 	private fail(message: string): void {

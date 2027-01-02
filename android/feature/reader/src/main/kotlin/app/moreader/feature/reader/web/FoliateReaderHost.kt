@@ -36,6 +36,7 @@ import app.moreader.feature.reader.speech.AndroidVoicebox
 import app.moreader.feature.reader.speech.SentenceSource
 import app.moreader.feature.reader.speech.SentenceSpeech
 import app.moreader.feature.reader.speech.SpokenSentence
+import app.moreader.feature.reader.speech.serverVoicebox
 import app.moreader.marks.markDrawn
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -132,11 +133,19 @@ internal fun FoliateReaderHost(
                                 session.speech = {
                                     speech[0]?.close()
                                     val source = pageSentences(::run)
+                                    val server = session.readAloud?.server?.takeIf { it.offered() }
+                                    val saved = session.readAloud?.savedVoice(session.language)
                                     SentenceSpeech(
                                         source = source,
                                         title = session.title,
                                         speed = 1f,
-                                        voicebox = { AndroidVoicebox(context, session.language, it) },
+                                        voicebox = {
+                                            if (server != null) {
+                                                serverVoicebox(context, server, session.language, saved, it)
+                                            } else {
+                                                AndroidVoicebox(context, session.language, it, saved)
+                                            }
+                                        },
                                     ).also { speech[0] = it }
                                 }
                             }
@@ -215,7 +224,11 @@ internal fun FoliateReaderHost(
                             }
 
                             is FoliateEvent.Sentences -> {
-                                speech[0]?.deliver(event.request, event.sentences.map { SpokenSentence(it.id, it.text) })
+                                speech[0]?.deliver(
+                                    event.request,
+                                    event.sentences.map { SpokenSentence(it.id, it.text) },
+                                    event.ahead,
+                                )
                             }
                         }
                     },

@@ -107,6 +107,8 @@ sealed interface FoliateEvent {
     data class Sentences(
         val request: Int,
         val sentences: List<Sentence>,
+        /** The first sentences after this block, when the page knows them. */
+        val ahead: List<String> = emptyList(),
     ) : FoliateEvent {
         data class Sentence(
             /** The name the page knows it by, to mark it. */
@@ -290,7 +292,7 @@ object FoliateMessages {
     private fun sentences(obj: JsonObject): FoliateEvent? {
         val request = obj.request() ?: return null
         val list = obj["sentences"] as? JsonArray ?: return null
-        if (!obj.only("type", "request", "sentences") || list.size > MAX_SENTENCES) return null
+        if (!obj.only("type", "request", "sentences", "ahead") || list.size > MAX_SENTENCES) return null
         val sentences =
             list.map { item ->
                 val sentence = item as? JsonObject ?: return null
@@ -299,7 +301,14 @@ object FoliateMessages {
                 val text = sentence.string("text")?.takeIf { it.length <= MAX_SELECTION_CHARS } ?: return null
                 FoliateEvent.Sentences.Sentence(id, text)
             }
-        return FoliateEvent.Sentences(request, sentences)
+        val ahead =
+            (obj["ahead"] as? JsonArray)
+                .orEmpty()
+                .take(2)
+                .mapNotNull { item ->
+                    (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= MAX_SELECTION_CHARS }
+                }
+        return FoliateEvent.Sentences(request, sentences, ahead)
     }
 
     private fun isCfi(value: String) = value.length <= MAX_CFI_CHARS && value.startsWith("epubcfi(") && value.endsWith(")")

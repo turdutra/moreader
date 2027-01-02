@@ -90,6 +90,9 @@ import app.moreader.feature.reader.readium.ReadiumReaderHost
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.feature.reader.speech.ReadiumSpeech
+import app.moreader.feature.reader.speech.epubSentenceSpeech
+import app.moreader.feature.reader.speech.serverVoiceId
+import app.moreader.feature.reader.speech.serverVoicebox
 import app.moreader.feature.reader.web.FoliateReaderHost
 import app.moreader.feature.reader.web.TocEntry
 import app.moreader.feature.reader.web.webViewsWork
@@ -199,6 +202,7 @@ fun BookReader(
     val latestTurn by rememberUpdatedState(onUserTurn)
     session.userTurn = { latestTurn() }
     session.visitedFrom = returnTo
+    session.readAloud = readAloud
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -414,7 +418,7 @@ fun BookReader(
                         onPrevious = { readAloud?.previous() },
                         onNext = { readAloud?.next() },
                         onSpeed = { readAloud?.setSpeed(it) },
-                        onVoice = { readAloud?.setVoice(it) },
+                        onVoice = { readAloud?.setVoice(it, session.language) },
                         onStop = { readAloud?.stop() },
                     )
                 } else {
@@ -435,14 +439,30 @@ fun BookReader(
                                             if (book.format == BookFormat.Epub) {
                                                 {
                                                     if (book.isHere()) {
-                                                        ReadiumSpeech.create(
-                                                            context.applicationContext,
-                                                            book.file,
-                                                            session.position,
-                                                            session.title,
-                                                            speed = 1f,
-                                                            onStopRequested = readAloud::stop,
-                                                        )
+                                                        val server = readAloud.server?.takeIf { it.offered() }
+                                                        val saved = readAloud.savedVoice(session.language)
+                                                        if (server != null) {
+                                                            val app = context.applicationContext
+                                                            epubSentenceSpeech(
+                                                                app,
+                                                                book.file,
+                                                                session.position,
+                                                                session.title,
+                                                                voicebox = { serverVoicebox(app, server, session.language, saved, it) },
+                                                            )
+                                                        } else {
+                                                            ReadiumSpeech
+                                                                .create(
+                                                                    context.applicationContext,
+                                                                    book.file,
+                                                                    session.position,
+                                                                    session.title,
+                                                                    speed = 1f,
+                                                                    onStopRequested = readAloud::stop,
+                                                                )?.also { engine ->
+                                                                    saved?.takeIf { serverVoiceId(it) == null }?.let(engine::setVoice)
+                                                                }
+                                                        }
                                                     } else {
                                                         null
                                                     }

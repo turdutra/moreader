@@ -8052,6 +8052,191 @@
         }
       }
     },
+    "/api/v1/speech": {
+      "post": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "Speak a sentence: MP3 at normal speed (players change the speed themselves).",
+        "operationId": "speak",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeechRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The audio, `Cache-Control: no-store`",
+            "content": {
+              "audio/mpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty or too long text, or a bad voice (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No speech server is set up (`speech_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is too large (`invalid_request`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 120 in a minute (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The speech server cannot be reached (`speech_unavailable`) or did not answer properly (`speech_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Busy (`server_busy`, `speech_busy`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/speech/voices": {
+      "get": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "The voices of the speech server.",
+        "operationId": "speech_voices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpeechVoice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No speech server is set up (`speech_disabled`; `GET /api/v1/info` says `features.speech: false`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "It cannot be reached (`speech_unavailable`) or did not answer properly (`speech_failed`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/translate": {
       "post": {
         "tags": [
@@ -13580,6 +13765,10 @@
             "type": "boolean",
             "description": "Shelves (ADR 0036): `tags` and `shelves` in the facets and in the default filter, lists in\n`tag` and `in_collection`, `sort=shelf`, and correcting genres and tags without being an\nadmin. Always sent; optional here because older servers do not have it."
           },
+          "speech": {
+            "type": "boolean",
+            "description": "`GET /api/v1/speech/voices` and `POST /api/v1/speech` work: the admin set\n`MOREADER_TTS_URL`. Always sent; optional here because older servers do not have it\n(absent means false)."
+          },
           "translate": {
             "type": "boolean",
             "description": "`POST /api/v1/translate` works: the admin set `MOREADER_LIBRETRANSLATE_URL`. Always\nsent; optional here because older servers do not have it (absent means false)."
@@ -16687,6 +16876,49 @@
           }
         }
       },
+      "SpeechRequest": {
+        "type": "object",
+        "required": [
+          "text",
+          "voice"
+        ],
+        "properties": {
+          "language": {
+            "type": "string",
+            "description": "The language of the book (`en`, `pt-BR`); the voice decides how the text is read."
+          },
+          "text": {
+            "type": "string",
+            "description": "1 to 1000 characters."
+          },
+          "voice": {
+            "type": "string",
+            "description": "The `id` of a voice."
+          }
+        }
+      },
+      "SpeechVoice": {
+        "type": "object",
+        "description": "One voice of the speech server.",
+        "required": [
+          "id",
+          "name",
+          "language"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What `POST /api/v1/speech` takes as `voice`."
+          },
+          "language": {
+            "type": "string",
+            "description": "`en-US`, `pt-BR`; empty when it is not known (offer the voice for every book)."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "SplitResponse": {
         "type": "object",
         "description": "The answer of `POST /api/v1/items/{id}/split`.",
@@ -18299,6 +18531,10 @@
     {
       "name": "dictionaries",
       "description": "Offline dictionaries, lookups and translation (ADR 0020)"
+    },
+    {
+      "name": "speech",
+      "description": "Read aloud with a speech server of one's own (ADR 0039)"
     },
     {
       "name": "ereaders",

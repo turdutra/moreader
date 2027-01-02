@@ -3,6 +3,7 @@ package app.moreader.audio
 import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.feature.reader.speech.SpeechEngine
+import app.moreader.feature.reader.speech.SpeechServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,6 +28,9 @@ class ReadAloudController(
     private val router: SessionRouter,
     private val savedSpeed: suspend () -> Float = { 1f },
     private val saveSpeed: suspend (Float) -> Unit = {},
+    override val server: SpeechServer? = null,
+    private val voiceFor: suspend (language: String?) -> String? = { null },
+    private val saveVoice: suspend (language: String?, id: String?) -> Unit = { _, _ -> },
 ) : ReadAloud {
     private val _state = MutableStateFlow(ReadAloudState())
     override val state: StateFlow<ReadAloudState> = _state.asStateFlow()
@@ -121,9 +125,16 @@ class ReadAloudController(
         scope.launch { saveSpeed(speed) }
     }
 
-    override fun setVoice(id: String?) {
-        engine?.setVoice(id)
+    override fun setVoice(
+        id: String?,
+        language: String?,
+    ) {
+        val current = engine ?: return
+        current.setVoice(id)
+        scope.launch { saveVoice(language, id) }
     }
+
+    override suspend fun savedVoice(language: String?): String? = voiceFor(language)
 
     override fun stop() {
         jobs.forEach { it.cancel() }

@@ -2,6 +2,8 @@ package app.moreader.feature.reader.speech
 
 import android.os.Looper
 import androidx.media3.common.Player
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,6 +38,12 @@ private class FakeVoice(
 
     override fun setVoice(id: String?) {
         chosen = id
+    }
+
+    var coming = emptyList<String>()
+
+    override fun prepare(upcoming: List<String>) {
+        coming = upcoming
     }
 
     override fun release() {
@@ -173,5 +181,22 @@ class SentenceSpeechTest {
         speech.close()
         assertTrue(voice.released)
         assertEquals("stop", source.calls.last())
+    }
+
+    @Test
+    fun theVoiceHearsWhatComesNextAndTheLocatorIsThePlace() {
+        voice.listener.onReady(emptyList())
+        val place = JsonObject(mapOf("href" to JsonPrimitive("a.xhtml")))
+        speech.deliver(
+            source.request,
+            listOf(SpokenSentence("0", "one", place), SpokenSentence("1", "two")),
+            listOf("three", "four"),
+        )
+        assertEquals(listOf("two", "three"), voice.coming)
+        assertEquals(place, speech.state.value.sentence)
+        voice.listener.onFellBack()
+        assertTrue(speech.state.value.fellBack)
+        speech.setVoice("x")
+        assertFalse(speech.state.value.fellBack)
     }
 }

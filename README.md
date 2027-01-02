@@ -119,6 +119,10 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_PARSE_TIMEOUT_SECS` | `60` | A file whose parser takes longer is set aside. |
 | `MOREADER_LIBRETRANSLATE_URL` | unset | Your own [LibreTranslate](#translation-optional) server, e.g. `http://libretranslate:5000`. Turns on translation in the web reader. |
 | `MOREADER_LIBRETRANSLATE_KEY` | unset | Its API key, if it asks for one. |
+| `MOREADER_TTS_URL` | unset | Your own [speech server](#better-voices-optional), e.g. `http://kokoro:8880/v1`. Adds its voices to read aloud. |
+| `MOREADER_TTS_KEY` | unset | Its API key, if it asks for one. |
+| `MOREADER_TTS_MODEL` | `kokoro` | The model asked for. |
+| `MOREADER_TTS_VOICES` | unset | `id:language:name,...` for a server that cannot list its voices. |
 | `RUST_LOG` | `info` | Log level |
 
 ## Memory and limits
@@ -412,6 +416,34 @@ shows the dictionary only.
 LibreTranslate and nowhere else; moreader does not log or store it. Dictionary lookups stay inside
 moreader. (LibreTranslate itself downloads its language models from the internet when it first
 starts.)
+
+## Better voices (optional)
+
+Read aloud uses the voices of the browser or the phone. With a speech server of your own that has
+OpenAI's speech interface, for example
+[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (an example is commented in
+[compose.yaml](compose.yaml)), set `MOREADER_TTS_URL` and the web and the app offer its voices too,
+for EPUB, MOBI, AZW3 and FB2. Choose one in the voice menu of read aloud; the choice is kept on the
+device, for each language.
+
+`MOREADER_TTS_URL` is the base address of the interface: moreader asks `{url}/audio/speech` and
+`{url}/audio/voices`, with `/v1` added if the value does not end in it. So `http://kokoro:8880` and
+`http://kokoro:8880/v1` are the same. A server that cannot list its voices needs
+`MOREADER_TTS_VOICES`, e.g. `alloy:en:Alloy,nova:en:Nova` (a voice without a language is offered for
+every book).
+
+**Privacy:** while a server voice reads, the text goes sentence by sentence (the next one or two
+ahead) from the device to your moreader server and on to *your* speech server, and nowhere else.
+Neither the text nor the audio is logged, stored or cached by moreader; the app and the browser keep
+the audio in memory only. With the device's own voice nothing is sent.
+
+**Memory and speed:** the speech server needs a few GB of memory (the example limits it to 3 GB) and
+on a small CPU may be slower than the reading, which is heard as pauses. Nobody has measured this on
+the hardware moreader runs on. When it cannot be reached, or fails twice on a sentence, reading goes
+on with the device's voice and says so.
+
+**Languages:** Kokoro has Brazilian Portuguese voices (`pf_...`, `pm_...`) besides English and
+others. Nobody here has judged how good they are.
 
 ## Folders, hiding and your own organisation
 

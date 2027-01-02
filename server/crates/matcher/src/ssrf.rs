@@ -213,6 +213,7 @@ pub struct ConfiguredEndpoint {
     client: reqwest::Client,
     url: reqwest::Url,
     max_bytes: usize,
+    bearer: Option<String>,
 }
 
 /// Never the whole URL in logs: it could carry a password or a token.
@@ -256,36 +257,78 @@ impl ConfiguredEndpoint {
             client,
             url,
             max_bytes,
+            bearer: None,
         })
     }
 
-    /// POST a JSON document; the status and the body of the answer.
-    pub async fn post_json(&self, body: String) -> Result<(u16, Vec<u8>), EndpointError> {
-        let failed = |e: reqwest::Error| {
-            if e.is_timeout() {
-                EndpointError::Timeout
-            } else {
-                EndpointError::Unreachable(e.without_url().to_string())
-            }
-        };
-        let mut response = self
-            .client
-            .post(self.url.clone())
-            .header("content-type", "application/json")
+    /// Send `Authorization: Bearer <key>` with every request.
+    #[must_use]
+    pub fn with_bearer(mut self, key: Option<String>) -> Self {
+        self.bearer = key;
+        self
+    }
+
+    fn request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
+        let request = self.client.request(method, self.url.clone());
+        match &self.bearer {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }
+    }
+
+    fn failed(e: reqwest::Error) -> EndpointError {
+        if e.is_timeout() {
+            EndpointError::Timeout
+        } else {
+            EndpointError::Unreachable(e.without_url().to_string())
+        }
+    }
+
+    /// GET a document; the status and the body of the answer.
+    pub async fn get(&self) -> Result<(u16, Vec<u8>), EndpointError> {
+        let response = self
+            .request(reqwest::Method::GET)
             .header("accept", "application/json")
+            .send()
+            .await
+            .map_err(Self::failed)?;
+        self.read(response).await
+    }
+
+    /// POST a JSON document and hand back the answer before its body is read, to pass it on. The
+    /// timeout still covers the whole body; the **size** is the caller's to cap.
+    pub async fn post_json_stream(&self, body: String) -> Result<reqwest::Response, EndpointError> {
+        self.request(reqwest::Method::POST)
+            .header("content-type", "application/json")
             .body(body)
             .send()
             .await
-            .map_err(failed)?;
+            .map_err(Self::failed)
+    }
+
+    async fn read(&self, mut response: reqwest::Response) -> Result<(u16, Vec<u8>), EndpointError> {
         let status = response.status().as_u16();
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(failed)? {
+        while let Some(chunk) = response.chunk().await.map_err(Self::failed)? {
             if bytes.len() + chunk.len() > self.max_bytes {
                 return Err(EndpointError::TooLarge);
             }
             bytes.extend_from_slice(&chunk);
         }
         Ok((status, bytes))
+    }
+
+    /// POST a JSON document; the status and the body of the answer.
+    pub async fn post_json(&self, body: String) -> Result<(u16, Vec<u8>), EndpointError> {
+        let response = self
+            .request(reqwest::Method::POST)
+            .header("content-type", "application/json")
+            .header("accept", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(Self::failed)?;
+        self.read(response).await
     }
 }
 

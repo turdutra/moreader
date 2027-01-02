@@ -213,7 +213,11 @@
 			"path_taken": "There is another file in its place now: {detail}",
 			"other_filesystem": "This file is on another disk or dataset than the library folder, so it cannot go to the trash.",
 			"trash_files_gone": "The files are not in the trash folder any more.",
-			"partly_in_library": "A part of this book is still in the library. Restore it, then delete it again."
+			"partly_in_library": "A part of this book is still in the library. Restore it, then delete it again.",
+			"speech_disabled": "This server has no speech server.",
+			"speech_unavailable": "The speech server cannot be reached.",
+			"speech_failed": "The speech server could not read this aloud.",
+			"speech_busy": "The speech server is busy. Try again shortly."
 		},
 		"books": "{count, plural, one {# book} other {# books}}",
 		"addToFolder": "Add to folder…",
@@ -1399,7 +1403,11 @@
 		"largerText": "Larger text",
 		"highlightsBookmarks": "Highlights and bookmarks",
 		"footnote": "Footnote",
-		"goToNote": "Go to the note"
+		"goToNote": "Go to the note",
+		"serverVoices": "This server's voices",
+		"browserVoices": "Browser voices",
+		"phoneVoices": "Phone voices",
+		"voiceFellBack": "The server's voice is not available. Going on with the device's voice."
 	},
 	"android": {
 		"app": {
@@ -2329,7 +2337,11 @@
 			"completeness_finished": "@common.completeness.finished",
 			"completeness_ongoing": "@common.completeness.ongoing",
 			"completeness_hiatus": "@common.completeness.hiatus",
-			"completeness_cancelled": "@common.completeness.cancelled"
+			"completeness_cancelled": "@common.completeness.cancelled",
+			"server_error_speech_disabled": "@common.serverError.speech_disabled",
+			"server_error_speech_unavailable": "@common.serverError.speech_unavailable",
+			"server_error_speech_failed": "@common.serverError.speech_failed",
+			"server_error_speech_busy": "@common.serverError.speech_busy"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -2452,7 +2464,10 @@
 			"reader_clippings_count": "@common.clippingsInBook",
 			"reader_return_place": "@common.backToMyPlace",
 			"reader_footnote": "@reader.footnote",
-			"reader_go_to_note": "@reader.goToNote"
+			"reader_go_to_note": "@reader.goToNote",
+			"reader_speak_server_voices": "@reader.serverVoices",
+			"reader_speak_phone_voices": "@reader.phoneVoices",
+			"reader_speak_voice_fell_back": "@reader.voiceFellBack"
 		},
 		"comic": {
 			"comic_page_of": "Page {page:d} of {total:d}",

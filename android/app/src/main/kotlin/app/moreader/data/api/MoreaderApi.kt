@@ -71,6 +71,8 @@ val ApiJson =
  * Thin client over openapi.json for one server. Network failures surface as [IOException],
  * error statuses as [ApiException]. Each call names its [Endpoint] so the contract test sees it.
  */
+private const val MAX_SPEECH_BYTES = 8L * 1024 * 1024
+
 class MoreaderApi(
     val baseUrl: HttpUrl,
     private val client: OkHttpClient,
@@ -84,6 +86,19 @@ class MoreaderApi(
 ) {
     /** Also the probe of [Reachability], so it is tried even while other reads fail at once. */
     suspend fun info(): ServerInfoDto = get(Endpoints.info, ServerInfoDto.serializer(), always = true)
+
+    /** The voices of the server's speech server (ADR 0039). */
+    suspend fun speechVoices(): List<SpeechVoiceDto> = get(Endpoints.speechVoices, ListSerializer(SpeechVoiceDto.serializer()))
+
+    /** One sentence as MP3, in memory. */
+    suspend fun speak(body: SpeechRequestDto): ByteArray {
+        val sent = request(Endpoints.speak, body = json.encodeToString(SpeechRequestDto.serializer(), body))
+        return execute(sent, client.forTransfers()) { response ->
+            val source = response.body.source()
+            if (source.request(MAX_SPEECH_BYTES + 1)) throw BadResponseException("The audio is too large", null)
+            source.readByteArray()
+        }
+    }
 
     suspend fun login(
         username: String,

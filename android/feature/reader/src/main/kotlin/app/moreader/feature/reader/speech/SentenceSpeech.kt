@@ -15,11 +15,14 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
 
 /** One sentence to speak, and the name the page knows it by. */
 data class SpokenSentence(
     val id: String,
     val text: String,
+    /** Where it is, for a source whose page does not mark it itself ([SpeechState.sentence]). */
+    val locator: JsonObject? = null,
 )
 
 /**
@@ -56,6 +59,7 @@ class SentenceSpeech(
     override val state: StateFlow<SpeechState> = _state.asStateFlow()
 
     private var sentences: List<SpokenSentence> = emptyList()
+    private var following: List<String> = emptyList()
     private var index = 0
     private var request = 0
     private var waiting = false
@@ -86,6 +90,14 @@ class SentenceSpeech(
                 }
 
                 override fun onInterrupted() = pause()
+
+                override fun onVoice(id: String?) {
+                    if (!closed) update { it.copy(voiceId = id) }
+                }
+
+                override fun onFellBack() {
+                    if (!closed) update { it.copy(fellBack = true) }
+                }
             },
         )
 
@@ -113,6 +125,8 @@ class SentenceSpeech(
     private fun speak() {
         val sentence = sentences.getOrNull(index) ?: return
         source.mark(sentence.id)
+        update { it.copy(sentence = sentence.locator) }
+        voice.prepare((sentences.drop(index + 1).map { it.text } + following).take(2))
         voice.speak(utteranceId(), sentence.text)
     }
 
@@ -129,10 +143,13 @@ class SentenceSpeech(
     fun deliver(
         forRequest: Int,
         block: List<SpokenSentence>,
+        /** The text of the sentences after this block, where the source knows it. */
+        ahead: List<String> = emptyList(),
     ) {
         if (closed || !waiting || forRequest != request) return
         waiting = false
         sentences = block
+        following = ahead
         index = 0
         if (block.isEmpty()) {
             update { it.copy(ended = true, playing = false) }
@@ -169,7 +186,7 @@ class SentenceSpeech(
         voice.stop()
         if (index + 1 < sentences.size) {
             index++
-            if (_state.value.playing) speak() else sentences.getOrNull(index)?.let { source.mark(it.id) }
+            if (_state.value.playing) speak() else show()
         } else {
             ask(source::next)
         }
@@ -180,10 +197,17 @@ class SentenceSpeech(
         voice.stop()
         if (index > 0) {
             index--
-            if (_state.value.playing) speak() else sentences.getOrNull(index)?.let { source.mark(it.id) }
+            if (_state.value.playing) speak() else show()
         } else {
             ask(source::previous)
         }
+    }
+
+    /** A jump while paused: the sentence is marked, not spoken. */
+    private fun show() {
+        val sentence = sentences.getOrNull(index) ?: return
+        source.mark(sentence.id)
+        update { it.copy(sentence = sentence.locator) }
     }
 
     override fun setSpeed(speed: Float) {
@@ -200,7 +224,7 @@ class SentenceSpeech(
     override fun setVoice(id: String?) {
         if (closed) return
         voice.setVoice(id)
-        update { it.copy(voiceId = id) }
+        update { it.copy(voiceId = id, fellBack = false) }
         if (_state.value.playing && ready && !waiting) {
             voice.stop()
             speak()

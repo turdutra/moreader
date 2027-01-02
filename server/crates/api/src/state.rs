@@ -16,6 +16,7 @@ use crate::mail::{Mail, SendLimiter};
 use crate::password::HashPool;
 use crate::scan::{LoggingScanTrigger, ScanBoard, ScanTrigger};
 use crate::setup::SetupCode;
+use crate::speech::Speech;
 use crate::translate::Translator;
 
 /// Settings for sign-in and sessions. `Default` is what production uses.
@@ -79,6 +80,8 @@ pub struct AppState {
     mail: Option<Arc<Mail>>,
     /// The LibreTranslate proxy (ADR 0020). `None`: not set up, the route answers 404.
     translator: Option<Arc<Translator>>,
+    /// The speech server for read aloud (ADR 0039). `None`: not set up, the routes answer 404.
+    speech: Option<Arc<Speech>>,
     /// Held while the files of the library are hashed for KOReader: one job at a time.
     pub(crate) koreader_hashing: Arc<Semaphore>,
     /// Finding KOReader's places in EPUBs (ADR 0011): a few books at a time, and their spines.
@@ -133,6 +136,7 @@ impl AppState {
             match_trigger: MatchTrigger::new(),
             mail: None,
             translator: None,
+            speech: None,
             koreader_hashing: Arc::new(Semaphore::new(1)),
             places: Arc::new(crate::places::Places::new()),
             dictionary_gate: Arc::new(Semaphore::new(DICTIONARY_LOOKUPS)),
@@ -213,6 +217,17 @@ impl AppState {
 
     pub(crate) fn translator(&self) -> Option<&Translator> {
         self.translator.as_deref()
+    }
+
+    /// Turn on read aloud with this speech server (ADR 0039).
+    #[must_use]
+    pub fn with_speech(mut self, speech: Speech) -> Self {
+        self.speech = Some(Arc::new(speech));
+        self
+    }
+
+    pub(crate) fn speech(&self) -> Option<&Speech> {
+        self.speech.as_deref()
     }
 
     /// Download dictionaries from here instead of kaikki.org (tests): the address above the

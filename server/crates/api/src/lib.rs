@@ -53,6 +53,7 @@ mod session;
 mod settings;
 mod setup;
 mod similar;
+mod speech;
 mod state;
 mod token;
 mod translate;
@@ -150,6 +151,7 @@ pub use setup::{SETUP_CODE_FILE, SetupCode, prepare_setup_code};
 pub use similar::{
     Because, ExternalBook, Recommendations, SimilarBook, SimilarBooks, SimilarSource, SimilarStatus,
 };
+pub use speech::{Speech, SpeechRequest, SpeechVoice};
 pub use state::{AppState, AuthConfig};
 pub use translate::{TranslateRequest, TranslateResponse, Translator};
 pub use users::{
@@ -192,6 +194,11 @@ pub struct Features {
     /// sent; optional here because older servers do not have it (absent means false).
     #[schema(required = false)]
     pub translate: bool,
+    /// `GET /api/v1/speech/voices` and `POST /api/v1/speech` work: the admin set
+    /// `MOREADER_TTS_URL`. Always sent; optional here because older servers do not have it
+    /// (absent means false).
+    #[schema(required = false)]
+    pub speech: bool,
     /// `GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one
     /// list (ADR 0034). Always sent; optional here because older servers do not have it (absent
     /// means false).
@@ -223,6 +230,7 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
         features: Features {
             send_to_ereader: state.mail().is_some(),
             translate: state.translator().is_some(),
+            speech: state.speech().is_some(),
             library_entries: true,
             shelves: true,
         },
@@ -353,6 +361,8 @@ impl Modify for SecurityAddon {
         dictionaries::cancel_job,
         dictionaries::remove,
         translate::translate,
+        speech::voices,
+        speech::speak,
         send::list,
         send::create,
         send::delete,
@@ -464,6 +474,7 @@ impl Modify for SecurityAddon {
         (name = "clippings", description = "Quotes, page regions, pages and audiobook moments you keep (ADR 0023)"),
         (name = "journal", description = "Your timeline of reads with reviews, the reading goal and the journal export (ADR 0023)"),
         (name = "dictionaries", description = "Offline dictionaries, lookups and translation (ADR 0020)"),
+        (name = "speech", description = "Read aloud with a speech server of one's own (ADR 0039)"),
         (name = "ereaders", description = "Your e-reader addresses and sending books to them by e-mail"),
         (name = "metadata", description = "Metadata matching and editing works (admin only)")
     )
@@ -607,6 +618,11 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/me/reading-goals/{year}",
             get(journal::get_goal).put(journal::put_goal),
+        )
+        .route("/api/v1/speech/voices", get(speech::voices))
+        .route(
+            "/api/v1/speech",
+            post(speech::speak).layer(speech::body_limit()),
         )
         .route("/api/v1/dictionaries", get(dictionaries::list))
         .route("/api/v1/dictionaries/{lang}", delete(dictionaries::remove))

@@ -63,6 +63,7 @@ export interface FoliateTTS {
 	doc: Document;
 	start(): string | undefined;
 	next(): string | undefined;
+	prev(): string | undefined;
 	from(range: Range): string | undefined;
 	setMark(mark: string): void;
 }

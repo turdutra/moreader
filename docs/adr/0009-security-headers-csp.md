@@ -96,6 +96,12 @@ read the chapter and for a WebKit bug. What really stops a script in a book is t
   (EPUB, PDF, audio), and every other type (HTML, XHTML, SVG, JS, XML...) is
   `application/octet-stream` with `Content-Disposition: attachment` and `nosniff`.
 
+## Amendment 2027-01-02: voices from a speech server (ADR 0039, slice 10)
+Read aloud with a server voice plays audio that the page fetched from its own origin
+(`POST /api/v1/speech`, under `default-src 'self'`) through an `<audio>` element with a `blob:` URL.
+`media-src 'self' blob:`, which the policy already had, is all it needs: **nothing was loosened**.
+The speech server's address is never given to the browser.
+
 ## Rejected
 - `script-src 'self' 'unsafe-inline'`: makes the CSP useless against injected scripts.
 - Nonces: need a dynamic page; the app is static and the nonce would be reused on every load.

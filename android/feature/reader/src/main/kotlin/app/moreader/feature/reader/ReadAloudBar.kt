@@ -30,9 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.moreader.feature.reader.speech.ReadAloudState
 import app.moreader.feature.reader.speech.SPEECH_SPEEDS
+import app.moreader.feature.reader.speech.SpeechVoice
 
 object SpeechTags {
     const val BAR = "reader-speech-bar"
@@ -65,6 +67,13 @@ internal fun ReadAloudBar(
                     else -> null
                 }
             problem?.let { Text(it, Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall) }
+            if (state.speech.fellBack) {
+                Text(
+                    stringResource(R.string.reader_speak_voice_fell_back),
+                    Modifier.padding(8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
                 IconButton(onClick = onPrevious) {
                     Icon(ReaderIcons.Previous, contentDescription = stringResource(R.string.reader_speak_previous))
@@ -109,29 +118,28 @@ internal fun ReadAloudBar(
                                 onVoice(null)
                             },
                         )
-                        for (voice in state.speech.voices) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (voice.needsNetwork) {
-                                            stringResource(R.string.reader_speak_voice_network, voice.label)
-                                        } else {
-                                            voice.label
-                                        },
-                                        fontWeight = if (voice.id ==
-                                            state.speech.voiceId
-                                        ) {
-                                            androidx.compose.ui.text.font.FontWeight.Bold
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                },
-                                onClick = {
+                        val (server, phone) = state.speech.voices.partition { it.server }
+                        val groups =
+                            listOf(
+                                R.string.reader_speak_server_voices to server,
+                                R.string.reader_speak_phone_voices to phone,
+                            )
+                        for ((heading, group) in groups) {
+                            // The phone's voices have a heading only below the server's.
+                            if (server.isNotEmpty() && group.isNotEmpty()) {
+                                Text(
+                                    stringResource(heading),
+                                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            for (voice in group) {
+                                VoiceItem(voice, voice.id == state.speech.voiceId) {
                                     voices = false
                                     onVoice(voice.id)
-                                },
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -141,6 +149,23 @@ internal fun ReadAloudBar(
             }
         }
     }
+}
+
+@Composable
+private fun VoiceItem(
+    voice: SpeechVoice,
+    chosen: Boolean,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                if (voice.needsNetwork) stringResource(R.string.reader_speak_voice_network, voice.label) else voice.label,
+                fontWeight = if (chosen) FontWeight.Bold else null,
+            )
+        },
+        onClick = onClick,
+    )
 }
 
 private fun speedText(speed: Float): String = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()

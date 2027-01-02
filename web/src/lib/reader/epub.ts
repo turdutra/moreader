@@ -493,9 +493,19 @@ export function createEpubEngine(): EpubEngine {
 		}
 	}
 
+	/** The next block's sentences, without going there; none across the end of a chapter. */
+	function peekSentences(): string[] {
+		const tts = view?.tts;
+		const ssml = tts?.next();
+		if (!tts || !ssml) return [];
+		tts.prev();
+		return sentencesFromSsml(ssml).map(({ text }) => text);
+	}
+
 	const speechSource: SpeechSource = {
 		first: firstSentences,
 		next: nextSentences,
+		peek: peekSentences,
 		clear: () => {
 			for (const { overlayer } of contents()) overlayer?.remove(SPEECH_KEY);
 		}

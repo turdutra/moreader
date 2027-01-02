@@ -187,8 +187,8 @@ describe('voice and speed', () => {
 			getItem: (k: string) => data.get(k) ?? null,
 			setItem: (k: string, v: string) => void data.set(k, v)
 		};
-		saveSpeechPrefs(storage, { rate: 1.5, voice: 'gb' });
-		expect(loadSpeechPrefs(storage)).toEqual({ rate: 1.5, voice: 'gb' });
+		saveSpeechPrefs(storage, { rate: 1.5, voice: 'gb', voices: { en: 'gb' } });
+		expect(loadSpeechPrefs(storage)).toEqual({ rate: 1.5, voice: 'gb', voices: { en: 'gb' } });
 		const blocked = {
 			getItem: () => {
 				throw new Error('SecurityError');
@@ -197,7 +197,7 @@ describe('voice and speed', () => {
 				throw new Error('QuotaExceededError');
 			}
 		};
-		expect(loadSpeechPrefs(blocked)).toEqual({ rate: 1, voice: '' });
-		expect(() => saveSpeechPrefs(blocked, { rate: 2, voice: '' })).not.toThrow();
+		expect(loadSpeechPrefs(blocked)).toEqual({ rate: 1, voice: '', voices: {} });
+		expect(() => saveSpeechPrefs(blocked, { rate: 2, voice: '', voices: {} })).not.toThrow();
 	});
 });

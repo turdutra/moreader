@@ -230,6 +230,22 @@ async function nextSentences(ssml) {
   return sentences
 }
 
+// The first sentences after the block, so that a voice can get them ready; none across a chapter's end.
+function sentencesAfter() {
+  try {
+    const ssml = view.tts.next()
+    if (!ssml) return []
+    view.tts.prev()
+    return sentencesOf(ssml).slice(0, 2).map(sentence => sentence.text)
+  } catch {
+    return []
+  }
+}
+
+function postBlock(request, sentences) {
+  post({ type: 'tts-block', request, sentences, ahead: sentences.length ? sentencesAfter() : [] })
+}
+
 async function ttsStart(request) {
   try {
     await initSpeech()
@@ -240,7 +256,7 @@ async function ttsStart(request) {
     } catch {
       ssml = view.tts.start()
     }
-    post({ type: 'tts-block', request, sentences: await nextSentences(ssml) })
+    postBlock(request, await nextSentences(ssml))
   } catch (e) {
     console.warn('Cannot read aloud', e)
     post({ type: 'tts-block', request, sentences: [] })
@@ -249,7 +265,7 @@ async function ttsStart(request) {
 
 async function ttsNext(request) {
   try {
-    post({ type: 'tts-block', request, sentences: await nextSentences(view.tts.next()) })
+    postBlock(request, await nextSentences(view.tts.next()))
   } catch (e) {
     console.warn('Cannot read on', e)
     post({ type: 'tts-block', request, sentences: [] })
@@ -267,7 +283,7 @@ async function ttsPrevious(request) {
       }
       ssml = view.tts.start()
     }
-    post({ type: 'tts-block', request, sentences: await nextSentences(ssml) })
+    postBlock(request, await nextSentences(ssml))
   } catch (e) {
     console.warn('Cannot go back', e)
     post({ type: 'tts-block', request, sentences: [] })

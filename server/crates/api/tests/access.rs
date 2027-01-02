@@ -1676,6 +1676,16 @@ const PROBES: &[Probe] = &[
         "/api/v1/translate",
         "translates the text the client sends, no library data",
     ),
+    exempt(
+        "GET",
+        "/api/v1/speech/voices",
+        "the voices of the speech server, no library data",
+    ),
+    exempt(
+        "POST",
+        "/api/v1/speech",
+        "speaks the text the client sends, no library data",
+    ),
     // --- OPDS -------------------------------------------------------------------------------
     opds_listing("/opds", "/opds", &["moreader"], &[TITLE]),
     opds_listing("/opds/", "/opds/", &["moreader"], &[TITLE]),

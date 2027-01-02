@@ -921,6 +921,13 @@ function setupMediaSession(): void {
 	set('stop', () => pause());
 }
 
+/** Read aloud had the media controls: give them back to the book that is loaded, if any. */
+export function reclaimMediaSession(): void {
+	if (player.status !== 'ready') return;
+	setupMediaSession();
+	setMediaPlaybackState();
+}
+
 function setMediaPlaybackState(): void {
 	if (!('mediaSession' in navigator)) return;
 	navigator.mediaSession.playbackState = player.playing ? 'playing' : 'paused';

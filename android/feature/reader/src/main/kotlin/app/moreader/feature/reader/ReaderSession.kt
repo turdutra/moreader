@@ -13,6 +13,7 @@ import app.moreader.feature.reader.marks.ReaderMark
 import app.moreader.feature.reader.marks.ReaderSelection
 import app.moreader.feature.reader.marks.SearchHit
 import app.moreader.feature.reader.marks.SearchState
+import app.moreader.feature.reader.speech.ReadAloud
 import app.moreader.feature.reader.speech.SpeechEngine
 import app.moreader.feature.reader.web.TocEntry
 import kotlinx.serialization.json.JsonObject
@@ -138,6 +139,9 @@ internal class ReaderSession(
 
     /** Reads this book aloud from where it is, when the engine can (not a PDF). */
     var speech by mutableStateOf<(suspend () -> SpeechEngine?)?>(null)
+
+    /** For [speech]: the server's voices and the voice chosen before. */
+    var readAloud: ReadAloud? = null
 
     /**
      * How often the page was built again because its web views were gone. It names the build on screen: [rendererGone]

@@ -1,17 +1,10 @@
 package app.moreader.feature.reader.speech
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import androidx.core.content.ContextCompat
 import java.util.Locale
 
 /** The phone's speech engine as [SentenceSpeech] needs it. Callbacks arrive on the main thread. */
@@ -27,7 +20,16 @@ interface Voicebox {
 
         /** Another app took the audio, or the headphones came out: stop talking. */
         fun onInterrupted()
+
+        /** The voice in use, when the voicebox chose it (the one chosen before, or after a failure). */
+        fun onVoice(id: String?) = Unit
+
+        /** The server's voice is not there: the phone's goes on. */
+        fun onFellBack() = Unit
     }
+
+    /** What will be said after the next [speak], for a voice that gets its sentences ready ahead. */
+    fun prepare(upcoming: List<String>) = Unit
 
     fun speak(
         utterance: String,
@@ -48,31 +50,12 @@ class AndroidVoicebox(
     context: Context,
     private val language: String?,
     private val listener: Voicebox.Listener,
+    /** The voice chosen before for this language. */
+    private val saved: String? = null,
 ) : Voicebox {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val audio = app.getSystemService(AudioManager::class.java)
-    private val attributes =
-        AudioAttributes
-            .Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-    private val focus =
-        AudioFocusRequest
-            .Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(attributes)
-            .setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener({ change -> if (change < 0) listener.onInterrupted() }, main)
-            .build()
-    private val noisy =
-        object : BroadcastReceiver() {
-            override fun onReceive(
-                context: Context?,
-                intent: Intent?,
-            ) = listener.onInterrupted()
-        }
-    private var focused = false
+    private val focus = SpeechFocus(app, listener::onInterrupted)
     private var released = false
     private var tts: TextToSpeech? = null
 
@@ -89,7 +72,7 @@ class AndroidVoicebox(
             listener.onFailed()
             return
         }
-        engine.setAudioAttributes(attributes)
+        engine.setAudioAttributes(speechAttributes())
         val locale = language?.let(Locale::forLanguageTag) ?: Locale.getDefault()
         if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
             listener.onFailed()
@@ -120,6 +103,10 @@ class AndroidVoicebox(
                         it.isNetworkConnectionRequired,
                     )
                 }.sortedWith(compareBy<SpeechVoice> { it.needsNetwork }.thenBy { it.label })
+        if (saved != null && voices.any { it.id == saved }) {
+            setVoice(saved)
+            listener.onVoice(saved)
+        }
         listener.onReady(voices)
     }
 
@@ -128,29 +115,16 @@ class AndroidVoicebox(
         text: String,
     ) {
         val engine = tts ?: return
-        if (!focused) {
-            if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                listener.onInterrupted()
-                return
-            }
-            focused = true
-            ContextCompat.registerReceiver(
-                app,
-                noisy,
-                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
+        if (!focus.acquire()) {
+            listener.onInterrupted()
+            return
         }
         engine.speak(text.take(TextToSpeech.getMaxSpeechInputLength()), TextToSpeech.QUEUE_FLUSH, null, utterance)
     }
 
     override fun stop() {
         tts?.stop()
-        if (focused) {
-            focused = false
-            audio.abandonAudioFocusRequest(focus)
-            runCatching { app.unregisterReceiver(noisy) }
-        }
+        focus.release()
     }
 
     override fun setSpeed(speed: Float) {

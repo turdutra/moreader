@@ -11,6 +11,7 @@ base64 = "0.23.1"
 domain = { version = "0.4.1", path = "../domain" }
 db = { version = "0.4.1", path = "../db" }
 dictionary = { version = "0.4.1", path = "../dictionary" }
+futures-util = { version = "0.3.33", default-features = false }
 httpdate = "1.0.4"
 ingest = { version = "0.4.1", path = "../ingest" }
 matcher = { version = "0.4.1", path = "../matcher" }

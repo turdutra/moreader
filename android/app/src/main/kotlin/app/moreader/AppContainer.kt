@@ -23,6 +23,7 @@ import app.moreader.audio.PlaybackSession
 import app.moreader.audio.PlayerPrefsStore
 import app.moreader.audio.ReadAloudController
 import app.moreader.audio.ResumeStore
+import app.moreader.audio.ServerSpeech
 import app.moreader.audio.SessionRouter
 import app.moreader.audio.listeningSink
 import app.moreader.comic.ComicSettingsStore
@@ -708,6 +709,9 @@ class AppContainer(
             router = sessionRouter,
             savedSpeed = { languagePrefs.speechSpeed() },
             saveSpeed = { languagePrefs.setSpeechSpeed(it) },
+            server = ServerSpeech({ currentAccount()?.api }, { languagePrefs }),
+            voiceFor = { languagePrefs.speechVoice(it) },
+            saveVoice = { language, id -> languagePrefs.setSpeechVoice(language, id) },
         )
     }
 

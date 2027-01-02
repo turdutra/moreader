@@ -61,6 +61,10 @@
 //! - `MOREADER_LIBRETRANSLATE_URL` (optional): the address of a LibreTranslate server of your own
 //!   (`http://libretranslate:5000`); it turns on `POST /api/v1/translate` for the web reader.
 //!   `MOREADER_LIBRETRANSLATE_KEY`: its API key, if it asks for one (ADR 0020).
+//! - `MOREADER_TTS_URL` (optional): a speech server of your own with OpenAI's speech interface
+//!   (`http://kokoro:8880/v1`; the `/v1` may be left out); read aloud then offers its voices
+//!   (ADR 0039). `MOREADER_TTS_KEY`: its API key; `MOREADER_TTS_MODEL` (default `kokoro`);
+//!   `MOREADER_TTS_VOICES` (`id:language:name,...`) for a server that cannot list its voices.
 //! - `MOREADER_DICT_SOURCE_URL` (tests only): where the dictionary files are downloaded from,
 //!   instead of `https://kaikki.org/dictionary`.
 //! - `RUST_LOG` (default `info`).
@@ -362,6 +366,20 @@ async fn serve() -> anyhow::Result<()> {
     if translator.is_some() {
         tracing::info!("translation through LibreTranslate is on");
     }
+    let speech = non_empty_env("MOREADER_TTS_URL")
+        .map(|url| {
+            api::Speech::new(
+                &url,
+                non_empty_env("MOREADER_TTS_KEY"),
+                non_empty_env("MOREADER_TTS_MODEL"),
+                non_empty_env("MOREADER_TTS_VOICES").as_deref(),
+            )
+            .map_err(|e| anyhow::anyhow!("speech server (MOREADER_TTS_*): {e}"))
+        })
+        .transpose()?;
+    if speech.is_some() {
+        tracing::info!("read aloud with the voices of a speech server is on");
+    }
     let mut state = api::AppState::with_config(
         db.clone(),
         api::AuthConfig {
@@ -383,6 +401,9 @@ async fn serve() -> anyhow::Result<()> {
     }
     if let Some(translator) = translator {
         state = state.with_translator(translator);
+    }
+    if let Some(speech) = speech {
+        state = state.with_speech(speech);
     }
     if let Some(code) = setup_code {
         state = state.with_setup_code(code);

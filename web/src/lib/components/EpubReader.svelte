@@ -46,6 +46,8 @@
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import NotePopup from './NotePopup.svelte';
 	import ReadAloudBar from './ReadAloudBar.svelte';
+	import { speechEnabled } from '../api/speech';
+	import { unlockSpeechAudio } from '../speech/serverVoice';
 	import ReaderClippings from './ReaderClippings.svelte';
 	import ReturnButton from './ReturnButton.svelte';
 	import SearchPanel from './SearchPanel.svelte';
@@ -120,7 +122,8 @@
 	let aloudBar: ReadAloudBar | undefined = $state();
 	let stageWidth = $state(0);
 	let stageHeight = $state(0);
-	const canSpeak = typeof speechSynthesis !== 'undefined';
+	const serverSpeaks = $derived(speechEnabled(session.info));
+	const canSpeak = $derived(typeof speechSynthesis !== 'undefined' || serverSpeaks);
 	const speech = $derived(canSpeak && phase === 'ready' ? (engine?.speech() ?? null) : null);
 
 	/** The bookmarks on the page on screen. */
@@ -275,7 +278,10 @@
 			if (here) save(here);
 		}
 		// Some browsers only speak if the first call comes straight from a tap.
-		speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+		if (typeof speechSynthesis !== 'undefined') {
+			speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+		}
+		if (serverSpeaks) unlockSpeechAudio();
 		aloud = true;
 	}
 
@@ -706,6 +712,7 @@
 			bind:this={aloudBar}
 			source={speech}
 			language={engine?.language() ?? workLanguage}
+			title={book?.title || title}
 			onclose={() => (aloud = false)}
 		/>
 	{/if}

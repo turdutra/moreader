@@ -1044,4 +1044,8 @@
     <string name="completeness_ongoing">em andamento</string>
     <string name="completeness_hiatus">em hiato</string>
     <string name="completeness_cancelled">cancelada</string>
+    <string name="server_error_speech_disabled">Este servidor não tem um servidor de voz.</string>
+    <string name="server_error_speech_unavailable">Não foi possível acessar o servidor de voz.</string>
+    <string name="server_error_speech_failed">O servidor de voz não conseguiu ler este trecho.</string>
+    <string name="server_error_speech_busy">O servidor de voz está ocupado. Tente de novo em instantes.</string>
 </resources>
