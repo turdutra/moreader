@@ -71,8 +71,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** The ebook reader's volume keys come here first: the page in a web view would not pass them on. */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = ReaderKeys.handle(event) || super.dispatchKeyEvent(event)
+    /**
+     * The ebook reader's volume keys: a key that no view takes, a book's web view among them, ends up here before the
+     * system changes the volume with it.
+     */
+    override fun onKeyDown(
+        keyCode: Int,
+        event: KeyEvent,
+    ): Boolean = ReaderKeys.handle(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(
+        keyCode: Int,
+        event: KeyEvent,
+    ): Boolean = ReaderKeys.handle(event) || super.onKeyUp(keyCode, event)
 
     override fun onStart() {
         super.onStart()

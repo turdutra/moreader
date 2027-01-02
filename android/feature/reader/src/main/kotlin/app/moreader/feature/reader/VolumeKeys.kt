@@ -3,8 +3,8 @@ package app.moreader.feature.reader
 import android.view.KeyEvent
 
 /**
- * The volume keys while an ebook is open: the activity hands its key events here first, as the page inside a web view
- * would not pass them on. The reader that is on screen sets [handler] when they turn pages.
+ * The volume keys while an ebook is open: the activity hands the keys that no view took here. The reader that is on
+ * screen sets [handler] when they turn pages.
  */
 object ReaderKeys {
     /** True: the key was used, and the phone does not change its volume. */

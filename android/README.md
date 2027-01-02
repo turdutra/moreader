@@ -211,7 +211,7 @@ when zoomed further. A file it failed with opens in the simple view.
   EPUB gets them from the container Readium serves (`FontContainer`), MOBI and FB2 from the asset loader under `/font/`.
   An EPUB is opened again when the set of fonts changes: Readium takes them when it opens.
 - **Volume keys** turn pages when switched on, except while the book is read aloud or something plays. The activity hands
-  the keys to the reader (`ReaderKeys`): a web view would keep them.
+  the keys no view took to the reader (`ReaderKeys`).
 - **Pictures** open large with a tap. In MOBI and FB2 the page sends only the size and SHA-256 of the tapped picture; the
   app reads it from the book (`BookPictures`).
 - **Just look** (the Read button's menu) keeps no place, no time and no status until "Keep this place". Not for audiobooks,
