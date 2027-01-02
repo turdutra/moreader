@@ -1000,6 +1000,49 @@
     <string name="car_resume">Continue</string>
     <string name="car_signed_out">Sign in to moreader on your phone</string>
     <string name="car_empty">Nothing here yet</string>
+    <plurals name="completeness_volumes">
+        <item quantity="one">%1$d volume</item>
+        <item quantity="other">%1$d volumes</item>
+    </plurals>
+    <plurals name="completeness_chapters">
+        <item quantity="one">%1$d chapter</item>
+        <item quantity="other">%1$d chapters</item>
+    </plurals>
+    <string name="completeness_have">%1$s of %2$s</string>
+    <string name="completeness_missing">missing %1$s</string>
+    <string name="completeness_list_last">%1$s and %2$s</string>
+    <string name="completeness_finished">finished</string>
+    <string name="completeness_ongoing">ongoing</string>
+    <string name="completeness_hiatus">on hiatus</string>
+    <string name="completeness_cancelled">cancelled</string>
+    <string name="stats_hours_read">Hours read</string>
+    <string name="stats_calendar_title">Days of %1$s</string>
+    <string name="stats_calendar_hint">Time read and listened. Choose a day to see it.</string>
+    <string name="stats_day_nothing">%1$s: nothing</string>
+    <string name="stats_day_summary">%1$s: %2$s read, %3$s listened</string>
+    <plurals name="stats_current_streak">
+        <item quantity="one">Streak: %1$d day</item>
+        <item quantity="other">Streak: %1$d days</item>
+    </plurals>
+    <string name="stats_longest_streak">Longest streak</string>
+    <plurals name="stats_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="stats_your_year">Your year: %1$s</string>
+    <string name="stats_year_books">Books</string>
+    <string name="stats_year_hours">Hours</string>
+    <string name="stats_year_pages">Pages</string>
+    <string name="stats_year_best_rated">Best rated</string>
+    <string name="stats_year_author">Most read author</string>
+    <string name="stats_year_genre">Most read genre</string>
+    <string name="stats_year_month">Month with most books</string>
+    <string name="time_minutes">%1$s min</string>
+    <string name="time_hours">%1$s h</string>
+    <string name="time_hours_minutes">%1$s h %2$s min</string>
+    <string name="time_left_chapter_book">%1$s left in chapter · %2$s in book</string>
+    <string name="time_left_chapter">%1$s left in chapter</string>
+    <string name="time_left_book">%1$s left in book</string>
     <string name="import_menu">Import…</string>
     <string name="import_title">Import reading history</string>
     <string name="import_intro">Choose the CSV file that Goodreads or StoryGraph gives you when you export your library.</string>

@@ -42,6 +42,9 @@
 		type ReaderSettings
 	} from '../reader/settings';
 	import { clippingDialogOpen } from '../journal/dialogs';
+	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
+	import { screensLeft } from '../reading/screens';
+	import { createReadingTimer } from '../reading/timer';
 	import { ReaderTools } from '../reader/tools.svelte';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
 	import NotePopup from './NotePopup.svelte';
@@ -145,6 +148,50 @@
 
 	/** The page on screen, to come back to. */
 	let here: Relocation | null = null;
+
+	// --- time spent reading and time left (ADR 0039) ---
+	const timer = createReadingTimer(
+		untrack(() => itemId),
+		'epub',
+		() => (paces += 1)
+	);
+	const withTimeLeft = showTimeLeft(browserStorage());
+	/** Grows with every page time learned. */
+	let paces = $state(0);
+	let pagesLeft = $state.raw<{ chapter: number | null; book: number | null } | null>(null);
+	/** The last full screen's share of the book. */
+	let typical: number | null = null;
+	/** The page being left was turned, not jumped from. */
+	let turning = false;
+	let speaking = false;
+	const left = $derived.by(() => {
+		void paces;
+		if (!withTimeLeft || !pagesLeft) return null;
+		return timeLeft(pace(browserStorage(), 'epub'), pagesLeft.chapter, pagesLeft.book);
+	});
+
+	function timePage(r: Relocation, turned: boolean) {
+		const s = r.screen;
+		timer.page(
+			{
+				id: placeOf(r).toString(),
+				words: r.words,
+				window: r.scrolled && s ? [s.from, s.to] : undefined
+			},
+			turned
+		);
+	}
+
+	function onSpeaking(on: boolean) {
+		speaking = on;
+		timer.speaking(on);
+	}
+
+	// A visit is not timed, and what is on screen when it ends counts again.
+	$effect(() => {
+		void visiting(itemId);
+		untrack(() => here && timePage(here, false));
+	});
 
 	const START: RestoreTarget = { kind: 'fraction', fraction: 0 };
 
@@ -313,6 +360,9 @@
 		// The same page again (foliate reports it when a link gets the focus) is no news to save.
 		const same = here !== null && placeOf(here) === placeOf(r);
 		here = r;
+		if (r.screen?.full) typical = r.screen.to - r.screen.from;
+		pagesLeft = r.screen ? screensLeft(r.screen, typical) : null;
+		timePage(r, r.turned === true || turning || speaking);
 		if (!tracking || same) return;
 		// A swipe or a scroll: the user reads on from where they are.
 		if (r.turned) {
@@ -339,7 +389,12 @@
 	/** A page turn of the user ends a visit, when the page really changed. */
 	async function turn(direction: 1 | -1) {
 		const from = here && placeOf(here);
-		await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
+		turning = true;
+		try {
+			await goThere(() => (direction === 1 ? engine?.next() : engine?.prev()));
+		} finally {
+			turning = false;
+		}
 		if (!here || placeOf(here) === from) return;
 		back.turned();
 		if (visiting(itemId)) {
@@ -435,6 +490,7 @@
 	onDestroy(() => {
 		tools.dispose();
 		saver?.dispose();
+		timer.dispose();
 		endVisit(itemId);
 		engine?.destroy();
 	});
@@ -707,6 +763,7 @@
 			source={speech}
 			language={engine?.language() ?? workLanguage}
 			onclose={() => (aloud = false)}
+			onspeaking={onSpeaking}
 		/>
 	{/if}
 
@@ -735,6 +792,7 @@
 			}}
 		/>
 		<span class="pct" aria-live="off">{percentText}</span>
+		{#if left}<span class="time-left" data-testid="time-left">{left}</span>{/if}
 	</footer>
 </div>
 
@@ -980,6 +1038,17 @@
 		flex: 1;
 		min-width: 0;
 		accent-color: var(--reader-link);
+	}
+
+	.bar.bottom {
+		flex-wrap: wrap;
+	}
+
+	.time-left {
+		flex-basis: 100%;
+		text-align: center;
+		font-size: 0.75rem;
+		opacity: 0.8;
 	}
 
 	.pct {

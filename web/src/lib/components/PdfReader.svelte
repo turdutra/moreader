@@ -26,6 +26,9 @@
 	import ReturnButton from './ReturnButton.svelte';
 	import SearchPanel from './SearchPanel.svelte';
 	import SelectionPopup from './SelectionPopup.svelte';
+	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
+	import { countWords } from '../reading/screens';
+	import { createReadingTimer } from '../reading/timer';
 	import { createPdfEngine, type PdfEngine } from '../reader/pdf';
 	import { clampPage, nextZoom, parsePageInput, type FitMode } from '../reader/pdfMath';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
@@ -156,12 +159,43 @@
 		setTimeout(() => (tracking = true), 400);
 	}
 
+	// --- time spent reading and time left (ADR 0039) ---
+	const timer = createReadingTimer(
+		untrack(() => itemId),
+		'pdf',
+		() => (paces += 1)
+	);
+	const withTimeLeft = showTimeLeft(browserStorage());
+	let paces = $state(0);
+	let turning = false;
+	const left = $derived.by(() => {
+		void paces;
+		if (!withTimeLeft || phase !== 'ready') return null;
+		return timeLeft(pace(browserStorage(), 'pdf'), null, pages - page);
+	});
+
+	/** Time the page on screen; its words, when the file has text, once they are read. */
+	$effect(() => {
+		const n = page;
+		void visiting(itemId);
+		if (phase !== 'ready') return;
+		const turned = turning;
+		turning = false;
+		void (engine?.pageText(n) ?? Promise.resolve(''))
+			.catch(() => '')
+			.then((text) => {
+				if (n !== page) return;
+				timer.page({ id: String(n), words: text.trim() ? countWords(text) : null }, turned);
+			});
+	});
+
 	/** A page turn of the user ends a visit, when there is a page to turn to. */
 	function turn(delta: 1 | -1) {
 		const next = clampPage(page + delta, pages);
 		if (next !== page) {
 			endVisit(itemId);
 			back.turned();
+			turning = true;
 		}
 		goTo(next);
 	}
@@ -578,6 +612,7 @@
 		clearTimeout(flashTimer);
 		clearTimeout(selectionTimer);
 		saver?.dispose();
+		timer.dispose();
 		endVisit(itemId);
 		void engine?.destroy();
 	});
@@ -859,6 +894,7 @@
 			onchange={(e) => jumpTo(Number((e.currentTarget as HTMLInputElement).value))}
 		/>
 		<span class="pct">{percent}%</span>
+		{#if left}<span class="time-left" data-testid="time-left">{left}</span>{/if}
 	</footer>
 </div>
 
@@ -1162,6 +1198,17 @@
 		flex: 1;
 		min-width: 0;
 		accent-color: var(--accent);
+	}
+
+	.bar.bottom {
+		flex-wrap: wrap;
+	}
+
+	.time-left {
+		flex-basis: 100%;
+		text-align: center;
+		font-size: 0.75rem;
+		opacity: 0.8;
 	}
 
 	.pct {

@@ -14,6 +14,7 @@ import app.moreader.data.db.JournalDao
 import app.moreader.data.library.SeriesSort
 import app.moreader.data.library.SeriesSortKey
 import app.moreader.data.library.foldForSort
+import app.moreader.data.model.SeriesCompleteness
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesPage
 import app.moreader.data.model.SeriesSummary
@@ -198,6 +199,17 @@ class SeriesRepository(
             description = dto.description?.takeIf { it.isNotBlank() },
             publishedYear = dto.publishedYear?.toInt(),
             source = dto.source?.toSource(),
+            completeness =
+                dto.completeness?.let {
+                    SeriesCompleteness(
+                        missing = it.missing,
+                        status = it.status,
+                        totalVolumes = it.totalVolumes?.toInt(),
+                        totalChapters = it.totalChapters?.toInt(),
+                        unit = it.unit,
+                        have = it.have?.toInt(),
+                    )
+                },
         )
 
     private fun volume(dto: SeriesWorkDto) =
@@ -213,6 +225,8 @@ class SeriesRepository(
             readStatus = dto.myReadStatus,
             progressPercent = dto.progressPercent,
             coverUrl = thumb(dto.coverUrl),
+            volumeEnd = dto.volumeEnd,
+            chapterEnd = dto.chapterEnd,
         )
 
     companion object {

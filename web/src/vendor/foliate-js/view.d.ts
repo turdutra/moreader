@@ -56,6 +56,10 @@ export interface FoliateRenderer extends HTMLElement {
 	getContents(): { index: number; doc: Document; overlayer?: Overlayer }[];
 	scrollToAnchor(anchor: Range | number, select?: boolean): Promise<void>;
 	nextSection(): Promise<void>;
+	/** The paginator's (not the fixed layout's): the screen's and the chapter's length in px. */
+	readonly size?: number;
+	readonly viewSize?: number;
+	readonly scrolled?: boolean;
 }
 
 /** foliate's read-aloud helper over one chapter: each call answers with a block as SSML. */

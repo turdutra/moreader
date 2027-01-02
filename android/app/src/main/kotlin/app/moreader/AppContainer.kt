@@ -12,6 +12,7 @@ import androidx.room.withTransaction
 import app.moreader.ahead.AheadConditions
 import app.moreader.ahead.AheadLine
 import app.moreader.ahead.ContinueAhead
+import app.moreader.ahead.NextVolumeAhead
 import app.moreader.ahead.PreparedPages
 import app.moreader.audio.AccelerometerShake
 import app.moreader.audio.CarCovers
@@ -79,6 +80,9 @@ import app.moreader.data.phone.PhoneImporter
 import app.moreader.data.phone.PhoneLinker
 import app.moreader.data.phone.PhoneOwner
 import app.moreader.data.preferencesFile
+import app.moreader.data.reading.PrefsPaceStore
+import app.moreader.data.reading.ReadingOutbox
+import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
@@ -268,6 +272,24 @@ class AppContainer(
 
     val listeningOutbox: ListeningOutbox by lazy { ListeningOutbox(outbox, onQueued = { outboxRunner.kick() }) }
 
+    // ---- time spent reading (ADR 0039 slice 3) ----
+
+    private val readingOutbox: ReadingOutbox by lazy { ReadingOutbox(outbox, onQueued = { outboxRunner.kick() }) }
+
+    private val paces by lazy { PrefsPaceStore(context.getSharedPreferences("reading_pace", Context.MODE_PRIVATE)) }
+
+    /** A timer for the book [itemId] (`epub`, `pdf` or `comic`), or null where nothing is counted (a book of the phone). */
+    fun readingTimer(
+        itemId: Long,
+        kind: String,
+    ): ReadingTimer? {
+        val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
+        if (itemId <= 0) return null
+        return ReadingTimer(kind, paces, send = { chunk ->
+            appScope.launch { readingOutbox.enqueue(session.serverId, session.user.id, itemId, chunk) }
+        })
+    }
+
     private fun outboxTarget(): OutboxTarget? {
         val session = (sessions.state.value as? SessionState.SignedIn)?.session ?: return null
         val account = account(session)
@@ -278,6 +300,7 @@ class AppContainer(
                 mapOf(
                     ListeningOutbox.KIND to
                         ListeningOutbox.handler(account.api.listeningSink(), onUnauthorized = unauthorizedHandler(session)),
+                    ReadingOutbox.KIND to ReadingOutbox.handler(account.api, onUnauthorized = unauthorizedHandler(session)),
                 ),
             serverAnswers = {
                 try {
@@ -489,6 +512,14 @@ class AppContainer(
             progress = progress,
             recentFiles = recentFiles,
             ahead = continueAhead(session, api, progress, downloads, recentFiles),
+            nextVolume =
+                NextVolumeAhead(
+                    api = api,
+                    settings = comicSettings,
+                    allowed = { reachability.online.value && networkPolicy.unmetered() && !context.savesDataOrPower() },
+                    onPhone = { downloads.directory(it) != null },
+                    fetch = { pageImageLoader.enqueue(imageToDisk(context, it)) },
+                ),
             shelf = ShelfRepository(database.personal(), writer, onFinishedChanged = finished::onFinishedChanged),
             hidden = HiddenRepository(database.personal(), writer),
             folders = FolderRepository(database.personal(), database.library(), writer, api, mappers),

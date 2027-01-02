@@ -40,6 +40,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -149,6 +150,9 @@ internal fun BottomBar(
     ) {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 8.dp)) {
             Thumbnails(env, current, rtl, onGoTo)
+            LocalComicReading.current.timeLeft?.let {
+                Text(it, Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall)
+            }
             Row(
                 Modifier.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -246,6 +250,8 @@ internal fun SettingsPanel(
     onChange: (ComicSettings) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Null: nothing to make these settings the ones of every comic. */
+    onUseForAll: (() -> Unit)? = null,
 ) {
     Surface(
         modifier.testTag(TAG_SETTINGS).widthIn(max = 560.dp).fillMaxWidth(),
@@ -300,6 +306,17 @@ internal fun SettingsPanel(
                 ),
                 settings.fit,
             ) { onChange(settings.copy(fit = it)) }
+            // A webtoon is one strip: nothing of it is cut or split.
+            if (settings.direction != ReadingDirection.WEBTOON) {
+                Column {
+                    SwitchRow(stringResource(R.string.comic_cut_margins), settings.cutMargins) {
+                        onChange(settings.copy(cutMargins = it))
+                    }
+                    SwitchRow(stringResource(R.string.comic_split_wide), settings.splitWide) {
+                        onChange(settings.copy(splitWide = it))
+                    }
+                }
+            }
             ChoiceRow(
                 stringResource(R.string.comic_theme),
                 listOf(
@@ -309,6 +326,17 @@ internal fun SettingsPanel(
                 ),
                 settings.theme,
             ) { onChange(settings.copy(theme = it)) }
+            Column {
+                ToneSlider(
+                    stringResource(R.string.comic_brightness, settings.brightness),
+                    settings.brightness,
+                    BRIGHTNESS_MIN..BRIGHTNESS_MAX,
+                ) { onChange(settings.copy(brightness = it)) }
+                ToneSlider(stringResource(R.string.comic_warmth, settings.warmth), settings.warmth, 0..100) {
+                    onChange(settings.copy(warmth = it))
+                }
+                SwitchRow(stringResource(R.string.comic_grey), settings.grey) { onChange(settings.copy(grey = it)) }
+            }
             SwitchRow(stringResource(R.string.comic_cover_alone), settings.coverAlone) {
                 onChange(settings.copy(coverAlone = it))
             }
@@ -317,6 +345,21 @@ internal fun SettingsPanel(
             }
             SwitchRow(stringResource(R.string.comic_volume_keys), settings.volumeKeys) {
                 onChange(settings.copy(volumeKeys = it))
+            }
+            val reading = LocalComicReading.current
+            reading.onShowTimeLeft?.let { set ->
+                SwitchRow(stringResource(R.string.comic_show_time_left), reading.showTimeLeft, set)
+            }
+            if (onUseForAll != null) {
+                // Said until something is changed again.
+                var used by remember(settings) { mutableStateOf(false) }
+                TextButton(
+                    onClick = {
+                        used = true
+                        onUseForAll()
+                    },
+                    enabled = !used,
+                ) { Text(stringResource(if (used) R.string.comic_used_for_all else R.string.comic_use_for_all)) }
             }
         }
     }
@@ -341,6 +384,27 @@ private fun <T> ChoiceRow(
                 )
             }
         }
+    }
+}
+
+/** A value in steps of 5; said as it is dragged, stored when let go. */
+@Composable
+private fun ToneSlider(
+    label: String,
+    value: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+) {
+    var dragging by remember(value) { mutableStateOf<Float?>(null) }
+    Column {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Slider(
+            value = dragging ?: value.toFloat(),
+            onValueChange = { dragging = it },
+            onValueChangeFinished = { dragging?.let { onChange((it / 5).roundToInt() * 5) } },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.semantics { contentDescription = label },
+        )
     }
 }
 

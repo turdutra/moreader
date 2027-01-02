@@ -259,6 +259,23 @@ data class ListeningInfoDto(
 )
 
 @Serializable
+data class ReadingRequestDto(
+    val seconds: Long,
+    @SerialName("client_id") val clientId: String? = null,
+    @SerialName("started_at") val startedAt: Long? = null,
+    val words: Long? = null,
+)
+
+@Serializable
+data class ReadingInfoDto(
+    val id: Long,
+    @SerialName("item_id") val itemId: Long,
+    val seconds: Long,
+    @SerialName("started_at") val startedAt: Long,
+    val words: Long? = null,
+)
+
+@Serializable
 data class PageInfoDto(
     val index: Int,
     val name: String,
@@ -355,6 +372,21 @@ data class SeriesWorkDto(
     @SerialName("series_index") val seriesIndex: Double? = null,
     val subtitle: String? = null,
     @SerialName("volume_number") val volumeNumber: Double? = null,
+    @SerialName("volume_end") val volumeEnd: Double? = null,
+    @SerialName("chapter_end") val chapterEnd: Double? = null,
+)
+
+/** What there is of a series and what is missing (ADR 0039). */
+@Serializable
+data class CompletenessDto(
+    val missing: List<String> = emptyList(),
+    /** `ongoing`, `finished`, `hiatus` or `cancelled`. */
+    val status: String? = null,
+    @SerialName("total_volumes") val totalVolumes: Long? = null,
+    @SerialName("total_chapters") val totalChapters: Long? = null,
+    /** `volume`, `chapter` or `book`. */
+    val unit: String? = null,
+    val have: Long? = null,
 )
 
 @Serializable
@@ -374,6 +406,7 @@ data class SeriesDetailDto(
     val description: String? = null,
     @SerialName("published_year") val publishedYear: Long? = null,
     val source: SourceInfoDto? = null,
+    val completeness: CompletenessDto? = null,
 )
 
 /** Where a work's or a series' description comes from (ADR 0029). */

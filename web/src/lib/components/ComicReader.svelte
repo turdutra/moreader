@@ -1,3 +1,19 @@
+<script lang="ts" module>
+	import type { ComicPage as Listed } from '../api/comics';
+	import { PreloadCache } from '../reader/comic';
+	import { NextVolume as Ahead } from '../reader/pageView';
+
+	/** The next volume's page list, got while this one is ending, and its first images. */
+	const nextVolume = new Ahead<Listed[]>();
+	// Kept outside the component, which is gone when "Next" is followed: an image nothing refers to
+	// can be dropped, and its download with it.
+	const nextImages = new PreloadCache<HTMLImageElement>(2, (url) => {
+		const image = new Image();
+		image.src = url;
+		return image;
+	});
+</script>
+
 <script lang="ts">
 	import { t } from '../i18n/index.svelte';
 	// The comic and manga reader (ADR 0012): single page, double page spread and webtoon modes,
@@ -34,17 +50,20 @@
 		comicKeyAction,
 		comicLocator,
 		comicPercent,
+		BRIGHTNESS_MAX,
+		BRIGHTNESS_MIN,
 		comicStartIndex,
 		effectiveDirection,
 		effectiveMode,
+		halfOf,
 		isLandscape,
 		loadComicSettings,
 		normalizeComicSettings,
 		pinchZoom,
-		PreloadCache,
 		preloadPages,
 		requestWidth,
 		saveComicSettings,
+		saveDefaultComicSettings,
 		screenOrder,
 		settingsScope,
 		spreadIndexOf,
@@ -55,7 +74,24 @@
 		type ComicAction,
 		type ComicSettings
 	} from '../reader/comic';
+	import {
+		END_PAGES,
+		WHOLE,
+		fitView,
+		halfBox,
+		isInSecondHalf,
+		isWhole,
+		isWide,
+		mayFetchAhead,
+		pageLooks,
+		toShown,
+		toneFilter,
+		type PageBox,
+		type PageLook
+	} from '../reader/pageView';
 	import { actionForTap } from '../reader/pageActions';
+	import { browserStorage, pace, showTimeLeft, timeLeft } from '../reading/pace';
+	import { createReadingTimer } from '../reading/timer';
 	import { createProgressSaver, nowSeconds, type ProgressSaver } from '../reader/progressSaver';
 	import { endVisit, startVisit, visiting } from '../reader/visit.svelte';
 	import ComicThumbs from './ComicThumbs.svelte';
@@ -77,7 +113,7 @@
 		/** What the work says (`reading_direction`); the reader can override it. */
 		direction?: ReadingDirection | null;
 		/** The next volume or chapter of the series, if there is one (link already resolved). */
-		next?: { href: string; label: string } | null;
+		next?: { href: string; label: string; itemId?: number } | null;
 		/** The series page, if the work belongs to a series. */
 		seriesHref?: string | null;
 		/** Opened from a clipping: its page instead of the saved position. */
@@ -110,7 +146,15 @@
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let failure = $state<string | null>(null);
 	let pages = $state<ComicPage[]>([]);
-	let settings = $state<ComicSettings>(untrack(() => loadComicSettings(storage(), scope)));
+	let settings = $state<ComicSettings>(
+		untrack(() => loadComicSettings(storage(), scope, workDirection))
+	);
+	/** In a page read in halves, the half on screen (0 or 1, in reading order). */
+	let half = $state(0);
+	/** What was seen on small copies of pages: their borders and shapes. */
+	let looks = $state.raw<Record<number, PageLook>>({});
+	/** "Use for all comics" was pressed and nothing changed since. */
+	let usedForAll = $state(false);
 	/** The page (0-based) the reader is at; in a spread, its first page. */
 	let pos = $state(0);
 	let zoom = $state(1);
@@ -124,6 +168,7 @@
 	let failedPages = $state<Record<number, true>>({});
 	let retryTick = $state(0);
 	let natural = $state<Record<number, number>>({});
+	let naturalHeight = $state<Record<number, number>>({});
 	// Bookmarks (ADR 0014): only on a server that has them.
 	let bookmarks = $state<Bookmark[]>([]);
 	let bookmarkBusy = $state(false);
@@ -144,14 +189,22 @@
 	const mode = $derived(effectiveMode(settings.mode, workDirection, stageW, stageH));
 	const dir = $derived(effectiveDirection(settings.direction, workDirection));
 	const rtl = $derived(dir === 'rtl');
+	// Borders stay in a webtoon, whose pages are one strip; halves are for one page at a time.
+	const cutting = $derived(settings.cutMargins && mode !== 'webtoon');
+	const splitting = $derived(settings.splitWide && mode === 'single');
+	const tone = $derived(toneFilter(settings.brightness, settings.warmth, settings.grey));
 	const spreads = $derived(
 		buildSpreads(count, {
 			double: mode === 'double',
 			coverAlone: settings.coverAlone,
-			isWide: (i) => isLandscape(pages[i])
+			isWide: (i) => isLandscape(pages[i]),
+			split: (i) => splitting && isWide(shapeOf(i))
 		})
 	);
-	const cur = $derived(spreadIndexOf(spreads, pos));
+	const first = $derived(spreadIndexOf(spreads, pos));
+	const cur = $derived(half === 1 && halfOf(spreads, first) === 0 ? first + 1 : first);
+	/** 0 or 1 when the page on screen is read in halves. */
+	const shownHalf = $derived(halfOf(spreads, cur));
 	const shown = $derived(mode === 'webtoon' ? [pos] : (spreads[cur] ?? []));
 	const shownOrdered = $derived(screenOrder(shown, dir));
 	/** The page number (1-based) saved and shown: the last page on screen. */
@@ -166,9 +219,38 @@
 			dpr,
 			across: mode === 'double' ? 2 : 1,
 			zoom: Math.ceil(zoom * 2) / 2,
-			aspect: pageAspect(pages[shown[0] ?? 0])
+			aspect: pageAspect(pages[shown[0] ?? 0]),
+			halves: splitting && isWide(pageAspect(pages[shown[0] ?? 0])) ? 2 : 1
 		})
 	);
+	/** What the page's image is shown as (new image element): the spread, and the half of a page. */
+	const screenKey = $derived(`${shown.join('-')}:${shownHalf ?? ''}`);
+
+	// --- time spent reading and time left (ADR 0039) ---
+	const timer = createReadingTimer(
+		untrack(() => itemId),
+		'comic',
+		() => (paces += 1)
+	);
+	const withTimeLeft = showTimeLeft(browserStorage());
+	let paces = $state(0);
+	/** The page being left was turned, not jumped from. */
+	let turning = false;
+	const left = $derived.by(() => {
+		void paces;
+		if (!withTimeLeft || phase !== 'ready') return null;
+		return timeLeft(pace(browserStorage(), 'comic'), null, count - shownPage);
+	});
+	$effect(() => {
+		const id = shown.join('-');
+		const across = shown.length;
+		// Also between the halves of a split page, so that `turning` is used up by the turn it was for.
+		void screenKey;
+		void visiting(itemId);
+		if (phase !== 'ready') return;
+		untrack(() => timer.page({ id, words: null, pages: across }, turning));
+		turning = false;
+	});
 
 	// --- clippings (ADR 0023) ---
 	/** The page (0-based) whose region is being chosen. */
@@ -266,6 +348,7 @@
 		}
 		region = at.rect ? { page: at.page, rect: at.rect } : null;
 		goTo(at.page);
+		half = halfFor(at.page, at.rect ?? undefined);
 	}
 
 	/** Keep the outline over the region while the image changes size. */
@@ -305,7 +388,100 @@
 
 	function update(patch: Partial<ComicSettings>) {
 		settings = normalizeComicSettings({ ...settings, ...patch });
+		usedForAll = false;
 		saveComicSettings(storage(), scope, $state.snapshot(settings));
+	}
+
+	function useForAll() {
+		saveDefaultComicSettings(storage(), $state.snapshot(settings));
+		usedForAll = true;
+	}
+
+	/** Width over height of a page: what the server said, else what was seen. */
+	function shapeOf(i: number): number | undefined {
+		const said = pageAspect(pages[i]);
+		if (said !== undefined) return said;
+		if (natural[i] && naturalHeight[i]) return natural[i] / naturalHeight[i];
+		return looks[i]?.aspect;
+	}
+
+	/** The part of page `i` that is on screen. */
+	function viewOf(i: number): PageBox {
+		const content = (cutting && looks[i]?.content) || WHOLE;
+		return shownHalf === null ? content : halfBox(content, shownHalf === 1, rtl);
+	}
+
+	/** Look at a page when something depends on it: its borders, or a shape nobody has told. */
+	function look(i: number, width: number | undefined) {
+		const page = pages[i];
+		if (!page || looks[i] || !(cutting || (splitting && pageAspect(page) === undefined))) return;
+		void pageLooks
+			.get(`${itemId}:${page.index}`, pageUrl(itemId, page.index, width))
+			.then((seen) => {
+				if (seen) looks = { ...looks, [i]: seen };
+			});
+	}
+
+	/** The wrapper of a page image when borders or halves are wanted; `display: contents` until known. */
+	function viewBox(i: number): { width: number; height: number; view: PageBox } | null {
+		const aspect = shapeOf(i);
+		const view = viewOf(i);
+		if (aspect === undefined || isWhole(view)) return null;
+		const size = fitView(
+			settings.fit,
+			stageW,
+			stageH,
+			mode === 'double' ? 2 : 1,
+			zoom,
+			(aspect * view.w) / view.h,
+			(pages[i].width ?? natural[i] ?? 0) * view.w
+		);
+		return size.width > 0 ? { ...size, view } : null;
+	}
+
+	/** The outline of the opened clipping on the part of the page that is shown. */
+	function outlineOn(i: number, view: PageBox): PageBox | null {
+		return region?.page === i ? toShown(region.rect, view) : null;
+	}
+
+	/** The half of the page a clipping's region is in, when the page is read in halves. */
+	function halfFor(index: number, rect: ClippingRect | undefined): number {
+		const secondHalf =
+			rect && isInSecondHalf(rect, (cutting && looks[index]?.content) || WHOLE, rtl);
+		return splitting && isWide(shapeOf(index)) && secondHalf ? 1 : 0;
+	}
+
+	// Near the end the next volume is got ready, at most once.
+	$effect(() => {
+		const id = next?.itemId;
+		if (phase !== 'ready' || id === undefined || count === 0 || count - shownPage > END_PAGES)
+			return;
+		untrack(() => void prepareNext(id));
+	});
+
+	async function prepareNext(id: number) {
+		const may = mayFetchAhead(typeof navigator === 'undefined' ? undefined : navigator);
+		const list = await nextVolume.prepare(id, may, () => getPages(id));
+		if (!list) return;
+		for (const page of list.slice(0, 2)) {
+			const aspect = pageAspect(page);
+			nextImages.add(
+				pageUrl(
+					id,
+					page.index,
+					requestWidth({
+						fit: settings.fit,
+						viewportWidth: stageW,
+						viewportHeight: stageH,
+						dpr,
+						across: mode === 'double' ? 2 : 1,
+						zoom: 1,
+						aspect,
+						halves: splitting && isWide(aspect) ? 2 : 1
+					})
+				)
+			);
+		}
 	}
 
 	// Save the position when it changes, once the reader has acted.
@@ -324,7 +500,7 @@
 
 	// A new page starts at the top, unzoomed.
 	$effect(() => {
-		void cur;
+		void screenKey;
 		void mode;
 		untrack(() => {
 			zoom = 1;
@@ -344,13 +520,17 @@
 		const width = imgWidth;
 		for (const p of preloadPages(spreads, cur)) {
 			const page = pages[p];
-			if (page) preloaded.add(pageUrl(itemId, page.index, width));
+			if (!page) continue;
+			preloaded.add(pageUrl(itemId, page.index, width));
+			// A neighbour is ready to be shown as it will be shown: borders and halves are known.
+			untrack(() => look(p, width));
 		}
 	});
 
 	function goTo(index: number) {
 		tracking = true;
 		ended = false;
+		half = 0;
 		pos = Math.min(Math.max(0, index), Math.max(0, count - 1));
 		if (mode === 'webtoon') webtoon?.scrollToPage(pos, true);
 	}
@@ -380,8 +560,10 @@
 		if (step.edge === 'end') ended = true;
 		else if (step.edge === null) {
 			// A page turn: the user reads on from here.
+			turning = true;
 			endVisit(itemId);
 			pos = spreads[step.index][0];
+			half = halfOf(spreads, step.index) === 1 ? 1 : 0;
 		}
 	}
 
@@ -589,7 +771,7 @@
 		}
 		void (async () => {
 			try {
-				const list = await getPages(itemId);
+				const list = nextVolume.take(itemId) ?? (await getPages(itemId));
 				if (!current) return;
 				if (list.length === 0) throw new Error(t('web.comic.noPages'));
 				pages = list;
@@ -600,6 +782,7 @@
 				// Looking at a clipping does not move the saved position.
 				if (linked !== null) startVisit(itemId, () => returnTo(resume));
 				pos = start;
+				half = linked !== null ? halfFor(linked, region?.rect) : 0;
 				phase = 'ready';
 				await tick();
 				pager?.focus();
@@ -614,6 +797,7 @@
 			current = false;
 			motion.removeEventListener('change', onMotion);
 			saver?.dispose();
+			timer.dispose();
 			endVisit(itemId);
 			preloaded.clear();
 		};
@@ -622,6 +806,13 @@
 	/** In a webtoon, `pos` follows the scroll; the first report after opening is not a read. */
 	function onWebtoonPage(index: number) {
 		pos = index;
+	}
+
+	function onImage(i: number, event: Event) {
+		const image = event.currentTarget as HTMLImageElement;
+		natural[i] = image.naturalWidth;
+		naturalHeight[i] = image.naturalHeight;
+		look(i, imgWidth);
 	}
 
 	function naturalWidth(page: ComicPage, index: number): string | null {
@@ -707,7 +898,12 @@
 		</button>
 	</header>
 
-	<div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
+	<div
+		class={['stage', { toned: tone !== null }]}
+		style:--tone={tone}
+		bind:clientWidth={stageW}
+		bind:clientHeight={stageH}
+	>
 		{#if phase === 'ready' && mode === 'webtoon'}
 			<ComicWebtoon
 				bind:this={webtoon}
@@ -715,7 +911,10 @@
 				{pages}
 				startIndex={pos}
 				onpage={onWebtoonPage}
-				onturn={() => endVisit(itemId)}
+				onturn={() => {
+					turning = true;
+					endVisit(itemId);
+				}}
 				onhold={hold}
 				{region}
 				onuser={() => (tracking = true)}
@@ -739,7 +938,7 @@
 				aria-label={t('web.comic.page')}
 				tabindex="-1"
 			>
-				{#key `${cur}:${retryTick}`}
+				{#key `${screenKey}:${retryTick}`}
 					<div
 						class={[
 							'spread',
@@ -763,6 +962,45 @@
 										{t('common.retry')}
 									</button>
 								</p>
+							{:else if cutting || splitting}
+								{const box = $derived(viewBox(i))}
+								<div
+									class={['view', { sized: box !== null }]}
+									style:width={box ? `${box.width}px` : null}
+									style:height={box ? `${box.height}px` : null}
+								>
+									<img
+										{@attach longPress({ onhold: () => hold(i) })}
+										src={pageUrl(itemId, pages[i].index, imgWidth)}
+										alt={t('common.pageN', { page: i + 1 })}
+										draggable="false"
+										decoding="async"
+										style:aspect-ratio={box ? null : aspectRatioOf(pages[i])}
+										style:width={box
+											? `${100 / box.view.w}%`
+											: settings.fit === 'original'
+												? naturalWidth(pages[i], i)
+												: null}
+										style:height={box ? `${100 / box.view.h}%` : null}
+										style:left={box ? `${(-box.view.x / box.view.w) * 100}%` : null}
+										style:top={box ? `${(-box.view.y / box.view.h) * 100}%` : null}
+										onload={(e) => onImage(i, e)}
+										onerror={() => (failedPages[i] = true)}
+									/>
+									{#if box}
+										{const mark = $derived(outlineOn(i, box.view))}
+										{#if mark}
+											<div
+												class="outline"
+												data-testid="clip-region"
+												style:left="{mark.x * 100}%"
+												style:top="{mark.y * 100}%"
+												style:width="{mark.w * 100}%"
+												style:height="{mark.h * 100}%"
+											></div>
+										{/if}
+									{/if}
+								</div>
 							{:else}
 								<img
 									{@attach longPress({ onhold: () => hold(i) })}
@@ -773,12 +1011,12 @@
 									decoding="async"
 									style:aspect-ratio={aspectRatioOf(pages[i])}
 									style:width={settings.fit === 'original' ? naturalWidth(pages[i], i) : null}
-									onload={(e) => (natural[i] = (e.currentTarget as HTMLImageElement).naturalWidth)}
+									onload={(e) => onImage(i, e)}
 									onerror={() => (failedPages[i] = true)}
 								/>
 							{/if}
 						{/each}
-						{#if region && outline && shown.includes(region.page)}
+						{#if region && outline && shown.includes(region.page) && !(cutting || splitting)}
 							<div
 								class="outline"
 								data-testid="clip-region"
@@ -933,6 +1171,58 @@
 				{/if}
 				{#if mode !== 'webtoon'}
 					<div class="group">
+						<label class="check">
+							<input
+								type="checkbox"
+								checked={settings.cutMargins}
+								onchange={(e) => update({ cutMargins: e.currentTarget.checked })}
+							/>
+							{t('common.cutMargins')}
+						</label>
+						<label class="check">
+							<input
+								type="checkbox"
+								checked={settings.splitWide}
+								onchange={(e) => update({ splitWide: e.currentTarget.checked })}
+							/>
+							{t('common.splitWide')}
+						</label>
+					</div>
+				{/if}
+				<div class="group">
+					<label class="range">
+						<span class="label">{t('common.brightness')} {settings.brightness}%</span>
+						<input
+							type="range"
+							min={BRIGHTNESS_MIN}
+							max={BRIGHTNESS_MAX}
+							step="5"
+							value={settings.brightness}
+							oninput={(e) => update({ brightness: Number(e.currentTarget.value) })}
+						/>
+					</label>
+					<label class="range">
+						<span class="label">{t('common.warmth')} {settings.warmth}%</span>
+						<input
+							type="range"
+							min="0"
+							max="100"
+							step="5"
+							value={settings.warmth}
+							oninput={(e) => update({ warmth: Number(e.currentTarget.value) })}
+						/>
+					</label>
+					<label class="check">
+						<input
+							type="checkbox"
+							checked={settings.grey}
+							onchange={(e) => update({ grey: e.currentTarget.checked })}
+						/>
+						{t('common.greyscale')}
+					</label>
+				</div>
+				{#if mode !== 'webtoon'}
+					<div class="group">
 						<span class="label" id="lbl-zoom">
 							{t('web.comic.zoom', { percent: Math.round(zoom * 100) })}
 						</span>
@@ -960,6 +1250,9 @@
 						</div>
 					</div>
 				{/if}
+				<button class="btn small secondary" disabled={usedForAll} onclick={useForAll}>
+					{usedForAll ? t('common.usedForAllComics') : t('common.useForAllComics')}
+				</button>
 				<p class="muted small">{t('web.comic.keys')}</p>
 			</aside>
 		{/if}
@@ -1004,6 +1297,7 @@
 		/>
 		{@render stepButton(rtl ? 'prev' : 'next')}
 		<span class="pct" aria-hidden="true">{percentText}</span>
+		{#if left}<span class="time-left" data-testid="time-left">{left}</span>{/if}
 	</footer>
 
 	<span class="visually-hidden" role="status" aria-live="polite">{where}</span>
@@ -1241,6 +1535,35 @@
 		max-width: none;
 	}
 
+	/* A page with borders cut or read in halves: a window on the image. Until its shape is known, no box. */
+	.view {
+		display: contents;
+	}
+
+	.view.sized {
+		display: block;
+		position: relative;
+		overflow: hidden;
+		flex: none;
+		align-self: center;
+	}
+
+	.spread .view.sized img {
+		position: absolute;
+		max-width: none;
+		object-fit: fill;
+	}
+
+	.range {
+		display: grid;
+		gap: 0.25rem;
+	}
+
+	/* Brightness, warmth and grey: a filter on drawing, the decoded image stays. */
+	.stage.toned :global(img) {
+		filter: var(--tone);
+	}
+
 	.fail {
 		margin: 2rem;
 		text-align: center;
@@ -1389,6 +1712,17 @@
 		padding: 0.2rem 0.7rem;
 		font-size: 1.2rem;
 		line-height: 1.2;
+	}
+
+	.bar.bottom {
+		flex-wrap: wrap;
+	}
+
+	.time-left {
+		flex-basis: 100%;
+		text-align: center;
+		font-size: 0.75rem;
+		opacity: 0.8;
 	}
 
 	.pct {

@@ -88,6 +88,7 @@ object SeriesTags {
     const val LIST = "series-list"
     const val SEARCH = "series-search"
     const val CONTINUE = "series-continue"
+    const val COMPLETENESS = "series-completeness"
     const val VOLUMES = "series-volumes"
     const val MENU = "series-menu"
     const val IDENTIFY = "series-identify"
@@ -393,6 +394,9 @@ private fun SeriesBody(
                             stringResource(R.string.series_read_count, series.finishedCount, series.workCount),
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        completenessLine(series.completeness)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(SeriesTags.COMPLETENESS))
+                        }
                         series.publishedYear?.let { Text(it.toString(), style = MaterialTheme.typography.bodySmall) }
                         series.readingDirection?.let { Text(it.label(), style = MaterialTheme.typography.bodySmall) }
                         series.ageRating?.let {
@@ -409,7 +413,8 @@ private fun SeriesBody(
                     series.source?.let { source -> SourceCredit(source) }
                 }
                 if (target != null) {
-                    val name = volumeChapterLabel(target.volumeNumber, target.chapterNumber) ?: target.title
+                    val name = volumeChapterLabel(target.volumeNumber, target.chapterNumber, target.volumeEnd, target.chapterEnd)
+                        ?: target.title
                     Button(
                         onClick = { onOpenVolume(target) },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag(SeriesTags.CONTINUE),
@@ -435,7 +440,7 @@ private fun VolumeRow(
     volume: SeriesVolume,
     onClick: () -> Unit,
 ) {
-    val number = volumeChapterLabel(volume.volumeNumber, volume.chapterNumber)
+    val number = volumeChapterLabel(volume.volumeNumber, volume.chapterNumber, volume.volumeEnd, volume.chapterEnd)
     val away = notOnPhone(volume.workId)
     Row(
         Modifier

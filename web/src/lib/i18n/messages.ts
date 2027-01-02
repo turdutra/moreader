@@ -442,6 +442,45 @@ export const en = {
 	'common.asFound': 'As found',
 	'common.shelfNotDeleted': 'Nothing was deleted. {error}',
 	'common.savedFilterShelfGone': 'A shelf in “{name}” is gone, so the filter was not applied.',
+	'common.completeness.volumes': '{count, plural, one {# volume} other {# volumes}}',
+	'common.completeness.chapters': '{count, plural, one {# chapter} other {# chapters}}',
+	'common.completeness.have': '{have} of {total}',
+	'common.completeness.missing': 'missing {list}',
+	'common.completeness.listLast': '{first} and {last}',
+	'common.completeness.finished': 'finished',
+	'common.completeness.ongoing': 'ongoing',
+	'common.completeness.hiatus': 'on hiatus',
+	'common.completeness.cancelled': 'cancelled',
+	'common.cutMargins': 'Cut margins',
+	'common.splitWide': 'Split wide pages',
+	'common.brightness': 'Brightness',
+	'common.warmth': 'Warmth',
+	'common.greyscale': 'Shades of grey',
+	'common.useForAllComics': 'Use for all comics',
+	'common.usedForAllComics': 'Now the default for comics',
+	'common.durationHours': '{hours} h',
+	'common.durationHoursMinutes': '{hours} h {minutes} min',
+	'common.timeLeftChapterBook': '{chapter} left in chapter · {book} in book',
+	'common.timeLeftChapter': '{time} left in chapter',
+	'common.timeLeftBook': '{time} left in book',
+	'common.showTimeLeft': 'Show time left',
+	'common.showTimeLeftHint': 'Worked out from how fast you read on this device.',
+	'common.hoursRead': 'Hours read',
+	'common.calendarTitle': 'Days of {year}',
+	'common.calendarHint': 'Time read and listened. Choose a day to see it.',
+	'common.dayNothing': '{date}: nothing',
+	'common.daySummary': '{date}: {read} read, {listened} listened',
+	'common.currentStreak': '{count, plural, one {Streak: # day} other {Streak: # days}}',
+	'common.longestStreak': 'Longest streak',
+	'common.days': '{count, plural, one {# day} other {# days}}',
+	'common.yourYear': 'Your year: {year}',
+	'common.yearBooks': 'Books',
+	'common.yearHours': 'Hours',
+	'common.yearPages': 'Pages',
+	'common.yearBestRated': 'Best rated',
+	'common.yearAuthor': 'Most read author',
+	'common.yearGenre': 'Most read genre',
+	'common.yearMonth': 'Month with most books',
 	'common.imports.menu': 'Import…',
 	'common.imports.title': 'Import reading history',
 	'common.imports.intro': 'Choose the CSV file that Goodreads or StoryGraph gives you when you export your library.',
@@ -1779,6 +1818,45 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.asFound': 'Como encontrado',
 	'common.shelfNotDeleted': 'Nada foi excluído. {error}',
 	'common.savedFilterShelfGone': 'Uma estante de “{name}” não existe mais; o filtro não foi aplicado.',
+	'common.completeness.volumes': '{count, plural, one {# volume} other {# volumes}}',
+	'common.completeness.chapters': '{count, plural, one {# capítulo} other {# capítulos}}',
+	'common.completeness.have': '{have} de {total}',
+	'common.completeness.missing': 'faltando {list}',
+	'common.completeness.listLast': '{first} e {last}',
+	'common.completeness.finished': 'concluída',
+	'common.completeness.ongoing': 'em andamento',
+	'common.completeness.hiatus': 'em hiato',
+	'common.completeness.cancelled': 'cancelada',
+	'common.cutMargins': 'Cortar as margens',
+	'common.splitWide': 'Dividir páginas largas',
+	'common.brightness': 'Brilho',
+	'common.warmth': 'Cor quente',
+	'common.greyscale': 'Tons de cinza',
+	'common.useForAllComics': 'Usar em todos os quadrinhos',
+	'common.usedForAllComics': 'Agora é o padrão dos quadrinhos',
+	'common.durationHours': '{hours} h',
+	'common.durationHoursMinutes': '{hours} h {minutes} min',
+	'common.timeLeftChapterBook': 'Restam {chapter} no capítulo · {book} no livro',
+	'common.timeLeftChapter': 'Tempo restante no capítulo: {time}',
+	'common.timeLeftBook': 'Tempo restante no livro: {time}',
+	'common.showTimeLeft': 'Mostrar o tempo restante',
+	'common.showTimeLeftHint': 'Calculado pela velocidade com que você lê neste aparelho.',
+	'common.hoursRead': 'Horas lidas',
+	'common.calendarTitle': 'Dias de {year}',
+	'common.calendarHint': 'Tempo lido e ouvido. Escolha um dia para ver.',
+	'common.dayNothing': '{date}: nada',
+	'common.daySummary': '{date}: {read} lendo, {listened} ouvindo',
+	'common.currentStreak': '{count, plural, one {Sequência: # dia} other {Sequência: # dias}}',
+	'common.longestStreak': 'Maior sequência',
+	'common.days': '{count, plural, one {# dia} other {# dias}}',
+	'common.yourYear': 'Seu ano: {year}',
+	'common.yearBooks': 'Livros',
+	'common.yearHours': 'Horas',
+	'common.yearPages': 'Páginas',
+	'common.yearBestRated': 'Mais bem avaliado',
+	'common.yearAuthor': 'Autor mais lido',
+	'common.yearGenre': 'Gênero mais lido',
+	'common.yearMonth': 'Mês com mais livros',
 	'common.imports.menu': 'Importar…',
 	'common.imports.title': 'Importar histórico de leitura',
 	'common.imports.intro': 'Escolha o arquivo CSV que o Goodreads ou o StoryGraph entrega quando você exporta sua biblioteca.',
@@ -2752,6 +2830,22 @@ export interface MessageArgs {
 	'common.tagsUpTo': 'max';
 	'common.shelfNotDeleted': 'error';
 	'common.savedFilterShelfGone': 'name';
+	'common.completeness.volumes': 'count';
+	'common.completeness.chapters': 'count';
+	'common.completeness.have': 'have' | 'total';
+	'common.completeness.missing': 'list';
+	'common.completeness.listLast': 'first' | 'last';
+	'common.durationHours': 'hours';
+	'common.durationHoursMinutes': 'hours' | 'minutes';
+	'common.timeLeftChapterBook': 'chapter' | 'book';
+	'common.timeLeftChapter': 'time';
+	'common.timeLeftBook': 'time';
+	'common.calendarTitle': 'year';
+	'common.dayNothing': 'date';
+	'common.daySummary': 'date' | 'read' | 'listened';
+	'common.currentStreak': 'count';
+	'common.days': 'count';
+	'common.yourYear': 'year';
 	'common.imports.linesInFile': 'count';
 	'common.imports.inLibrary': 'count';
 	'common.imports.notInLibrary': 'count';

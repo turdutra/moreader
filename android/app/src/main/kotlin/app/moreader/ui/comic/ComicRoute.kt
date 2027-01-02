@@ -4,19 +4,28 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.moreader.R
 import app.moreader.feature.comic.ComicBookmarks
 import app.moreader.feature.comic.ComicClips
 import app.moreader.feature.comic.ComicReader
+import app.moreader.feature.comic.ComicReading
+import app.moreader.feature.comic.ComicWindow
+import app.moreader.feature.comic.LocalComicReading
 import app.moreader.feature.comic.rememberPageReporter
 import app.moreader.ui.common.CenteredProgress
 import app.moreader.ui.common.MessageState
+import app.moreader.ui.common.ReadingClock
 import app.moreader.ui.common.message
+import app.moreader.ui.common.timeLeftText
 import app.moreader.ui.common.volumeChapterLabel
 import coil3.ImageLoader
 import app.moreader.feature.reader.R as ReaderR
@@ -33,6 +42,10 @@ fun ComicRoute(
     clips: ComicClips? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current.density
+    // Set before the comic is there: it is what the next volume is made ready for.
+    SideEffect { if (size.width > 0) viewModel.window = ComicWindow(size.width / density, size.height / density, density) }
     when (val current = state) {
         ComicLoadState.Loading -> {
             CenteredProgress()
@@ -62,22 +75,30 @@ fun ComicRoute(
             key(comic.jumps) {
                 val reporter =
                     rememberPageReporter(onLeave = viewModel::leave) { page, pages -> viewModel.onPage(page, pages) }
-                ComicReader(
-                    source = comic.source,
-                    settings = comic.settings,
-                    startPage = comic.startPage,
-                    onPageChanged = reporter::report,
-                    onSettingsChanged = viewModel::onSettingsChanged,
-                    onExit = onExit,
-                    nextLabel = next?.let { volumeChapterLabel(it.volumeNumber, it.chapterNumber) ?: it.title },
-                    onNext = next?.let { { onOpenNext(it) } },
-                    imageLoader = imageLoader,
-                    modifier = modifier,
-                    title = comic.title,
-                    bookmarks = bookmarks,
-                    clips = clips,
-                    onPageShown = viewModel::onPageShown,
-                )
+                val left by viewModel.timeLeft.collectAsStateWithLifecycle()
+                val showTimeLeft by viewModel.showTimeLeft.collectAsStateWithLifecycle()
+                val timeLeft = timeLeftText(left)
+                ReadingClock(onHidden = viewModel::readingHidden, onShown = viewModel::readingShown)
+                val reading = ComicReading(viewModel::onScreen, timeLeft, showTimeLeft, viewModel::setShowTimeLeft)
+                CompositionLocalProvider(LocalComicReading provides reading) {
+                    ComicReader(
+                        source = comic.source,
+                        settings = comic.settings,
+                        startPage = comic.startPage,
+                        onPageChanged = reporter::report,
+                        onSettingsChanged = viewModel::onSettingsChanged,
+                        onExit = onExit,
+                        nextLabel = next?.let { volumeChapterLabel(it.volumeNumber, it.chapterNumber) ?: it.title },
+                        onNext = next?.let { { onOpenNext(it) } },
+                        imageLoader = imageLoader,
+                        modifier = modifier,
+                        title = comic.title,
+                        bookmarks = bookmarks,
+                        clips = clips,
+                        onPageShown = viewModel::onPageShown,
+                        onUseForAll = viewModel::useForAll,
+                    )
+                }
             }
         }
     }

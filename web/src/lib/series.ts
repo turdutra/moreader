@@ -10,19 +10,26 @@ export function formatNumber(n: number): string {
 interface Numbered {
 	volume_number?: number | null;
 	chapter_number?: number | null;
+	volume_end?: number | null;
+	chapter_end?: number | null;
 }
 
 function isNumber(n: number | null | undefined): n is number {
 	return typeof n === 'number' && Number.isFinite(n);
 }
 
+/** "2", or "1–3" for a file that holds a range. */
+export function formatRange(first: number, end: number | null | undefined): string {
+	return isNumber(end) ? `${formatNumber(first)}–${formatNumber(end)}` : formatNumber(first);
+}
+
 /** "Vol. 2 Ch. 10", "Vol. 2", "Ch. 10", or null when the work has neither. */
 export function volumeLabel(work: Numbered): string | null {
 	const parts: string[] = [];
 	if (isNumber(work.volume_number))
-		parts.push(t('common.volume', { number: formatNumber(work.volume_number) }));
+		parts.push(t('common.volume', { number: formatRange(work.volume_number, work.volume_end) }));
 	if (isNumber(work.chapter_number))
-		parts.push(t('common.chapter', { number: formatNumber(work.chapter_number) }));
+		parts.push(t('common.chapter', { number: formatRange(work.chapter_number, work.chapter_end) }));
 	return parts.length > 0 ? parts.join(' ') : null;
 }
 

@@ -62,6 +62,23 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
   series. Books have it too, from whole numbers in `series_index`. Only gaps that are certain: none for a series with works that have no
   number, or when chapters and volumes are mixed. Worked out from the works the viewer may see. The series page says it in one line.
 
+#### Decided while building (slice 2)
+- **Long strips** are judged by the covers the server took from the files (`covers.width`, `height`): a comic's cover is its first page, and
+  no page size is stored. Strips are a first page at least 2.5 times as high as wide, on most comics of the series that have one. A strip with
+  an ordinary title page is not seen as one. Japanese strips are `webtoon`, not `rtl`.
+- **A person's direction** is now a locked field (`reading_direction`). Unlocking it drops the value: the match fills it again at once, the
+  file at the next scan. The update locks every `ltr` and `webtoon` (no file says those), and an `rtl` once the re-read file does not say it.
+- **After the update** stored matches are filled again from the stored answers, and every comic file is read again at the next scan
+  (`comic_reread`). Numbers and ranges follow the file. Title, subtitle and series follow only when the numbers changed and are not locked;
+  works with more than one item, and with an applied provider record, keep theirs.
+- **Missing and who sees it.** Only works the account may see count. A volume in a library it does not get, or above its age limit, is in
+  `missing` like one that is nowhere, and nothing tells the two apart. The totals are AniList's public ones (none of an adult title for a
+  limited account) or the `Count` of a visible file. Books the viewer hid themselves still count: they are not missing to them.
+- **Gaps** of a finished series with a known total are counted from 1, not from the first number owned. A half (7.5) is an extra and fills
+  nothing. A total is not used when the series is an omnibus or other renumbered edition by its name, or has a number above it.
+- `completeness` has two more fields than above: `unit` (`volume`, `chapter`, `book`) and `have`, for "10 of 14 volumes".
+- The app keeps no range on a phone's own copy of a work: offline, and on library cards, the label shows the first number; the title shows both.
+
 ### 3. Time spent reading
 - The readers time what is read: a page that was open less than 3 s does not count, one that was open longer than 2 min counts as 2 min, and the clock
   stops when the screen goes away. Read aloud counts as reading. Chunks go through the outbox as listening does: `POST /api/v1/items/{id}/reading`
@@ -71,6 +88,23 @@ Komelia, AndroidX). From GPL and AGPL projects (Audiobookshelf, Voice, Kavita, R
 - `JournalSummary` and `ScopeInfo` gain `hours_read`. `GET /api/v1/me/activity?year=&tz_offset_minutes=` answers
   `{days: [{date, read_s, listened_s}], current_streak, longest_streak}`. The Journal's statistics show the hours, the days as a calendar
   and the streak, and, from December on and for past years, a card "Your year".
+
+Decided while building it:
+- **A page is a screen.** A spread or a two-column screen is one: 3 s and 2 min are for the screen, and its time is divided by its pages
+  for the pace. In scroll mode a screen lasts until less than half of it is left. Words and page times count when the page is left by
+  turning it, forwards or back; a jump, a change of layout or closing the book counts the time only. The same table of cases holds the web's
+  and the app's tracker (`web/src/lib/reading/tracker.table.json`).
+- **Read aloud** counts the time it speaks, without the 2 min limit; its pages give words and no pace.
+- **Words.** The web ebook reader counts the text on screen (foliate-js gives its range), and so does the app for MOBI and FB2. For EPUB in
+  the app, Readium gives no text, so it is the words of the chapter times the screen's share of it. The web counts a PDF page's text layer; the
+  app has none for PDFs, and comics have none anywhere: `words` is null.
+- **Time left** is in screens: the chapter's from the screen's share of the chapter (the spine file), the book's from that share of the book. A
+  chapter of one screen takes the share of the last full one. The switch is kept on the device: Settings, Reading (web), and the settings
+  sheets of both readers (app), one value.
+- **Streaks:** a day counts from one minute read and listened together, on the reader's clock. `current_streak` is about today, whatever `year`
+  says; `longest_streak` is the longest with a day in `year`, counted whole. A chunk belongs to the day it started on.
+- **Best rated** in "Your year" comes from `ScopeInfo.best_rated` (at most 3). Hours there are read and listened together.
+- A server without the routes answers 404: the app drops the chunk and shows no calendar. No `info.features` entry.
 
 ### 4. KOReader places in EPUBs
 - KOReader sends the exact place (`/body/DocFragment[12]/body/p[4]/text()[1].37`). The server turns it into `href`, `progression` and the words

@@ -347,7 +347,21 @@ async function onLink({ a, href }) {
   post({ type: 'link', href: String(href), note: found?.text ?? null, hidden: found?.hidden ?? false })
 }
 
-function relocation(v, sectionFraction, loc) {
+// For timing what is read: the screen's share of its chapter, the chapter's place in the book and the words shown.
+function screenOf(v, index, size) {
+  const r = v.renderer
+  const sections = v.getSectionFractions()
+  const text = v.lastLocation?.range?.toString()
+  return {
+    screenSize: size ?? (r.size && r.viewSize ? r.size / r.viewSize : null),
+    sectionStart: sections[index] ?? null,
+    sectionEnd: sections[index + 1] ?? null,
+    words: text ? text.split(/\s+/).filter(Boolean).length : null,
+    scrolled: !!r.scrolled,
+  }
+}
+
+function relocation(v, sectionFraction, loc, size) {
   const index = loc.section.current
   return {
     type: 'relocate',
@@ -360,6 +374,7 @@ function relocation(v, sectionFraction, loc) {
       ? Math.min(1, Math.max(0, sectionFraction)) : null,
     cfi: loc.cfi ?? null,
     title: loc.tocItem?.label ?? null,
+    ...screenOf(v, index, size),
   }
 }
 
@@ -458,7 +473,7 @@ async function open({ url, fileName, mimeType, restore: target, settings, unsafe
     // renderer's has the chapter fraction. The view's handler runs first, so `lastLocation` is current.
     v.renderer.addEventListener('relocate', event => {
       const loc = v.lastLocation
-      if (loc) post(relocation(v, event.detail.fraction, loc))
+      if (loc) post(relocation(v, event.detail.fraction, loc, event.detail.size))
     })
 
     apply(settings)

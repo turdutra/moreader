@@ -393,6 +393,20 @@ impl World {
             )
             .await
             .unwrap();
+            progress::add_reading(
+                db,
+                kid_id,
+                item,
+                &progress::NewReading {
+                    started_at: 1_714_000_000,
+                    seconds: 700,
+                    words: None,
+                    device_id: None,
+                    client_id: None,
+                },
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 collections::add_works(db, &unrestricted, my_folder.id, &[work], 600)
                     .await
@@ -981,6 +995,13 @@ const PROBES: &[Probe] = &[
         Some("{\"seconds\": 30}"),
         &[201],
     ),
+    direct(
+        "POST",
+        "/api/v1/items/{id}/reading",
+        "/api/v1/items/{item}/reading",
+        Some("{\"seconds\": 30, \"words\": 10}"),
+        &[201],
+    ),
     listing(
         "GET",
         "/api/v1/progress",
@@ -1068,6 +1089,18 @@ const PROBES: &[Probe] = &[
             "{author_name}",
             "\"books_finished\":2",
             "\"books_finished\":3",
+        ],
+    ),
+    listing(
+        "GET",
+        "/api/v1/me/activity",
+        "/api/v1/me/activity?year=2024",
+        &["\"read_s\":700", "\"listened_s\":600"],
+        &[
+            "\"read_s\":1400",
+            "\"read_s\":2100",
+            "\"listened_s\":1200",
+            "\"listened_s\":1800",
         ],
     ),
     listing(
@@ -2596,6 +2629,10 @@ async fn nothing_was_changed_by_the_refused_requests() {
         (
             Req::post(&format!("/api/v1/items/{item}/listening")).json(json!({"seconds": 600})),
             "listening",
+        ),
+        (
+            Req::post(&format!("/api/v1/items/{item}/reading")).json(json!({"seconds": 600})),
+            "reading",
         ),
         (
             Req::put(&format!("/api/v1/works/{work}/review")).json(json!({"rating_half_stars": 2})),

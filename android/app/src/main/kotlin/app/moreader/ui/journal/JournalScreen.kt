@@ -330,6 +330,7 @@ private fun Timeline(
                         ui.statsExpanded,
                         actions,
                         finished = data.journal.finishedBooks(state.year),
+                        activity = state.activity?.takeIf { it.year == state.year.toLong() },
                     )
                 }
 

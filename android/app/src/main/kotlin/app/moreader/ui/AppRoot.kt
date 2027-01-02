@@ -124,6 +124,7 @@ import app.moreader.data.model.WorkItem
 import app.moreader.data.outbox.GivenUp
 import app.moreader.data.phone.PhoneIds
 import app.moreader.data.phone.PhoneImporter
+import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.BookRepository
@@ -335,6 +336,7 @@ fun AppRoot(container: AppContainer) {
                             pageImageLoader = container.pageImageLoader,
                             books = container.bookRepository(current.session),
                             readerPrefs = container.readerPrefs,
+                            readingTimer = container::readingTimer,
                             saveScope = container.appScope,
                             onUnauthorized = container.unauthorizedHandler(current.session),
                             account = account,
@@ -619,6 +621,8 @@ class SignedInDeps(
     val books: BookRepository,
     /** The ebook reader's look, one set for every book on this device. */
     val readerPrefs: ReaderPrefsStore,
+    /** [AppContainer.readingTimer]. */
+    val readingTimer: (itemId: Long, kind: String) -> ReadingTimer? = { _, _ -> null },
     /** Outlives the screens: saving the last page when the reader closes. */
     val saveScope: CoroutineScope,
     val onUnauthorized: () -> Unit,
@@ -1542,6 +1546,8 @@ fun SignedInRoot(
                                             deps.saveScope,
                                             onLeave = { key -> (deps.readAloud as? ReadAloudController)?.stopIf(key) },
                                             visit = visit,
+                                            reading = deps.readingTimer(itemId, if (kind == ItemKind.Pdf) "pdf" else "epub"),
+                                            aloud = deps.readAloud?.state,
                                         )
                                     }
                                 },
@@ -1597,6 +1603,9 @@ fun SignedInRoot(
                                                 known = libraryViewModel.repository,
                                                 bookmarkStore = deps.account?.bookmarks,
                                                 visit = visit,
+                                                reading = deps.readingTimer(itemId, "comic"),
+                                                prefsStore = deps.readerPrefs,
+                                                nextVolume = deps.account?.nextVolume,
                                             )
                                         }
                                     },
