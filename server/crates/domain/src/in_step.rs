@@ -236,7 +236,10 @@ pub fn pair(text: &Text, audio: &Audio) -> Option<Map> {
     // alone are tried too, and the map that covers most wins.
     let deepest = text.entries.iter().map(|e| e.depth).max().unwrap_or(0);
     let mut best: Option<(Vec<Passage>, Vec<Pair>, f64)> = None;
-    for depth in [deepest, 1, 0] {
+    let mut depths = vec![deepest, 1, 0];
+    depths.retain(|d| *d <= deepest);
+    depths.dedup();
+    for depth in depths {
         let passages = passages(text, &at, end, depth);
         if let Some((pairs, share)) = align::pairs(&passages, &parts, end, audio.duration_s)
             && best.as_ref().is_none_or(|b| share > b.2)

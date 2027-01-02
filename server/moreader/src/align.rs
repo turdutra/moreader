@@ -85,22 +85,30 @@ fn parse(args: &[String]) -> anyhow::Result<Command> {
     })
 }
 
+/// The most text of a book, in bytes as it is unpacked: a spine may name one large file thousands of
+/// times. The server reads no more of a book either, so more would be worked on for nothing.
+const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+
 /// The files of the spine that are read in order.
-fn chapters(epub: &Path) -> anyhow::Result<Vec<Chapter>> {
+fn chapters(epub: &Path, most: usize) -> anyhow::Result<Vec<Chapter>> {
     let file = File::open(epub).with_context(|| format!("cannot open {}", epub.display()))?;
     let mut book = EpubZip::open(file).context("not an EPUB")?;
     let spine = book.spine().context("an EPUB without a spine")?;
-    Ok(spine
-        .items
-        .iter()
-        .filter(|item| item.linear && item.markup)
-        .filter_map(|item| {
-            Some(Chapter {
-                href: item.path.clone(),
-                xhtml: book.chapter(item)?,
-            })
-        })
-        .collect())
+    let (mut chapters, mut bytes) = (Vec::new(), 0);
+    for item in spine.items.iter().filter(|i| i.linear && i.markup) {
+        let Some(xhtml) = book.chapter(item) else {
+            continue;
+        };
+        bytes += xhtml.len();
+        if bytes > most {
+            bail!("the book has too much text");
+        }
+        chapters.push(Chapter {
+            href: item.path.clone(),
+            xhtml,
+        });
+    }
+    Ok(chapters)
 }
 
 /// `--language`, else what the model's `voice.json` says.
@@ -149,7 +157,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
 
 fn work(command: &Command) -> anyhow::Result<()> {
     let language = language(command)?;
-    let chapters = chapters(&command.epub)?;
+    let chapters = chapters(&command.epub, MAX_TEXT_BYTES)?;
     let started = Instant::now();
     let model = QuartzNet::load(&command.model)?;
     eprintln!("model loaded in {:.1} s", started.elapsed().as_secs_f64());
@@ -202,6 +210,33 @@ mod tests {
 
     fn args(line: &str) -> Vec<String> {
         line.split(' ').map(str::to_owned).collect()
+    }
+
+    /// The process would be killed for its memory, and with no limit on the container the machine
+    /// would be short of it.
+    #[test]
+    fn a_book_that_names_one_chapter_again_and_again_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub = dir.path().join("b.epub");
+        let spine = "<itemref idref=\"c\"/>".repeat(9);
+        let package = format!(
+            "<package><manifest><item id=\"c\" href=\"c.xhtml\" \
+             media-type=\"application/xhtml+xml\"/></manifest><spine>{spine}</spine></package>"
+        );
+        scanner::testutil::write_zip(
+            &epub,
+            &[
+                (
+                    "META-INF/container.xml",
+                    b"<container><rootfile full-path=\"p.opf\"/></container>",
+                ),
+                ("p.opf", package.as_bytes()),
+                ("c.xhtml", &[b' '; 1000]),
+            ],
+        );
+        assert_eq!(chapters(&epub, 9_000).unwrap().len(), 9);
+        let error = chapters(&epub, 8_999).unwrap_err();
+        assert_eq!(error.to_string(), "the book has too much text");
     }
 
     #[test]

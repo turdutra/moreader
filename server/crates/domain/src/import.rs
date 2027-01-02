@@ -8,7 +8,13 @@ use std::collections::{BTreeSet, HashMap};
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// The most lines (books) a file may have.
 pub const MAX_LINES: usize = 20_000;
+/// The most reads of one book that are taken over, from all its lines together.
+pub const MAX_READS: usize = 200;
+/// The most reads of a whole file.
+const MAX_ALL_READS: usize = 5 * MAX_LINES;
 
+/// The sites write 24 and 23. A file of 10 MB could have millions, each to be kept by its name.
+const MAX_COLUMNS: usize = 200;
 const MAX_TITLE: usize = 500;
 const MAX_NAME: usize = 200;
 const MAX_AUTHORS: usize = 20;
@@ -37,7 +43,7 @@ impl Source {
 pub enum FileError {
     /// Bigger than [`MAX_BYTES`].
     TooLarge,
-    /// More than [`MAX_LINES`] books.
+    /// More than [`MAX_LINES`] books, or more reads of them than a person has.
     TooManyLines,
     /// Not the export of Goodreads or StoryGraph (the columns are not there).
     UnknownFormat,
@@ -153,6 +159,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Source, Vec<Row>), FileError> {
         .map_err(|_| FileError::UnknownFormat)?;
     let columns: HashMap<String, usize> = header
         .iter()
+        .take(MAX_COLUMNS)
         .enumerate()
         .map(|(i, name)| (String::from_utf8_lossy(name).trim().to_lowercase(), i))
         .collect();
@@ -166,6 +173,7 @@ pub fn parse(bytes: &[u8]) -> Result<(Source, Vec<Row>), FileError> {
     };
 
     let mut rows = Vec::new();
+    let mut reads = 0;
     let mut record = csv::ByteRecord::new();
     let mut lines = Lines::new(bytes);
     loop {
@@ -193,7 +201,14 @@ pub fn parse(bytes: &[u8]) -> Result<(Source, Vec<Row>), FileError> {
         if rows.len() >= MAX_LINES {
             return Err(FileError::TooManyLines);
         }
-        rows.push(row(source, &columns, &record, lines.of(start)));
+        let row = row(source, &columns, &record, lines.of(start));
+        if let Row::Book(book) = &row {
+            reads += book.reads.len();
+            if reads > MAX_ALL_READS {
+                return Err(FileError::TooManyLines);
+            }
+        }
+        rows.push(row);
     }
     Ok((source, rows))
 }
@@ -350,6 +365,7 @@ fn storygraph(field: &mut impl FnMut(&str) -> String, line: u64, raw_title: &str
     let mut ranges: Vec<(Option<String>, Date)> = field("dates read")
         .split(',')
         .filter_map(date_range)
+        .take(MAX_READS)
         .collect();
     if ranges.is_empty() {
         let last = parse_date(&field("last date read"));
@@ -503,10 +519,14 @@ pub fn half_stars(text: &str) -> Option<u8> {
 pub fn plain_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
+    // After the last `>` nothing is a tag: looked for from every `<`, it would take minutes to find
+    // that out of a text made of them.
+    let last_end = html.rfind('>').unwrap_or(0);
     while let Some(at) = rest.find(['<', '&']) {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        if let Some((tag, after)) = tag(rest) {
+        let ends = html.len() - rest.len() < last_end;
+        if let Some((tag, after)) = ends.then(|| tag(rest)).flatten() {
             match tag.as_str() {
                 "br" => out.push('\n'),
                 "/p" | "/div" | "/li" | "/blockquote" => out.push_str("\n\n"),
@@ -851,6 +871,8 @@ mod tests {
         );
         assert_eq!(parse(b"name,age\nx,1\n"), Err(FileError::UnknownFormat));
         assert_eq!(parse(b""), Err(FileError::UnknownFormat));
+        let wide = format!("{}Title,Author,Book Id\n", "x,".repeat(MAX_COLUMNS));
+        assert_eq!(parse(wide.as_bytes()), Err(FileError::UnknownFormat));
         assert_eq!(parse(&vec![b'a'; MAX_BYTES + 1]), Err(FileError::TooLarge));
         let mut many = String::from("Title,Author,Book Id\n");
         many.push_str(&"T,A,1\n".repeat(MAX_LINES));
@@ -868,5 +890,17 @@ mod tests {
         assert_eq!(plain_text("a <b>c</b> < d & e <f"), "a c < d & e <f");
         let taken = started.elapsed();
         assert!(taken < std::time::Duration::from_secs(20), "{taken:?}");
+    }
+
+    #[test]
+    fn a_book_has_no_more_reads_than_a_person() {
+        let header = "Title,Authors,Read Status,Dates Read\n";
+        let dates = vec!["2024/01/02"; MAX_READS + 50].join(",");
+        let line = format!("T,A,read,\"{dates}\"\n");
+        assert_eq!(books(&format!("{header}{line}"))[0].reads.len(), MAX_READS);
+        let lines = line.repeat(MAX_ALL_READS / MAX_READS);
+        assert!(parse(format!("{header}{lines}").as_bytes()).is_ok());
+        let over = parse(format!("{header}{lines}{line}").as_bytes());
+        assert_eq!(over, Err(FileError::TooManyLines));
     }
 }

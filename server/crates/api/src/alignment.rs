@@ -749,13 +749,7 @@ impl InUse {
         let Some(library) = libraries::get(&state.db, self.epub.library_id).await? else {
             return Ok(None);
         };
-        let _turn = state
-            .places
-            .turns
-            .acquire()
-            .await
-            .map_err(ApiError::internal)?;
-        tokio::task::spawn_blocking(move || {
+        let find = move || {
             let file = open_in_root_blocking(Path::new(&library.root), &self.epub.path).ok()?;
             let (mut zip, spine) = open_epub(file)?;
             let mut chapters: Vec<InStepChapter> = Vec::new();
@@ -801,9 +795,8 @@ impl InUse {
                 made_at: self.row.made_at.unwrap_or_default(),
                 chapters,
             })
-        })
-        .await
-        .map_err(ApiError::internal)
+        };
+        state.places.read(find).await?.map_err(ApiError::internal)
     }
 }
 
