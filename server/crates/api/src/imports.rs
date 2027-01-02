@@ -1,6 +1,8 @@
 //! Import of a reading history from Goodreads or StoryGraph (ADR 0039, slice 6). The file is the
 //! body of the request; it is read in memory and not kept.
 
+use std::time::Duration;
+
 use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
@@ -158,9 +160,16 @@ fn too_large() -> ApiError {
     )
 }
 
+/// The longest an upload may take. A phone that lost its network half way would else keep its user
+/// from importing ("an import of yours is still running") until the connection is given up.
+const UPLOAD_TIME: Duration = Duration::from_secs(3 * 60);
+
 /// Read the body and parse it, off the async threads.
 async fn parsed(body: Body) -> Result<Parsed, ApiError> {
-    let bytes = to_bytes(body, MAX_BYTES).await.map_err(|_| too_large())?;
+    let bytes = tokio::time::timeout(UPLOAD_TIME, to_bytes(body, MAX_BYTES))
+        .await
+        .map_err(|_| ApiError::bad_request("invalid_request", "The file took too long to arrive."))?
+        .map_err(|_| too_large())?;
     let (source, rows) = tokio::task::spawn_blocking(move || domain::import::parse(&bytes))
         .await
         .map_err(ApiError::internal)?

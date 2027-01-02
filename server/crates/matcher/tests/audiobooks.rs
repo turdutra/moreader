@@ -334,3 +334,28 @@ async fn nothing_is_asked_without_online_lookups_and_failures_wait() {
     assert_eq!(rig.titles(item).await, ["One", "Two"]);
     assert_eq!(db::chapters::next_retry_at(&rig.db).await.unwrap(), None);
 }
+
+/// A failed request that comes due while the provider has asked for a pause waits for the end of that
+/// pause. The job sleeps until the next retry, and woke every second for hours.
+#[tokio::test]
+async fn a_retry_waits_for_the_end_of_a_rate_limit() {
+    let rig = Rig::new(Vec::new()).await;
+    rig.book(Some("B000000001"), &[HOUR]).await;
+    assert_eq!(rig.matcher.next_chapter_retry(1000).await.unwrap(), None);
+    *rig.audible.failure.lock().unwrap() = Some(|| metadata::Error::Http {
+        provider: "audnexus",
+        status: Some(503),
+        message: "down".into(),
+    });
+    rig.fetch(1000).await;
+    let due = Some(1300);
+    assert_eq!(rig.matcher.next_chapter_retry(1001).await.unwrap(), due);
+    *rig.audible.failure.lock().unwrap() = Some(|| metadata::Error::RateLimited {
+        provider: "audnexus",
+        retry_after: Some(Duration::from_secs(5000)),
+    });
+    rig.fetch(1300).await;
+    let allowed = Some(6300);
+    assert_eq!(rig.matcher.next_chapter_retry(1301).await.unwrap(), allowed);
+    assert_eq!(rig.matcher.next_chapter_retry(6300).await.unwrap(), due);
+}

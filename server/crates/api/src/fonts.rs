@@ -181,16 +181,15 @@ pub(crate) async fn upload(
             ApiError::conflict("too_many_fonts", "You have 10 fonts. Delete one first.")
         })?;
     let dir: PathBuf = state.config_dir().join(user_dir(user.id));
+    let path = state.config_dir().join(font_path(user.id, row.id, format));
     let written = async {
         tokio::fs::create_dir_all(&dir).await?;
-        tokio::fs::write(
-            state.config_dir().join(font_path(user.id, row.id, format)),
-            &bytes,
-        )
-        .await
+        tokio::fs::write(&path, &bytes).await
     }
     .await;
     if let Err(error) = written {
+        // As much of it as fitted on a full disk: nobody would delete it later.
+        tokio::fs::remove_file(&path).await.ok();
         fonts::delete(&state.db, user.id, row.id).await?;
         return Err(ApiError::internal(error));
     }

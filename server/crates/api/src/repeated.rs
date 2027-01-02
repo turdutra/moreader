@@ -338,7 +338,11 @@ async fn read_marks(db: &Db, items: &[i64]) -> Result<(), ApiError> {
             continue;
         };
         if !store::is_read(db, item_id, &file.fingerprint).await? {
-            read_one(db, &file).await?;
+            // What is noted already is answered also when nothing can be written.
+            if let Err(e) = read_one(db, &file).await {
+                crate::state::not_noted(&e);
+                break;
+            }
             read += 1;
             if read == READ_NOW {
                 break;

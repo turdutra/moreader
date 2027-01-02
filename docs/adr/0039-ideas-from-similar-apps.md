@@ -252,8 +252,9 @@ Credits and advertisements of scan groups are the same picture in many volumes.
   listed (it has no checksums). The index version went from 1 to 2 for the checksums; old indexes of a tar are kept.
 - **Threshold.** A suggestion is in at least three comics, and in all of them while the series has three to five. A comic is one file: two
   copies of a volume are two.
-- **Scope.** A decision is for the series of the book, or the book when it has none (it follows a merge of books). Deleting a series row
-  deletes its decisions. A page without a checksum (CBT, a folder, a RAR with another hash) is hidden by its number in that very file, and
+- **Scope.** A decision is for the series of the book, or the book when it has none. It follows the book (since 2027-01-02, migration 0036): a
+  book that gets another series (a corrected name is another one), leaves it, or is merged or split keeps its pages hidden, and what was
+  hidden in the old series is then hidden in the new one too. Deleting a series row deletes its decisions. A page without a checksum (CBT, a folder, a RAR with another hash) is hidden by its number in that very file, and
   a replaced file drops it.
 - **A page hidden from the reader** is hidden wherever the series has the same picture, also in the middle of a comic. The count in the
   question knows only the first and last five pages: for a page elsewhere the question says so instead of claiming to be complete.

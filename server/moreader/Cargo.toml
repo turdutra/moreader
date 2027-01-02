@@ -31,4 +31,5 @@ workspace = true
 domain = { version = "0.4.1", path = "../crates/domain" }
 # `testutil`: small test files.
 scanner = { version = "0.4.1", path = "../crates/scanner", features = ["testing"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite"] }
 tempfile = "3.27.0"

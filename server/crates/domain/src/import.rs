@@ -736,6 +736,14 @@ mod tests {
     }
 
     #[test]
+    fn a_text_of_tags_that_never_end_is_read_at_once() {
+        let started = std::time::Instant::now();
+        let text = format!("<b>Good</b> {}", "<a".repeat(1_000_000));
+        assert!(plain_text(&text).starts_with("Good <a<a"));
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    }
+
+    #[test]
     fn a_goodreads_line() {
         let book = goodreads_row(
             "1,\"Dune (Dune Chronicles, #1)\",Frank  Herbert,\"Herbert, Frank\",,\"=\"\"0441013597\"\"\",\"=\"\"9780441013593\"\"\",4,4.2,Ace,Kindle Edition,500,2005,1965,2026/03/21,2025/01/02,\"favourites, sci-fi, read\",,read,\"Great.<br/><br/>Sand &amp; <i>worms</i>, 3 < 4\",,,1,0",

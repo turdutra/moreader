@@ -65,6 +65,18 @@ impl Matcher {
         }
     }
 
+    /// When the next failed request can be made again. Not before the end of a rate limit: the job
+    /// would wake for it every second until then, for hours.
+    pub async fn next_chapter_retry(&self, now: i64) -> db::Result<Option<i64>> {
+        let Some(at) = db::chapters::next_retry_at(&self.db).await? else {
+            return Ok(None);
+        };
+        let allowed = self
+            .cooldowns
+            .until(metadata::providers::audnexus::NAME, now);
+        Ok(Some(allowed.map_or(at, |until| until.max(at))))
+    }
+
     async fn chapter_batch(&self, now: i64, pause: Duration) -> db::Result<bool> {
         if self.providers.is_empty() {
             return Ok(false);
@@ -169,6 +181,14 @@ mod tests {
         let long = list(72_000, &[0, 1800]);
         assert!(on_timeline(&long, 72_300.0).is_some());
         assert!(on_timeline(&long, 72_301.0).is_none());
+    }
+
+    #[test]
+    fn a_list_with_absurd_numbers_is_refused() {
+        let mut absurd = list(3600, &[0, 1800]);
+        absurd.runtime_ms = None;
+        absurd.chapters[1].start_ms = u64::MAX;
+        assert!(on_timeline(&absurd, 3600.0).is_none());
     }
 
     #[test]

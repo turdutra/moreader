@@ -58,3 +58,16 @@ background, which a request waits 3 seconds for.
 - An admin who empties a library folder by hand sees "it is empty, and there were books in it" until something is in it.
 - After a week or more off, the trash is emptied a day later than it could be.
 - There are two more small files in the config folder: `moreader.lock` and `last-clean-up`.
+
+## Amendment: the new parts of ADR 0039 and 0040 (2027-01-02)
+The same rules, after an audit of what came since:
+- **What a read only keeps for later does not fail it:** the noted pages of a comic, the map of an ebook and its audiobook, the times given to the
+  devices that sync, at the start of the server too.
+- **"Not now" is not "never".** A book that took too long to be paired with its audiobook is tried again after an hour. A scan that could not store
+  what it found (a full disk, a database in use) is repeated after 65 seconds, as for files that are still being written.
+- **The end of a long job is stored, however late.** The result of an alignment is kept in memory until the database takes it.
+- **A file that was set aside (ADR 0017) is opened by nobody by itself,** the pass over the comics after a scan included.
+- A job that waits for a retry waits for the end of a provider's rate limit as well.
+
+**Known limit:** SQLite cannot open its database on a disk without any room (it has to make a file of 32 KB first), so a server that is *started* then
+stops with "disk I/O error" and is started again until there is room. One that is running goes on.

@@ -1260,6 +1260,51 @@ async fn move_rows(
 mod tests {
     use super::*;
 
+    /// A shelf keeps the order of the file, behind what is on it already, and takes no book twice.
+    #[tokio::test]
+    async fn a_shelf_is_filled_in_order() {
+        let db = Db::open_in_memory().await.unwrap();
+        for sql in [
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'a', 'x', 'user')",
+            "INSERT INTO works (id, title) VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')",
+            "INSERT INTO collections (id, user_id, name) VALUES (5, 1, 'Sea')",
+            "INSERT INTO collection_works (collection_id, work_id, position, deleted_at)
+             VALUES (5, 1, 7, NULL), (5, 2, 9, 1)",
+            "INSERT INTO imports (id, user_id, source, created_at) VALUES (1, 1, 'goodreads', 1)",
+        ] {
+            sqlx::query(sql).execute(db.pool()).await.unwrap();
+        }
+        let mut tx = db.pool().begin().await.unwrap();
+        let mut folders = Folders::load(&mut tx, 1).await.unwrap();
+        for (shelf, work) in [("sea", 3), ("sea", 1), ("SEA", 2), ("sea", 3), ("new", 4)] {
+            folders.put(&mut tx, 1, 1, shelf, work, 50).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT c.name, w.work_id, w.position FROM collection_works w
+             JOIN collections c ON c.id = w.collection_id
+             WHERE w.deleted_at IS NULL ORDER BY c.name, w.position",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        let on = |shelf: &str, work, position| (shelf.to_owned(), work, position);
+        assert_eq!(
+            rows,
+            [
+                on("Sea", 1, 7),
+                on("Sea", 3, 10),
+                on("Sea", 2, 11),
+                on("new", 4, 0)
+            ]
+        );
+        let imported: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM import_shelved")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(imported, 3);
+    }
+
     /// After a scan that brought none of the imported books, which is nearly every scan, nobody had
     /// to wait for the comparison.
     #[tokio::test]
