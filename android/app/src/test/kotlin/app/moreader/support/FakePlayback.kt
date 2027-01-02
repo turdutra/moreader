@@ -18,9 +18,12 @@ class FakePlayback(
     /** How often somebody asked where playing is. */
     var looks = 0
 
+    /** Where playing is at this moment, when it goes on by itself. */
+    var clock: (() -> Double)? = null
+
     override fun positionNow(): Double {
         looks++
-        return state.value.positionS
+        return clock?.invoke() ?: state.value.positionS
     }
 
     /** Where the last open asked to start (a moment of the Journal). */

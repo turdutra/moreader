@@ -1,15 +1,18 @@
 package app.moreader.ui.reader
 
+import android.os.SystemClock
 import app.moreader.audio.PlaybackPort
 import app.moreader.audio.PlayerChoices
 import app.moreader.audio.PlayerStatus
 import app.moreader.data.instep.Spoken
 import app.moreader.data.instep.VoiceBook
+import app.moreader.data.instep.VoiceClock
 import app.moreader.data.instep.VoiceSource
 import app.moreader.data.instep.at
 import app.moreader.data.instep.firstFrom
 import app.moreader.data.instep.holding
 import app.moreader.data.instep.isSure
+import app.moreader.data.instep.startAfter
 import app.moreader.feature.reader.VoiceFollow
 import app.moreader.feature.reader.VoiceState
 import app.moreader.feature.reader.locator.BookPosition
@@ -23,8 +26,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 
+/** The position is looked at this often, and at the moment the next sentence starts. */
 private const val TICK_MS = 250L
+
+/** Rounding may bring us there a little early: it is not asked more often than this. */
+private const val SHORTEST_MS = 10L
 
 /** A chapter whose sentences could not be had is asked for again after this long. */
 private const val RETRY_MS = 5_000L
@@ -46,7 +54,9 @@ class VoiceFollower(
     private val save: (BookPosition) -> Unit,
     /** Returns when the book's first page is on screen: what it needs comes over the same line. */
     private val firstPage: suspend () -> Unit = {},
+    nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) : VoiceFollow {
+    private val clock = VoiceClock(nowMs)
     private val _state = MutableStateFlow(VoiceState(speeds = PlayerChoices.SPEEDS))
     override val state: StateFlow<VoiceState> = _state.asStateFlow()
 
@@ -156,7 +166,7 @@ class VoiceFollower(
         tick()
     }
 
-    override fun positionNow() = player.positionNow()
+    override fun positionNow() = player.state.value.let { clock.at(player.positionNow(), it.playing, it.speed) }
 
     override fun letGo() {
         byHand = true
@@ -197,9 +207,16 @@ class VoiceFollower(
                     val now = player.state.value
                     look()
                     // A player that stands still says when it goes on, or is moved.
-                    if (now.playing) delay(TICK_MS) else player.state.first { it != now }
+                    if (now.playing) delay(untilNextLook(now.speed)) else player.state.first { it != now }
                 }
             }
+    }
+
+    /** A sentence is marked when it starts, not at the next of the looks that come every so often. */
+    private fun untilNextLook(speed: Float): Long {
+        val seconds = positionNow()
+        val next = sorted.startAfter(seconds) ?: return TICK_MS
+        return ceil((next - seconds) / speed * 1000).toLong().coerceIn(SHORTEST_MS, TICK_MS)
     }
 
     private fun look() {
@@ -216,7 +233,7 @@ class VoiceFollower(
             }
 
             now.status == PlayerStatus.Ready -> {
-                val seconds = player.positionNow()
+                val seconds = positionNow()
                 val chapter = found.map.chapterAt(seconds)
                 if (chapter != null) {
                     want(chapter)

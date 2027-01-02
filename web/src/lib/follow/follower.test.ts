@@ -123,6 +123,15 @@ describe('following', () => {
 		expect(state.loaded).toEqual([0, 1]);
 	});
 
+	it('knows when the next sentence starts', async () => {
+		const { follower } = book();
+		expect(follower.startAfter(12)).toBeNull();
+		await follower.update(12);
+		expect(follower.startAfter(12)).toBe(20);
+		expect(follower.startAfter(20)).toBe(30);
+		expect(follower.startAfter(30)).toBeNull();
+	});
+
 	it('asks for each turn once, whatever the layout says', async () => {
 		const { state, follower } = book();
 		await follower.update(12);

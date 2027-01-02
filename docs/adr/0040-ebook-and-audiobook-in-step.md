@@ -261,6 +261,9 @@ convolutions, in `tract`'s own code.
   are; else where they are nearest within 4000 characters (200 for very short ones); else not at all.
 - **Turning.** The voice is taken to move evenly through a sentence. The page turns when that point is no longer on it, so a sentence across
   two pages turns when the part on the first page has been read. A silence over 2 s marks nothing.
+- **When.** A sentence is marked at the second the map says it starts, on the website and in the app: both set an alarm for it, as the
+  position alone is heard of four times a second. Nothing is marked ahead of the voice: how long a narrator pauses, and how exact the
+  times are, differs from book to book.
 - **Taps.** The outer quarters still turn pages, and links, highlights, pictures and selections do what they did. A tap in the middle on
   another sentence goes there; on the spoken one, or on no sentence, it shows and hides the bars as before.
 - **Letting go.** Any move by hand (turn, swipe, contents, slider, search, link) lets go; "Back to the voice" returns. Switching "Listen" off
@@ -284,3 +287,9 @@ convolutions, in `tract`'s own code.
   marked, so that no other like it is.
 - For a book with both formats downloaded the whole list is kept in `follow.json` in the ebook download's folder, replaced when the
   map's `made_at` is another, and removed with either download.
+- **Where the voice is** (`VoiceClock`). Media3 sleeps between two fillings of its buffer and says where it was when it last woke, up to a
+  quarter of a second ago; with our own looks four times a second a mark came up to half a second late. Its answers are never ahead, so
+  the voice is on the highest line through them. Waking the player more often would cost the battery for hours of listening.
+- **No chapter titles for the player** (`NoChapterTitles`). Media3 1.11 reads the title of every chapter out of an M4B before it plays,
+  one request each, all over the file: 30 chapters were 30 s from the tap to the sound on a phone over a slow line. It has no setting for
+  it. The app hides that track from the player; its chapters come from the server.

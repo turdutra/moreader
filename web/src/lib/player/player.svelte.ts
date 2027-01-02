@@ -584,7 +584,8 @@ function place(target: number): void {
 }
 
 /** Where the element is on the whole book (or is about to be). */
-function positionNow(): number {
+/** Where the audio is at this moment; `player.position` is where it last said it was. */
+export function positionNow(): number {
 	const offset = pendingOffset ?? audio?.currentTime;
 	return offset === undefined || Number.isNaN(offset)
 		? player.position

@@ -71,6 +71,7 @@ class VoiceFollowerTest {
                 player,
                 saved::add,
                 firstPage,
+                { testScheduler.currentTime },
             )
         follower.opened { href, progression -> BookPosition(href, progression = progression) }
         follower.allow(true)
@@ -143,6 +144,25 @@ class VoiceFollowerTest {
             assertFalse(follower.state.value.on)
             assertTrue(follower.state.value.offered)
             assertNull(follower.state.value.sentence)
+        }
+
+    @Test fun `a sentence is marked when it starts, not at the next look`() =
+        runTest {
+            val follower = follower()
+            follower.listen(BookPosition("c0.xhtml", progression = 0.0))
+            runCurrent()
+            // One and a half seconds of the book in each second: the second sentence, at 15, starts after 2 s and two thirds.
+            player.clock = { 11.0 + testScheduler.currentTime / 1000.0 * 1.5 }
+            player.mutable.value =
+                PlayerUiState(itemId = 2, status = PlayerStatus.Ready, playing = true, positionS = 11.0, speed = 1.5f)
+
+            fun marked() = follower.state.value.sentence?.text
+            advanceTimeBy(2_660)
+            runCurrent()
+            assertEquals("The first sentence of it, 0.", marked())
+            advanceTimeBy(20)
+            runCurrent()
+            assertEquals("The second sentence of it, 0.", marked())
         }
 
     @Test fun `a player that stands still is not looked at, and is heard when it is moved or goes on`() =
