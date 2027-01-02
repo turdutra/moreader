@@ -196,7 +196,12 @@ class CarLibrary(
 
     /** Books whose title, subtitle, names or series have every word of [query]. */
     suspend fun search(query: String): List<CarBook> {
-        val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = query
+            .lowercase(Locale.ROOT)
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(SEARCH_WORDS)
         if (words.isEmpty()) return emptyList()
         if (online()) refresh(query)
         val known = known()
@@ -253,6 +258,9 @@ class CarLibrary(
         const val RECENT = 50
         const val SERIES_WORKS = 2_000
         const val PART = 500
+
+        /** As many as the server looks for (ADR 0033); SQLite refuses a condition of a thousand parts. */
+        const val SEARCH_WORDS = 16
 
         val ORDER_IN_SERIES: Comparator<WorkEntity> =
             compareBy<WorkEntity, Double?>(nullsLast()) { it.seriesIndex }

@@ -1,7 +1,10 @@
 package app.moreader.audio
 
 import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteFullException
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.media3.common.MediaItem
 import androidx.test.core.app.ApplicationProvider
@@ -29,6 +32,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -38,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -788,6 +793,69 @@ class PlaybackManagerTest {
         assertNotNull(service)
         // Registered with the service: without it Media3 shows no notification (nothing else connects to the session).
         assertEquals(1, service.sessions.size)
+        controller.destroy()
+    }
+
+    /** A phone without room: nothing can be stored. */
+    private class FullPlayerDao : PlayerDao() {
+        private fun full(): Nothing = throw SQLiteFullException("database or disk is full")
+
+        override suspend fun book(
+            serverId: Long,
+            itemId: Long,
+        ): PlayerBookEntity? = null
+
+        override suspend fun putBook(book: PlayerBookEntity) = full()
+
+        override suspend fun marks(
+            serverId: Long,
+            itemId: Long,
+        ): List<PlayMarkEntity> = emptyList()
+
+        override suspend fun started(serverId: Long): List<ProgressEntity> = emptyList()
+
+        override suspend fun insertMark(mark: PlayMarkEntity) = full()
+
+        override suspend fun deleteMark(id: Long) = full()
+
+        override suspend fun deleteBooks(serverId: Long) = full()
+
+        override suspend fun deleteMarks(serverId: Long) = full()
+    }
+
+    @Test fun `a new book plays on a phone without room for how it sounds`() {
+        val full = managerWith(FullPlayerDao())
+        full.open(9, play = false)
+        await { full.state.value.status == PlayerStatus.Ready }
+        assertEquals(150.0, full.state.value.positionS, 0.5)
+        full.close()
+    }
+
+    private fun pressPlay() =
+        Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+
+    @Test fun `play on a headset shows a notification at once, and the service ends when there is no book to play`() {
+        // Started as a foreground service: without a notification within seconds Android ends the app. Nobody is signed in
+        // here, as when the book cannot be had: Media3 shows nothing then.
+        val controller = Robolectric.buildService(PlaybackService::class.java, pressPlay())
+        val service = controller.create().get()
+        controller.startCommand(0, 1)
+        val shown = shadowOf(service).lastForegroundNotification
+        assertNotNull(shown)
+        assertEquals("moreader-playback", shown.channelId)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2))
+        assertTrue(shadowOf(service).isForegroundStopped)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        controller.destroy()
+    }
+
+    @Test fun `a service that is started for anything else waits for the player's own notification`() {
+        val controller = Robolectric.buildService(PlaybackService::class.java, Intent())
+        val service = controller.create().get()
+        controller.startCommand(0, 1)
+        assertNull(shadowOf(service).lastForegroundNotification)
         controller.destroy()
     }
 

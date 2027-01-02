@@ -7,6 +7,7 @@ import app.moreader.data.api.BadResponseException
 import app.moreader.data.api.FileDto
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.serverErrorRes
+import app.moreader.data.asItIsNow
 import app.moreader.data.db.DownloadEntity
 import app.moreader.data.db.JournalCacheEntity
 import app.moreader.data.db.LibraryDao
@@ -725,8 +726,8 @@ class DownloadManager(
      */
     suspend fun close() {
         closed = true
-        running.keys.toList().forEach(::stopTransfer)
-        for (lock in itemLocks.values.toList()) lock.withLock { }
+        running.keys.asItIsNow().forEach(::stopTransfer)
+        for (lock in itemLocks.values.asItIsNow()) lock.withLock { }
     }
 
     private suspend fun transfer(

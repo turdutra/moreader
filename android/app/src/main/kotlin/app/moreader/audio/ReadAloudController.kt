@@ -6,6 +6,7 @@ import app.moreader.feature.reader.speech.SpeechEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,9 @@ class ReadAloudController(
                     val made =
                         try {
                             create()
+                        } catch (_: TimeoutCancellationException) {
+                            // The book took too long to open: nobody stopped this, and the bar must not go on waiting.
+                            null
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {

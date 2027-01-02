@@ -2,6 +2,7 @@ package app.moreader.audio
 
 import android.content.Context
 import android.content.Intent
+import android.database.SQLException
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
@@ -23,6 +24,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import app.moreader.data.api.MoreaderApi
 import app.moreader.data.api.ProgressInfoDto
+import app.moreader.data.asItIsNow
 import app.moreader.data.db.PlayMarkEntity
 import app.moreader.data.db.PlayerBookEntity
 import app.moreader.data.db.PlayerDao
@@ -34,6 +36,7 @@ import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.toLoadError
 import app.moreader.data.sync.ProgressStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The signed-in session as playback needs it: the API (with the token), whose rows these are
@@ -102,7 +106,12 @@ class PlaybackManager(
     private val shake: ShakeSensor = ShakeSensor.None,
     private val resumeStore: ResumeStore? = null,
 ) : PlaybackPort {
-    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** What nobody expected goes where [appScope] sends it, and the book plays on. */
+    private val main =
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Main.immediate +
+                (appScope.coroutineContext[CoroutineExceptionHandler] ?: EmptyCoroutineContext),
+        )
     private val _state = MutableStateFlow(PlayerUiState())
     override val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
@@ -393,13 +402,18 @@ class PlaybackManager(
                     }
                 loadingMoment = false
                 val serverId = if (PhoneIds.isPhone(itemId)) PhoneIds.SERVER_ID else signedIn.serverId
-                val book =
-                    playerDao?.book(serverId, itemId) ?: PlayerBookEntity(serverId, itemId, prefs.speed, false, false).also {
-                        playerDao?.putBook(it)
-                    }
-                val marks = playerDao?.marks(serverId, itemId).orEmpty()
+                var sound = PlayerBookEntity(serverId, itemId, prefs.speed, false, false)
+                var marks = emptyList<PlayMarkEntity>()
+                try {
+                    marks = playerDao?.marks(serverId, itemId).orEmpty()
+                    val stored = playerDao?.book(serverId, itemId)
+                    if (stored != null) sound = stored else playerDao?.putBook(sound)
+                } catch (e: SQLException) {
+                    // A full phone: how the book sounds is not kept, and it plays all the same.
+                    Log.w(TAG, "what the player keeps of a book is not to be had", e)
+                }
                 fromOutside = outside
-                begin(api, signedIn.progress, loaded, prefs, play || playWanted, startAtS, span, book, marks, chapter, from)
+                begin(api, signedIn.progress, loaded, prefs, play || playWanted, startAtS, span, sound, marks, chapter, from)
                 playWanted = false
             }
     }
@@ -832,7 +846,7 @@ class PlaybackManager(
     }
 
     /** Until what the player wrote down for this phone is stored. */
-    suspend fun awaitKept() = keeping.toList().joinAll()
+    suspend fun awaitKept() = keeping.asItIsNow().joinAll()
 
     /** Ends the visit where the player is: from now on that is the listener's place. */
     private fun keepThisPlace() {
