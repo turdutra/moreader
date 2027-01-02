@@ -11,8 +11,8 @@ of the slices go into this branch; the owner merges it, #78 and #80 into `main`.
 | 2 Manga and series: server, then one line in web and app | merged (#83; not tried on a real library: the first scan reads every comic again) |
 | 3 Time spent reading, time left, streak, "Your year" | merged (#86; nothing seen in a browser or on a phone) |
 | 4 KOReader places | merged (#82; 1,507 places compared with the real engine, not tried on a device) |
-| 5 Audiobook matching, chapters, watching folders | #89 |
-| 6 Import from Goodreads and StoryGraph | building |
+| 5 Audiobook matching, chapters, watching folders | merged (#89; not tried on the NAS, ZFS or a network share, nor against the real Audnexus) |
+| 6 Import from Goodreads and StoryGraph | #92 (no real export was read yet) |
 | 7 Ebook reader: type, own fonts, volume keys, pictures, "Just look", words | server and web in #88; app building |
 | 8 Comic readers: margins, wide pages, colours, tall pages, next volume | merged (#85; decoding times and seams of tall pages, and borders of real scans, not seen on a phone) |
 | 9 PDF in the app (androidx.pdf), a switch, off by default (the owner, 2027-01-02) | merged (#87; the new view was never seen on a phone) |
