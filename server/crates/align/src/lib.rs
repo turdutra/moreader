@@ -91,6 +91,8 @@ pub struct Timed {
 #[derive(Debug, Clone, Serialize)]
 pub struct Alignment {
     pub seconds: f64,
+    /// The seconds of each file, as decoded; empty when the audio did not come from files.
+    pub files: Vec<f64>,
     pub sentences: Vec<Timed>,
 }
 
@@ -469,6 +471,7 @@ pub fn align_with<M: Acoustic + ?Sized>(
         .collect();
     Ok(Alignment {
         seconds,
+        files: Vec::new(),
         sentences: timed,
     })
 }
@@ -482,14 +485,27 @@ pub fn align<M: Acoustic + ?Sized>(
     options: Options,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Alignment, Fail> {
-    align_with(
+    let mut lengths = Vec::with_capacity(files.len());
+    let mut result = align_with(
         model,
         chapters,
         language,
         options,
-        |sink| files.iter().try_for_each(|file| audio::decode(file, sink)),
+        |sink| {
+            files.iter().try_for_each(|file| {
+                let mut samples = 0;
+                audio::decode(file, &mut |piece| {
+                    samples += piece.len();
+                    sink(piece)
+                })?;
+                lengths.push(samples as f64 / f64::from(RATE));
+                Ok(())
+            })
+        },
         progress,
-    )
+    )?;
+    result.files = lengths;
+    Ok(result)
 }
 
 #[cfg(test)]

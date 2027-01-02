@@ -3,11 +3,15 @@
 //!
 //! ```text
 //! moreader align --model DIR --epub FILE --audio FILE... --out FILE
-//!                [--language en|pt] [--threads 4] [--memory-mb 1500]
+//!                [--language en|pt] [--threads 4] [--memory-mb 1500] [--progress]
 //! ```
+//! With `--progress`, as the server runs it for one job: lines on stdout (`heard <seconds>`,
+//! `anchored <n>`, `aligned <n> <of>`, `error <message>`), low priority, and the first to go when
+//! memory runs out.
 //! DIR is a voice model (see `align::model`). Nothing is downloaded, and no book file is written.
 
 use std::fs::File;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -15,7 +19,7 @@ use align::{Chapter, Language, Options, Progress, QuartzNet};
 use anyhow::{Context, bail};
 use scanner::epubchapter::EpubZip;
 
-const USAGE: &str = "usage: moreader align --model <dir> --epub <file> --audio <file>... --out <json> [--language en|pt] [--threads n] [--memory-mb n]";
+const USAGE: &str = "usage: moreader align --model <dir> --epub <file> --audio <file>... --out <json> [--language en|pt] [--threads n] [--memory-mb n] [--progress]";
 
 #[derive(Debug, PartialEq)]
 struct Command {
@@ -26,14 +30,20 @@ struct Command {
     language: Option<String>,
     threads: usize,
     memory_mb: usize,
+    progress: bool,
 }
 
 fn parse(args: &[String]) -> anyhow::Result<Command> {
     let (mut model, mut epub, mut out, mut language) = (None, None, None, None);
     let mut audio = Vec::new();
     let mut options = Options::default();
+    let mut progress = false;
     let mut args = args.iter().peekable();
     while let Some(name) = args.next() {
+        if name == "--progress" {
+            progress = true;
+            continue;
+        }
         let value = args
             .next()
             .with_context(|| format!("{name} needs a value\n{USAGE}"))?;
@@ -71,6 +81,7 @@ fn parse(args: &[String]) -> anyhow::Result<Command> {
         language,
         threads: options.threads,
         memory_mb: options.memory_mb,
+        progress,
     })
 }
 
@@ -109,9 +120,35 @@ fn language(command: &Command) -> anyhow::Result<Language> {
     Language::from_code(&code).with_context(|| format!("no rules for the language {code:?}"))
 }
 
+/// A line to the server. When the server is gone, so is the reason to go on.
+fn tell(line: std::fmt::Arguments<'_>) {
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+        std::process::exit(1);
+    }
+}
+
+/// Behind the server in everything. The disk follows the processor's priority, and neither failing
+/// is a reason not to work. Threads started later inherit both.
+fn yield_to_the_server() {
+    let _ = rustix::process::nice(10);
+    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+}
+
 pub fn run(args: &[String]) -> anyhow::Result<()> {
     let command = parse(args)?;
-    let language = language(&command)?;
+    if !command.progress {
+        return work(&command);
+    }
+    yield_to_the_server();
+    work(&command).inspect_err(|e| {
+        let message = format!("{e:#}").replace(['\n', '\r'], " ");
+        tell(format_args!("error {message}"));
+    })
+}
+
+fn work(command: &Command) -> anyhow::Result<()> {
+    let language = language(command)?;
     let chapters = chapters(&command.epub)?;
     let started = Instant::now();
     let model = QuartzNet::load(&command.model)?;
@@ -129,6 +166,14 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
         options,
         &mut |progress| {
             let now = started.elapsed().as_secs_f64();
+            if command.progress {
+                match progress {
+                    Progress::Heard(seconds) => tell(format_args!("heard {seconds:.0}")),
+                    Progress::Anchored(anchors) => tell(format_args!("anchored {anchors}")),
+                    Progress::Aligned(n, of) => tell(format_args!("aligned {n} {of}")),
+                }
+                return;
+            }
             match progress {
                 Progress::Heard(seconds) if seconds >= shown + 300.0 => {
                     shown = seconds;
@@ -170,5 +215,7 @@ mod tests {
         assert!(parse(&args("--model m --epub e --out o")).is_err());
         assert!(parse(&args("--threads 0")).is_err());
         assert!(parse(&args("--what 1")).is_err());
+        let command = parse(&args("--progress --model m --epub e --out o --audio a")).unwrap();
+        assert!(command.progress);
     }
 }
