@@ -692,6 +692,10 @@ test('a quote saved in the EPUB reader is in the book’s clippings and opens th
 	await expect(popup.getByRole('region', { name: 'Dictionary' })).toBeVisible();
 	await lookUp.click();
 	await expect(popup.getByRole('region', { name: 'Dictionary' })).toHaveCount(0);
+	// The word was kept, with its sentence, for the Journal's list (ADR 0039).
+	await expect
+		.poll(async () => (await (await page.request.get('/api/v1/me/words')).json()).total)
+		.toBe(1);
 	await select(false);
 	await expect(lookUp).toHaveCount(0);
 	await popup.getByRole('button', { name: 'Save as clipping' }).click();
@@ -745,6 +749,53 @@ test('a quote saved in the EPUB reader is in the book’s clippings and opens th
 		'href',
 		address
 	);
+});
+
+test('the looked-up word is in the Journal', async () => {
+	await page.goto('/journal/words');
+	const word = page.getByTestId('word');
+	await expect(word).toHaveCount(1);
+	await expect(word.getByRole('link', { name: 'Open in the book' })).toBeVisible();
+	await word.getByRole('button', { name: 'Mark as known' }).click();
+	await expect(word.getByRole('button', { name: 'Mark as not known' })).toBeVisible();
+});
+
+test('"Just look" does not move the saved position; the type can be changed', async () => {
+	const middle = { locator: { href: '', locations: { totalProgression: 0.5 } }, percent: 50 };
+	const saved = await setProgress(page, ids.aliceItem, middle);
+	await page.goto(`/read/${ids.aliceItem}?look=1`);
+	await expect(page.getByText('Opening the book…')).toBeHidden({ timeout: 30_000 });
+	const banner = page.getByTestId('look-banner');
+	await expect(banner).toBeVisible();
+	await page.waitForTimeout(1000);
+	await page.getByRole('button', { name: 'Aa' }).click();
+	await page.getByLabel('Font', { exact: true }).selectOption('dyslexic');
+	await page.getByRole('checkbox', { name: 'Justified' }).check();
+	const chapter = () => page.frames().find((f) => f.url().startsWith('blob:'));
+	// The font really loads into the book's frame (the page's CSP applies there).
+	await expect
+		.poll(() =>
+			chapter()?.evaluate(async () => {
+				await document.fonts.ready;
+				return [...document.fonts].some((f) => f.status === 'loaded');
+			})
+		)
+		.toBe(true);
+	await page.getByRole('checkbox', { name: 'Justified' }).uncheck();
+	await page.getByLabel('Font', { exact: true }).selectOption('book');
+	await page.getByRole('button', { name: 'Aa' }).click();
+	for (let i = 0; i < 3; i += 1) {
+		await page.keyboard.press('ArrowRight');
+		await page.waitForTimeout(300);
+	}
+	await page.waitForTimeout(SAVE_WAIT_MS);
+	await expect(banner).toBeVisible();
+	expect((await progressOf(page, ids.aliceItem))?.updated_at).toBe(saved.updated_at);
+	await banner.getByRole('button', { name: 'Keep this place' }).click();
+	await expect(banner).toHaveCount(0);
+	await expect
+		.poll(async () => (await progressOf(page, ids.aliceItem))?.updated_at)
+		.toBeGreaterThan(saved.updated_at);
 });
 
 test('visiting a clipping does not move the saved position: ebook', async () => {
@@ -2221,7 +2272,7 @@ test('the book page: every action is reachable from its buttons and its gear', a
 	await merge.getByRole('button', { name: /into this book$/ }).click();
 	await expect(merge).toHaveCount(0);
 	const formats = await openMenu(page, 'Choose a format');
-	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/]);
+	await expect(formats.getByRole('menuitem')).toHaveText([/^EPUB/, /^PDF/, /^Just look/]);
 	// A format of the list opens its reader.
 	await formats.getByRole('menuitem', { name: /^PDF/ }).click();
 	await expect(page).toHaveURL(new RegExp(`/read/${ids.pdfItem}$`));

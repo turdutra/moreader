@@ -239,7 +239,10 @@ pub(crate) async fn delete(
         ));
     }
     match users::delete(&state.db, id).await? {
-        DeleteOutcome::Deleted => Ok(StatusCode::NO_CONTENT),
+        DeleteOutcome::Deleted => {
+            crate::fonts::remove_of_user(state.config_dir(), id).await;
+            Ok(StatusCode::NO_CONTENT)
+        }
         DeleteOutcome::NotFound => Err(ApiError::not_found("No such user.")),
         DeleteOutcome::LastAdmin => Err(ApiError::conflict(
             "last_admin",

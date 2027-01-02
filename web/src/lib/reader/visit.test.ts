@@ -12,7 +12,16 @@ vi.mock('../api/progress', async (original) => ({
 
 import { createProgressSaver } from './progressSaver';
 import { isSwipe, noInput, userTurned } from './turn';
-import { endVisit, goBack, startVisit, visiting } from './visit.svelte';
+import {
+	endVisit,
+	goBack,
+	keepPlace,
+	leaveItem,
+	looking,
+	startLook,
+	startVisit,
+	visiting
+} from './visit.svelte';
 
 const listeners = new Map<string, () => void>();
 const body = (page: number) => ({ locator: { page }, percent: page, updated_at: page });
@@ -112,5 +121,34 @@ describe('a page turn of the user', () => {
 		expect(userTurned('snap', at(1000, -Infinity), 1100, false)).toBe(false);
 		expect(isSwipe({ x: 0, y: 0 }, { x: 4, y: 3 })).toBe(false);
 		expect(isSwipe({ x: 100, y: 0 }, { x: 20, y: 0 })).toBe(true);
+	});
+});
+
+describe('Just look', () => {
+	it('saves nothing through page turns until the place is kept', async () => {
+		const saver = createProgressSaver(41, { delayMs: 10 });
+		startLook(41);
+		// A page turn ends a visit to a clipping, not this.
+		endVisit(41);
+		goBack(41);
+		saver.save(body(2));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(put).not.toHaveBeenCalled();
+		expect(looking(41)).toBe(true);
+
+		keepPlace(41);
+		saver.save(body(3));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(put).toHaveBeenCalledTimes(1);
+		saver.dispose();
+	});
+
+	it('ends when the book is left, and a clipping visit is not a look', () => {
+		startLook(42);
+		leaveItem(42);
+		expect(visiting(42)).toBe(false);
+		startVisit(43, () => {});
+		expect(looking(43)).toBe(false);
+		leaveItem(43);
 	});
 });
