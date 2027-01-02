@@ -24,7 +24,7 @@ enum class OutboxGroup {
     companion object {
         fun of(kind: String): OutboxGroup =
             when (kind) {
-                "listening" -> Listening
+                "listening", "reading" -> Listening
                 "progress_put" -> Positions
                 "journal_review" -> Reviews
                 "libraries_put", "settings_patch", "reading_goal_put" -> Settings

@@ -149,6 +149,9 @@ internal fun BottomBar(
     ) {
         Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 8.dp)) {
             Thumbnails(env, current, rtl, onGoTo)
+            LocalComicReading.current.timeLeft?.let {
+                Text(it, Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall)
+            }
             Row(
                 Modifier.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -317,6 +320,10 @@ internal fun SettingsPanel(
             }
             SwitchRow(stringResource(R.string.comic_volume_keys), settings.volumeKeys) {
                 onChange(settings.copy(volumeKeys = it))
+            }
+            val reading = LocalComicReading.current
+            reading.onShowTimeLeft?.let { set ->
+                SwitchRow(stringResource(R.string.comic_show_time_left), reading.showTimeLeft, set)
             }
         }
     }

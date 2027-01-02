@@ -316,6 +316,11 @@ private fun ReaderBody(
             buildSpreads(count, mode == ReaderMode.DOUBLE, settings.coverAlone) { env.pages[it].isLandscape }
         }
     val startSpread = remember { spreadIndexOf(spreads, current) }
+    val reading by rememberUpdatedState(LocalComicReading.current)
+    LaunchedEffect(current, spreads, webtoon) {
+        val onScreen = if (webtoon) null else spreads.getOrNull(spreadIndexOf(spreads, current))
+        reading.onScreen((onScreen?.first() ?: current) + 1, (onScreen?.last() ?: current) + 1, count)
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 

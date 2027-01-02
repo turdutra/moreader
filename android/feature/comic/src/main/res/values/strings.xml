@@ -53,4 +53,5 @@
         <item quantity="other">%1$d clippings in this book</item>
     </plurals>
     <string name="comic_return_place">Back to where I was</string>
+    <string name="comic_show_time_left">Show time left</string>
 </resources>

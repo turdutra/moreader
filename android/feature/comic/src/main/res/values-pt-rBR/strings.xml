@@ -54,4 +54,5 @@
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
     <string name="comic_return_place">Voltar para onde eu estava</string>
+    <string name="comic_show_time_left">Mostrar o tempo restante</string>
 </resources>

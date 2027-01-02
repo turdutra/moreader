@@ -72,4 +72,19 @@ class ReaderSessionTest {
         assertNull(session.note)
         assertEquals(at(0.3), session.jumpedFrom)
     }
+
+    @Test fun `only a page left by turning counts as turned`() {
+        session.showed("a", words = 10, screen = null, scrolled = false)
+        assertFalse("the page it opened at", session.page!!.turned)
+        session.handle(PageAction.Next)
+        session.showed("b", words = 10, screen = null, scrolled = false)
+        assertTrue(session.page!!.turned)
+        session.showed("b", words = 12, screen = null, scrolled = false)
+        assertTrue("a second look", session.page!!.turned)
+        session.jump()
+        session.showed("c", words = 10, screen = null, scrolled = false)
+        assertFalse(session.page!!.turned)
+        session.showedPage(3, 10)
+        assertEquals(7, session.page!!.bookLeft)
+    }
 }

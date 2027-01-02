@@ -147,6 +147,8 @@ data class JournalSummaryDto(
     @SerialName("rating_count") val ratingCount: Long,
     @SerialName("average_rating") val averageRating: Double? = null,
     val goal: Long? = null,
+    /** Null from an older server. */
+    @SerialName("hours_read") val hoursRead: Double? = null,
 )
 
 @Serializable
@@ -167,6 +169,39 @@ data class ScopeInfoDto(
     @SerialName("average_rating") val averageRating: Double? = null,
     /** Books finished per genre, most first; empty from an older server. */
     val genres: List<GenreBooksDto> = emptyList(),
+    @SerialName("hours_read") val hoursRead: Double? = null,
+    @SerialName("best_rated") val bestRated: List<RatedBookDto> = emptyList(),
+    @SerialName("top_authors") val topAuthors: List<TopAuthorDto> = emptyList(),
+)
+
+@Serializable
+data class RatedBookDto(
+    @SerialName("work_id") val workId: Long,
+    val title: String,
+    @SerialName("rating_half_stars") val ratingHalfStars: Long,
+)
+
+@Serializable
+data class TopAuthorDto(
+    val id: Long,
+    val name: String,
+    val books: Long,
+)
+
+@Serializable
+data class ActivityDayDto(
+    val date: String,
+    @SerialName("read_s") val readS: Long,
+    @SerialName("listened_s") val listenedS: Long,
+)
+
+/** `GET /me/activity`: the calendar and the streaks. */
+@Serializable
+data class ActivityInfoDto(
+    val year: Long,
+    val days: List<ActivityDayDto>,
+    @SerialName("current_streak") val currentStreak: Long,
+    @SerialName("longest_streak") val longestStreak: Long,
 )
 
 @Serializable

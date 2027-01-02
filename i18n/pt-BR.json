@@ -2340,9 +2340,7 @@
 			"time_hours_minutes": "@common.durationHoursMinutes",
 			"time_left_chapter_book": "@common.timeLeftChapterBook",
 			"time_left_chapter": "@common.timeLeftChapter",
-			"time_left_book": "@common.timeLeftBook",
-			"settings_show_time_left": "@common.showTimeLeft",
-			"settings_show_time_left_hint": "@common.showTimeLeftHint"
+			"time_left_book": "@common.timeLeftBook"
 		},
 		"reader": {
 			"reader_back": "@common.back",
@@ -2465,7 +2463,8 @@
 			"reader_clippings_count": "@common.clippingsInBook",
 			"reader_return_place": "@common.backToMyPlace",
 			"reader_footnote": "@reader.footnote",
-			"reader_go_to_note": "@reader.goToNote"
+			"reader_go_to_note": "@reader.goToNote",
+			"reader_show_time_left": "@common.showTimeLeft"
 		},
 		"comic": {
 			"comic_page_of": "Página {page:d} de {total:d}",
@@ -2516,7 +2515,8 @@
 			"comic_save_page": "@common.savePage",
 			"comic_save_region": "@common.saveRegion",
 			"comic_clippings_count": "@common.clippingsInBook",
-			"comic_return_place": "@common.backToMyPlace"
+			"comic_return_place": "@common.backToMyPlace",
+			"comic_show_time_left": "@common.showTimeLeft"
 		}
 	},
 	"genre": {

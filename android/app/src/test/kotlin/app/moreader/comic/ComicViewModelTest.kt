@@ -4,6 +4,9 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.model.ReadingDirection
+import app.moreader.data.reading.PaceStore
+import app.moreader.data.reading.ReadingChunk
+import app.moreader.data.reading.ReadingTimer
 import app.moreader.data.repo.SeriesRepository
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.ReaderTheme
@@ -80,6 +83,7 @@ class ComicViewModelTest {
                 """{"id":40,"title":"Akira v4","kinds":["comic"],"missing":false,"item_id":400,"volume_number":4.0}""",
         visit: (suspend () -> Int?)? = null,
         beforeStart: () -> Unit = {},
+        reading: ReadingTimer? = null,
     ): ComicViewModel {
         fake.json("GET", "/api/v1/items/200", ITEM)
         fake.json("GET", "/api/v1/works/20", work)
@@ -93,7 +97,8 @@ class ComicViewModelTest {
         beforeStart()
         fake.start()
         val api = TestHttp(listOf(fake.baseUrl)).api(fake.baseUrl)
-        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = { 1_700_000_000_000 }, visit = visit)
+        val clock = { 1_700_000_000_000 }
+        return ComicViewModel(api, SeriesRepository(api) {}, settings, scope, 200, clock = clock, visit = visit, reading = reading)
             .also { models += it }
     }
 
@@ -267,5 +272,44 @@ class ComicViewModelTest {
             Thread.sleep(20)
         }
         assertEquals(null, vm.returnPage.value)
+    }
+
+    @Test
+    fun `the next screen is turned to and timed per page, a jump is not`() {
+        var now = 0L
+        val paces = mutableListOf<Double>()
+        val store =
+            object : PaceStore {
+                override fun samples(kind: String) = paces.toList()
+
+                override fun add(
+                    kind: String,
+                    seconds: Double,
+                ) {
+                    paces += seconds
+                }
+            }
+        val chunks = mutableListOf<ReadingChunk>()
+        settings = store()
+        val vm = serve(reading = ReadingTimer("comic", store, send = { chunks += it }, clock = { now }))
+        ready(vm)
+
+        fun show(
+            at: Long,
+            first: Int,
+            last: Int = first,
+        ) {
+            now = at
+            vm.onScreen(first, last, 40)
+        }
+        show(0, 1)
+        show(10_000, 2, 3)
+        // The spread is left by a jump to page 30 (no pace), which is then turned back from.
+        show(30_000, 30)
+        show(70_000, 29)
+        assertEquals(listOf(10.0, 40.0), paces)
+        now = 75_000
+        vm.readingHidden()
+        assertEquals(75, chunks.sumOf { it.seconds })
     }
 }

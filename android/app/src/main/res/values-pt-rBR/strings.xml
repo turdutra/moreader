@@ -1057,6 +1057,4 @@
     <string name="time_left_chapter_book">Restam %1$s no capítulo · %2$s no livro</string>
     <string name="time_left_chapter">Tempo restante no capítulo: %1$s</string>
     <string name="time_left_book">Tempo restante no livro: %1$s</string>
-    <string name="settings_show_time_left">Mostrar o tempo restante</string>
-    <string name="settings_show_time_left_hint">Calculado pela velocidade com que você lê neste aparelho.</string>
 </resources>

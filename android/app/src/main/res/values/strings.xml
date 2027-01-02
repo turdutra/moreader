@@ -1028,6 +1028,4 @@
     <string name="time_left_chapter_book">%1$s left in chapter · %2$s in book</string>
     <string name="time_left_chapter">%1$s left in chapter</string>
     <string name="time_left_book">%1$s left in book</string>
-    <string name="settings_show_time_left">Show time left</string>
-    <string name="settings_show_time_left_hint">Worked out from how fast you read on this device.</string>
 </resources>
