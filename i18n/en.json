@@ -1532,6 +1532,11 @@
 			"models": "Voice models",
 			"noModels": "No voice model is installed. Install one from a book: its menu, “Follow the voice…”.",
 			"removeAsk": "Remove the voice model {name}? Books already prepared stay as they are."
+		},
+		"error": {
+			"title": "This page could not be loaded",
+			"help": "The server may be away for a moment, or was just updated. Try again in a little while.",
+			"noPage": "There is no such page"
 		}
 	},
 	"reader": {

@@ -57,6 +57,24 @@ describe('visiting', () => {
 		expect(keepalive).not.toHaveBeenCalled();
 	});
 
+	it('sends the place of a page that closes in the middle of a save, and again when it comes back', async () => {
+		put.mockImplementationOnce(() => Promise.reject(new Error('the page went away')));
+		const saver = createProgressSaver(1, { delayMs: 10 });
+		saver.save(body(7));
+		vi.advanceTimersByTime(10);
+		expect(put).toHaveBeenCalledTimes(1);
+		listeners.get('pagehide')!();
+		expect(keepalive.mock.calls).toEqual([[1, body(7)]]);
+		// From the back and forward cache, where the request of before has failed.
+		listeners.get('pageshow')!();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(put.mock.calls).toEqual([
+			[1, body(7)],
+			[1, body(7)]
+		]);
+		saver.dispose();
+	});
+
 	it('still sends the real position that was waiting before the visit', async () => {
 		const saver = createProgressSaver(1, { delayMs: 1000 });
 		saver.save(body(3));

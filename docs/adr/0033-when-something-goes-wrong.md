@@ -71,3 +71,15 @@ The same rules, after an audit of what came since:
 
 **Known limit:** SQLite cannot open its database on a disk without any room (it has to make a file of 32 KB first), so a server that is *started* then
 stops with "disk I/O error" and is started again until there is room. One that is running goes on.
+
+## Amendment 2027-01-02: the website (security and stability audit)
+The same rules for the pages in a browser. Each was broken somewhere and has a test (`web/e2e/troubles.spec.ts` and beside the code).
+
+- **A place that cannot be read is not "never opened".** Readers and player do not open then, and offer "Try again": the first page turn would be saved over the real place.
+- **Only what moved is saved.** `updated_at` says when somebody was at a place. Closing a tab or a player that was paused for hours sends nothing, or it would win over the phone.
+- **Leaving in the middle of a save** sends the place again with `keepalive`. The server takes the same `updated_at` twice.
+- **A browser has one session, whatever its tabs show.** `moreader.account.signedIn` holds the id of whoever is signed in. A tab of somebody else sends nothing more and is loaded anew
+  (`takenOver`, checked before every request). Time that waits to be sent (`outbox.ts`) belongs to who read, and is never sent for the next person.
+- **Signing out** first finishes what needs the session. If the server is away, the session ends at the next start, before anything is shown.
+- **What was typed is kept** in a field that is saved without a button, also when Escape or "Close" takes it away (`savesItself.ts`). What could not be saved is said, and is still there.
+- **No page without words**, also when the code or the texts of the app do not come: `routes/+error.svelte`, and `src/error.html` in both languages.

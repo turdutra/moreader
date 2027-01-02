@@ -83,7 +83,7 @@ export class Follower {
 
 	private chapter: number | null = null;
 	private cache = new Map<number, TimedSentence[] | Promise<TimedSentence[]>>();
-	private failed = new Map<number, number>();
+	private failed = new Map<number, { at: number; error: unknown }>();
 	/** Where the audio was last said to be. */
 	private time: number | null = null;
 	private running: Promise<void> | null = null;
@@ -158,10 +158,15 @@ export class Follower {
 		return found ?? null;
 	}
 
-	/** The first sentence from a place on, in this chapter or a later one. */
+	/**
+	 * The first sentence from a place on, in this chapter or a later one; null when nothing is read from
+	 * there on. Fails when that cannot be told.
+	 */
 	async first(chapter: number, offset: number): Promise<TimedSentence | null> {
 		for (let c = chapter; c < this.options.chapters; c += 1) {
 			const list = await this.sentences(c);
+			const failed = this.failed.get(c);
+			if (failed) throw failed.error;
 			const found = firstFromPage(list, c === chapter ? offset : 0);
 			if (found) return found;
 		}
@@ -177,15 +182,16 @@ export class Follower {
 		const known = this.cache.get(chapter);
 		if (known) return Promise.resolve(known);
 		const now = (this.options.now ?? Date.now)();
-		if (now - (this.failed.get(chapter) ?? -Infinity) < RETRY_MS) return Promise.resolve([]);
+		if (now - (this.failed.get(chapter)?.at ?? -Infinity) < RETRY_MS) return Promise.resolve([]);
+		this.failed.delete(chapter);
 		const asked = this.options.load(chapter).then(
 			(list) => {
 				this.cache.set(chapter, list);
 				return list;
 			},
-			() => {
+			(error: unknown) => {
 				this.cache.delete(chapter);
-				this.failed.set(chapter, now);
+				this.failed.set(chapter, { at: now, error });
 				return [];
 			}
 		);

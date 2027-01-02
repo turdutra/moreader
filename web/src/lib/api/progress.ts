@@ -1,6 +1,6 @@
 // Progress, listening sessions, the Continue row, chapters and single items.
 import { t } from '../i18n/index.svelte';
-import { ApiError, CSRF_HEADERS, api, call, toApiError, type Api } from './client';
+import { ApiError, CSRF_HEADERS, api, call, sessionTaken, toApiError, type Api } from './client';
 import type { components } from './schema';
 
 export type ProgressInfo = components['schemas']['ProgressInfo'];
@@ -69,6 +69,7 @@ export function addListening(
  * cannot be awaited usefully, so errors are ignored (the next visit saves again).
  */
 function sendKeepalive(method: 'PUT' | 'POST', path: string, body: unknown): void {
+	if (sessionTaken()) return;
 	try {
 		void fetch(path, {
 			method,

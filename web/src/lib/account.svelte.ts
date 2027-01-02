@@ -20,6 +20,7 @@ import { normalizePreference, type ThemePreference } from './theme';
 export const account = $state<{ settings: AccountSettings | null }>({ settings: null });
 
 const PENDING_KEY = 'moreader.account.pending';
+/** The id of whoever is signed in with this browser: all its tabs share one session. */
 const SIGNED_IN_KEY = 'moreader.account.signedIn';
 const ORIGINALS_KEY = 'moreader.welcome.before';
 
@@ -77,9 +78,17 @@ export async function applyAccountSettings(s: AccountSettings): Promise<void> {
 	await language;
 }
 
-function rememberSignedIn(yes: boolean): void {
+function signedInHere(): string | null {
 	try {
-		if (yes) safeStorage()?.setItem(SIGNED_IN_KEY, '1');
+		return safeStorage()?.getItem(SIGNED_IN_KEY) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+function rememberSignedIn(id: number | null): void {
+	try {
+		if (id !== null) safeStorage()?.setItem(SIGNED_IN_KEY, String(id));
 		else safeStorage()?.removeItem(SIGNED_IN_KEY);
 	} catch {
 		// Private mode: the settings are asked for after the user, that is all.
@@ -87,11 +96,20 @@ function rememberSignedIn(yes: boolean): void {
 }
 
 /**
+ * Somebody else signed in, in another tab. The session of this browser is theirs now: what this page
+ * sends would be written to their account.
+ */
+export function takenOver(): boolean {
+	const now = signedInHere();
+	return userId !== null && now !== null && now !== String(userId);
+}
+
+/**
  * Ask for the settings before it is known who is signed in, when somebody was the last time: one
  * trip to the server less before the first page. Null when nobody was, or when they did not come.
  */
 export async function settingsAhead(): Promise<AccountSettings | null> {
-	if (safeStorage()?.getItem(SIGNED_IN_KEY) !== '1') return null;
+	if (signedInHere() === null) return null;
 	return getSettings().catch(() => null);
 }
 
@@ -104,7 +122,7 @@ export async function loadAccountSettings(
 	ahead: Promise<AccountSettings | null> | null = null
 ): Promise<void> {
 	userId = id;
-	rememberSignedIn(true);
+	rememberSignedIn(id);
 	try {
 		const pending = loadPending(id);
 		if (pending) await send(id, pending);
@@ -120,7 +138,8 @@ export async function loadAccountSettings(
 }
 
 export function resetAccountSettings(): void {
-	rememberSignedIn(false);
+	// Not when it was this page's session only that ended, and somebody else is signed in.
+	if (!takenOver()) rememberSignedIn(null);
 	userId = null;
 	originals = null;
 	account.settings = null;

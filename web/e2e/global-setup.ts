@@ -158,7 +158,7 @@ export function tinyPng(
 }
 
 /** A ZIP file with the entries stored as they are (no compression). */
-function zipStored(entries: { name: string; data: Buffer }[]): Buffer {
+export function zipStored(entries: { name: string; data: Buffer }[]): Buffer {
 	const parts: Buffer[] = [];
 	const central: Buffer[] = [];
 	let offset = 0;

@@ -1532,6 +1532,11 @@
 			"models": "Modelos de voz",
 			"noModels": "Nenhum modelo de voz instalado. Instale um a partir de um livro: no menu dele, “Acompanhar a voz…”.",
 			"removeAsk": "Remover o modelo de voz {name}? Os livros já preparados continuam como estão."
+		},
+		"error": {
+			"title": "Não foi possível carregar esta página",
+			"help": "O servidor pode estar fora do ar por um momento ou acabou de ser atualizado. Tente de novo daqui a pouco.",
+			"noPage": "Esta página não existe"
 		}
 	},
 	"reader": {
