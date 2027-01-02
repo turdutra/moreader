@@ -1074,4 +1074,8 @@
     <string name="words_open">Open in the book</string>
     <string name="words_book_gone">This book cannot be opened now.</string>
     <string name="languages_keep_words">Keep the words I look up</string>
+    <string name="server_error_font_too_large">A font can be at most 5 MB.</string>
+    <string name="server_error_unsupported_font">This is not a TTF, OTF or WOFF2 font that can be read.</string>
+    <string name="server_error_too_many_fonts">You have 10 fonts already. Delete one first.</string>
+    <string name="server_error_too_many_words">Your list of words is full. Delete some first.</string>
 </resources>

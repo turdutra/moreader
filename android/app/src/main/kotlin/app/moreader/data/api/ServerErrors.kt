@@ -47,5 +47,9 @@ fun serverErrorRes(code: String?): Int? =
         "trash_files_gone" -> R.string.server_error_trash_files_gone
         "partly_in_library" -> R.string.server_error_partly_in_library
         "scan_running" -> R.string.server_error_scan_running
+        "font_too_large" -> R.string.server_error_font_too_large
+        "unsupported_font" -> R.string.server_error_unsupported_font
+        "too_many_fonts" -> R.string.server_error_too_many_fonts
+        "too_many_words" -> R.string.server_error_too_many_words
         else -> null
     }

@@ -1106,4 +1106,8 @@
     <string name="words_open">Abrir no livro</string>
     <string name="words_book_gone">Não é possível abrir este livro agora.</string>
     <string name="languages_keep_words">Guardar as palavras que eu consulto</string>
+    <string name="server_error_font_too_large">Uma fonte pode ter no máximo 5 MB.</string>
+    <string name="server_error_unsupported_font">Este arquivo não é uma fonte TTF, OTF ou WOFF2 que possa ser lida.</string>
+    <string name="server_error_too_many_fonts">Você já tem 10 fontes. Exclua uma antes.</string>
+    <string name="server_error_too_many_words">Sua lista de palavras está cheia. Exclua algumas antes.</string>
 </resources>

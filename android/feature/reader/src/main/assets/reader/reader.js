@@ -311,20 +311,24 @@ function onSectionLoaded(doc, index) {
       post({ type: 'mark-tap', id: mark })
       return
     }
-    const img = event.target?.closest?.('img')
-    const box = img?.getBoundingClientRect()
-    if (box && (box.width >= MIN_PICTURE || box.height >= MIN_PICTURE)) {
-      void reportPicture(img)
-      return
-    }
     const frame = doc.defaultView?.frameElement
     if (!frame) return
     const x = frame.getBoundingClientRect().left + event.clientX - host.getBoundingClientRect().left
-    post({ type: 'action', action: actionForTap(x, host.getBoundingClientRect().width) })
+    const page = host.getBoundingClientRect().width
+    const action = actionForTap(x, page)
+    // A picture opens large; one that fills the page still turns it from its outer quarters (a cover).
+    const img = event.target?.closest?.('img')
+    const box = img?.getBoundingClientRect()
+    if (box && box.width >= MIN_PICTURE && box.height >= MIN_PICTURE
+      && (action === 'toggle-chrome' || page <= 0 || box.width / page < 0.8)) {
+      void reportPicture(img)
+      return
+    }
+    post({ type: 'action', action })
   })
 }
 
-// A picture smaller than this on both sides is decoration: a tap on it turns the page (CSS px are about dp).
+// A picture smaller than this either way is decoration: a tap on it turns the page (CSS px are about dp).
 const MIN_PICTURE = 48
 const MAX_PICTURE = 32 * 1024 * 1024
 

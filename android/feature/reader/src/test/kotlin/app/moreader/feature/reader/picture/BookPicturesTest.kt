@@ -1,5 +1,6 @@
 package app.moreader.feature.reader.picture
 
+import app.moreader.feature.reader.PageAction
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -78,7 +79,14 @@ class BookPicturesTest {
 
     @Test fun `ornaments are not enlarged`() {
         assertEquals(false, isWorthEnlarging(20f, 30f))
-        assertEquals(true, isWorthEnlarging(300f, 20f))
+        assertEquals(false, isWorthEnlarging(300f, 20f))
+        assertEquals(true, isWorthEnlarging(300f, 200f))
+    }
+
+    @Test fun `a page-wide picture still turns the page from its outer quarters`() {
+        assertEquals(false, tapOpensPicture(PageAction.Next, pictureWidth = 900f, pageWidth = 1000f))
+        assertEquals(true, tapOpensPicture(PageAction.ToggleChrome, pictureWidth = 900f, pageWidth = 1000f))
+        assertEquals(true, tapOpensPicture(PageAction.Next, pictureWidth = 500f, pageWidth = 1000f))
     }
 
     @Test fun `the alt text is that of the picture on its page`() {

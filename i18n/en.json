@@ -2441,7 +2441,11 @@
 			"words_times": "@common.lookedUpTimes",
 			"words_open": "@common.openInBook",
 			"words_book_gone": "This book cannot be opened now.",
-			"languages_keep_words": "@common.keepWords"
+			"languages_keep_words": "@common.keepWords",
+			"server_error_font_too_large": "@common.serverError.font_too_large",
+			"server_error_unsupported_font": "@common.serverError.unsupported_font",
+			"server_error_too_many_fonts": "@common.serverError.too_many_fonts",
+			"server_error_too_many_words": "@common.serverError.too_many_words"
 		},
 		"reader": {
 			"reader_back": "@common.back",

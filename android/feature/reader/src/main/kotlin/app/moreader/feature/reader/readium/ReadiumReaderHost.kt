@@ -41,6 +41,7 @@ import app.moreader.feature.reader.Screen
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.picture.TappedPicture
 import app.moreader.feature.reader.picture.isWorthEnlarging
+import app.moreader.feature.reader.picture.tapOpensPicture
 import app.moreader.feature.reader.prefs.ReaderPrefs
 import app.moreader.feature.reader.prefs.ReadingFlow
 import app.moreader.feature.reader.tapAction
@@ -306,9 +307,11 @@ private fun epubMount(
             systemDark: () -> Boolean,
             onPosition: (BookPosition) -> Unit,
         ) {
-            val picture = { target: TargetElement ->
+            val picture = { target: TargetElement, action: PageAction ->
                 val density = fragment.resources.displayMetrics.density
-                val worth = isWorthEnlarging(target.rect.width() / density, target.rect.height() / density)
+                val worth =
+                    isWorthEnlarging(target.rect.width() / density, target.rect.height() / density) &&
+                        tapOpensPicture(action, target.rect.width(), navigator.publicationView.width.toFloat())
                 val element = target.content
                 val isPicture = element is Content.ImageElement || element is Content.SvgElement
                 if (worth && isPicture) {
@@ -474,7 +477,7 @@ private fun <N> wire(
     fragment: Fragment,
     onPosition: (BookPosition) -> Unit,
     /** True: the tapped element is a picture, and it is taken care of. */
-    onElement: (TargetElement) -> Boolean = { false },
+    onElement: (TargetElement, PageAction) -> Boolean = { _, _ -> false },
     beforeTurn: () -> Unit = {},
 ) where N : OverflowableNavigator {
     val turns = PageTurns(navigator, fragment.requireContext(), beforeTurn)
@@ -521,9 +524,10 @@ private fun <N> wire(
                     session.commands?.clearSelection()
                     return true
                 }
-                if (event.targetElement?.let(onElement) == true) return true
                 val width = navigator.publicationView.width.toFloat()
-                session.handle(tapAction(event.point.x, width, session.rtl))
+                val action = tapAction(event.point.x, width, session.rtl)
+                if (event.targetElement?.let { onElement(it, action) } == true) return true
+                session.handle(action)
                 return true
             }
         },
