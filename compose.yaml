@@ -73,6 +73,10 @@ services:
       # 0 = only at startup and when an admin asks). Items that have been missing for more than
       # 30 days (file moved away or deleted) are purged once a day. A scan never touches the books.
       # MOREADER_RESCAN_MINUTES: "360"
+      # The library folders are watched, and a library is scanned soon after its files change ("0"
+      # turns it off). What other machines write to a network share mounted here is not seen. Big
+      # libraries need one inotify watch per folder: fs.inotify.max_user_watches on the host.
+      # MOREADER_WATCH: "1"
       # A scan reads only new and changed files (by size, modification time and inode). "1" makes the
       # startup scan read every file again: needed only if a file's content changed while all three
       # stayed, or a release asks for it. Remove it afterwards, or every start is slow. (The web UI's

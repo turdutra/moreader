@@ -20,6 +20,7 @@
 //! Nothing here reads the environment; the server passes the providers (`metadata::providers_from_env`)
 //! and the settings in.
 
+pub mod chapters;
 pub mod comics;
 pub mod cooldown;
 pub mod cover;
@@ -385,7 +386,22 @@ impl Matcher {
         if let Some(asin) = &work.work.asin {
             query = query.asin(asin.clone());
         }
+        query.duration_secs = self.audio_length(work.work.id).await?;
         Ok(query)
+    }
+
+    /// The length of the audiobook of a work, when it has one length to speak of.
+    async fn audio_length(&self, work_id: i64) -> Result<Option<u32>> {
+        let lengths = db::chapters::audio_seconds(&self.db, work_id).await?;
+        let mut known = lengths.iter().copied().flatten();
+        let Some(first) = known.next() else {
+            return Ok(None);
+        };
+        // Two editions of one book: no length stands for the work.
+        if known.any(|other| (other - first).abs() > first * 0.01) {
+            return Ok(None);
+        }
+        Ok(Some(first.round().clamp(0.0, f64::from(u32::MAX)) as u32))
     }
 
     /// May `provider` be asked now? If it is cooling down, note that it was left out.
@@ -464,7 +480,10 @@ impl Matcher {
     async fn gather(&self, query: &Query, lookup_ids: bool, now: i64) -> Gathered {
         let mut g = Gathered::default();
         let mut pool: Vec<Candidate> = Vec::new();
-        let good = |c: &Candidate| metadata::score(query, c) >= self.config.threshold;
+        let good = |c: &Candidate| {
+            metadata::score(query, c) >= self.config.threshold
+                && !metadata::score::held_back(query, c)
+        };
 
         let mut settled = false;
         if lookup_ids {
@@ -536,7 +555,13 @@ impl Matcher {
         let query = self.query_for(&work).await?;
         let g = self.gather(&query, true, now).await;
 
-        if let Some(i) = plan::decide(&g.ranked, self.config.threshold, self.config.margin) {
+        let held_back = |c: &Candidate| metadata::score::held_back(&query, c);
+        if let Some(i) = plan::decide(
+            &g.ranked,
+            self.config.threshold,
+            self.config.margin,
+            held_back,
+        ) {
             let (score, candidate) = g.ranked[i].clone();
             match self
                 .apply_candidate(

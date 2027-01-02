@@ -114,6 +114,7 @@ back to the app user once: `chown -R 568:568 <config dataset>`.
 | `MOREADER_SMTP_SECURITY` | `starttls` (`tls` on port 465) | `starttls`, `tls` (from the first byte) or `none` (a relay on your own network only). |
 | `MOREADER_SEND_MAX_MB` | `50` | The biggest file that may be mailed to an e-reader (1 to 1024). |
 | `MOREADER_PAGE_CACHE_MB` | `2048` | Disk the cache of comic pages (`<config>/cache/pages`) may use. Also the biggest 7z or RAR comic, unpacked, that can be read (see [Memory and limits](#memory-and-limits)). |
+| `MOREADER_WATCH` | on | The library folders are watched and a library is scanned soon after its files change. Set to `0`, `false` or `off` to turn it off. See [Scanning](#scanning). |
 | `MOREADER_FULL_RESCAN` | off | Set to `1` to make the startup scan read every file again, not only new and changed ones. See [Scanning](#scanning). |
 | `MOREADER_PDF_MAX_MB` | `64` | The biggest PDF loaded into memory for its title and page count. Of a bigger one only the end is read. |
 | `MOREADER_PARSE_TIMEOUT_SECS` | `60` | A file whose parser takes longer is set aside. |
@@ -235,9 +236,21 @@ ratings and progress.
 
 - **At startup** every library is scanned, after `MOREADER_LIBRARIES` has been applied. The web UI
   and API are available while it runs; books appear as they are found.
+- **Watching:** the server watches the library folders (inotify) and scans a library when its files
+  have been quiet for 30 seconds, after 10 minutes of steady changes anyway. A book you copy in shows
+  up after about a minute. Hidden files and folders, reads, and what the server moves itself ask for
+  no scan. `MOREADER_WATCH=0` turns it off.
+  - **Network shares:** what *other machines* write to an NFS or SMB share is not reported to the
+    server. Only changes made on the machine the server runs on are seen; the rest waits for the
+    rescan. When the server has the disks and shares them out itself (an SMB or NFS share of the
+    NAS it runs on), what other machines write there arrives through the local file system and is
+    seen.
+  - **inotify limits:** each folder takes one watch. When the host has none left
+    (`sysctl fs.inotify.max_user_watches`), the log says so once, the library is scanned by the rescan
+    only, and watching is tried again every 10 minutes. The same goes for a folder that is gone or not
+    mounted.
 - **Rescan:** every `MOREADER_RESCAN_MINUTES` minutes (default 360, that is every 6 hours; `0`
-  turns it off). The folders are not watched, so a book you add shows up at the next rescan, or
-  at once if an admin asks for a scan.
+  turns it off). It finds what watching cannot, so leave it on. An admin can also ask for a scan.
 - **On request:** `POST /api/v1/libraries/{id}/scan` (admin) answers `202` and scans in the
   background; `GET /api/v1/libraries/{id}/scan` (admin) reports `state` (`idle`, `queued` or
   `running`), when the last scan started and finished, what it found (`last_summary`: new works,
@@ -252,8 +265,8 @@ ratings and progress.
   too: one death may be the machine's fault. Scans skip these files; the admin screen lists them
   with a *Retry* button (`POST /api/v1/quarantine/{id}/retry`,
   [ADR 0017](docs/adr/0017-parser-isolation.md)).
-- **A file modified in the last minute is skipped** (a copy may still be in progress) and picked
-  up by the next scan. Whatever the server stored for files or folders it could not read, or chose
+- **A file modified in the last minute is skipped** (a copy may still be in progress). With
+  watching on, the library is scanned again a minute later; else the next scan picks it up. Whatever the server stored for files or folders it could not read, or chose
   not to read (a symlinked folder, nesting deeper than 32 levels), is left exactly as it was.
 - **Missing files** (moved out of the library, or the share is not mounted) are marked missing, not
   deleted. If the library folder itself cannot be read, the scan fails (`last_error`) and nothing
@@ -317,6 +330,12 @@ say. Titles and authors of your books are sent to those services (no other data,
   title is sent; `MOREADER_ANILIST=0` turns it off.
 - An **ISBN or ASIN** found in the file is looked up first. Otherwise a title and author search
   runs across the providers and every candidate gets a score (0 to 1).
+- For an **audiobook** the length counts too: an edition within 1 minute (or 1%) of yours scores
+  higher when title and author match, and one more than 10 minutes (and 5%) away, such as an abridged
+  edition, is never applied by itself.
+- **Chapters:** an audiobook whose files have no chapters (or only one per file without a real name)
+  gets those of [Audnexus](https://api.audnex.us) by its ASIN, when the lengths are within 2%. Only the
+  ASIN is sent. Nothing is written to your files.
 - A candidate is **applied automatically** when its score is at least `MOREADER_MATCH_THRESHOLD`
   (default 0.85) and it is clearly ahead (0.05) of the best *different* book. Otherwise the best
   candidates are stored and the book **needs review**: admins, and users who may identify books, see
