@@ -54,6 +54,7 @@ internal const val TAG_CLIP_BUTTON = "comic-clip"
 internal const val TAG_CLIP_PAGE = "comic-clip-page"
 internal const val TAG_CLIP_REGION = "comic-clip-region"
 internal const val TAG_CLIP_LIST = "comic-clip-list"
+internal const val TAG_HIDE_PAGE = "comic-hide-page"
 internal const val TAG_RETURN = "comic-return"
 
 private val Scissors: ImageVector =
@@ -70,18 +71,37 @@ private val Scissors: ImageVector =
             fill = SolidColor(Color.Black),
         ).build()
 
-/** The top bar's clipping button and its menu. */
+/** The top bar's clipping button and its menu, which also hides the page (ADR 0039 slice 13). */
 @Composable
 internal fun ClipButton(
-    clips: ComicClips,
-    page: Int,
+    clips: ComicClips?,
+    info: PageInfo,
+    hiding: ComicHiding,
 ) {
+    val page = info.index
+    // Never the cover.
+    val hide = if (info.hidden) hiding.onShow else hiding.onHide
+    val mayHide = hide != null && page > 0
+    if (clips == null && !mayHide) return
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.testTag(TAG_CLIP_BUTTON)) {
             Icon(Scissors, contentDescription = stringResource(R.string.comic_clip))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (mayHide) {
+                DropdownMenuItem(
+                    text = {
+                        Text(stringResource(if (info.hidden) R.string.comic_show_page_again else R.string.comic_hide_page))
+                    },
+                    onClick = {
+                        open = false
+                        hide(page)
+                    },
+                    modifier = Modifier.testTag(TAG_HIDE_PAGE),
+                )
+            }
+            if (clips == null) return@DropdownMenu
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.comic_save_page)) },
                 onClick = {

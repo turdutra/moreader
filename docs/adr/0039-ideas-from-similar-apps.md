@@ -240,6 +240,31 @@ Credits and advertisements of scan groups are the same picture in many volumes.
 - **Hidden is not gone.** The file stays as it is and the page keeps its number, so places, bookmarks and clippings stay right: `PageInfo.hidden` tells the readers to skip it. "Show hidden
   pages" in the reader's settings brings them back, and a bookmark on such a page still opens it. Downloads know it too.
 
+#### Decided while building (slice 13)
+- **Two kinds of knowledge.** Whether a page is skipped is decided when the page list is made, from the checksums that the index of ADR
+  0037 now keeps and the decisions (`hidden_pages`): a volume that arrives later, or a file that was replaced, needs no pass. The
+  `page_marks` of the first and last five pages (never the cover) serve only suggestions and counts.
+- **The marks are filled** when a page list is made, when suggestions or a count are asked for (at most 500 comics of the series then), and
+  by a pass after every scan that reads one directory at a time, with a pause between. A tar is recognised by its first bytes and not
+  listed (it has no checksums). The index version went from 1 to 2 for the checksums; old indexes of a tar are kept.
+- **Threshold.** A suggestion is in at least three comics, and in all of them while the series has three to five. A comic is one file: two
+  copies of a volume are two.
+- **Scope.** A decision is for the series of the book, or the book when it has none (it follows a merge of books). Deleting a series row
+  deletes its decisions. A page without a checksum (CBT, a folder, a RAR with another hash) is hidden by its number in that very file, and
+  a replaced file drops it.
+- **A page hidden from the reader** is hidden wherever the series has the same picture, also in the middle of a comic. The count in the
+  question knows only the first and last five pages: for a page elsewhere the question says so instead of claiming to be complete.
+- **Who.** Those who may identify, also if they see only part of the series: what they hide is hidden for everyone, and counts and lists
+  name only what they may see.
+- **Clients.** The number and order of pages never change. The web asks for the list at every opening. The app does too, and a downloaded
+  comic learns it at the next sync: the changes feed carries `hidden_pages_revision`, a page list `hidden_revision`, and a manifest
+  with another number takes the list again (a dozen bytes when nothing changed; no Room migration: version 20 stays unused).
+- **Place and percent.** The place saved is a page that is not hidden; the percent is counted among those, so the last of them is 100.
+  Page labels keep the pages' own numbers, and "of N" ends at the last page there is to turn to.
+- **Cost.** Per comic, the pass opens the file and reads its directory: about three jumps of a disk that turns for a CBZ or CB7 (30 ms at
+  10 ms a jump), so 5,000 of them are about three minutes, once, beside whatever else runs. A RAR has no directory and costs a jump per
+  page (about 2 s for 200 pages): 5,000 RARs are about three hours. The marks are at most nine rows a comic.
+
 ## Rejected
 - A crop box from the server: it would be there only for pages that were scaled already, and not for books that are only on the phone.
 - Timing on the server from the positions: it cannot tell reading from a book left open.

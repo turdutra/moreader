@@ -286,6 +286,8 @@ function onSectionLoaded(doc, index) {
     clearTimeout(timer)
     timer = setTimeout(() => reportSelection(doc, index), 200)
   })
+  const language = view?.book && languageOf(view.book)
+  if (language && !doc.documentElement.getAttribute('lang')) doc.documentElement.setAttribute('lang', language)
   doc.addEventListener('pointerdown', () => {
     tappedWithSelection = !(doc.defaultView?.getSelection()?.isCollapsed ?? true)
   })
@@ -312,8 +314,46 @@ function onSectionLoaded(doc, index) {
     const frame = doc.defaultView?.frameElement
     if (!frame) return
     const x = frame.getBoundingClientRect().left + event.clientX - host.getBoundingClientRect().left
-    post({ type: 'action', action: actionForTap(x, host.getBoundingClientRect().width) })
+    const page = host.getBoundingClientRect().width
+    const action = actionForTap(x, page)
+    // A picture opens large; one that fills the page still turns it from its outer quarters (a cover).
+    const img = event.target?.closest?.('img')
+    const box = img?.getBoundingClientRect()
+    if (box && box.width >= MIN_PICTURE && box.height >= MIN_PICTURE
+      && (action === 'toggle-chrome' || page <= 0 || box.width / page < 0.8)) {
+      void reportPicture(img)
+      return
+    }
+    post({ type: 'action', action })
   })
+}
+
+// A picture smaller than this either way is decoration: a tap on it turns the page (CSS px are about dp).
+const MIN_PICTURE = 48
+const MAX_PICTURE = 32 * 1024 * 1024
+
+async function bytesOf(src) {
+  // The page's policy does not let `fetch` read `data:` addresses (FB2 pictures are such).
+  if (src.startsWith('data:')) {
+    const comma = src.indexOf(',')
+    if (comma < 0 || !src.slice(0, comma).endsWith(';base64')) return null
+    return Uint8Array.from(atob(src.slice(comma + 1).replace(/\s/g, '')), c => c.charCodeAt(0))
+  }
+  if (!src.startsWith('blob:')) return null
+  return new Uint8Array(await (await fetch(src)).arrayBuffer())
+}
+
+// Which picture was tapped, told by its size and hash: the app reads it from the book itself.
+async function reportPicture(img) {
+  try {
+    const bytes = await bytesOf(img.currentSrc || img.src)
+    if (!bytes || !bytes.length || bytes.length > MAX_PICTURE) return
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    const sha256 = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')
+    post({ type: 'picture', size: bytes.length, sha256, alt: img.getAttribute('alt')?.slice(0, 500) || null })
+  } catch (e) {
+    console.warn('Cannot show the picture', e)
+  }
 }
 
 // The footnote or endnote behind a link, read from its chapter: shown now, or parsed for this.

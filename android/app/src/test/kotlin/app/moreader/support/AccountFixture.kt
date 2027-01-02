@@ -19,6 +19,7 @@ import app.moreader.data.download.FileFetcher
 import app.moreader.data.download.FinishedDownloads
 import app.moreader.data.download.OpenBooks
 import app.moreader.data.export.AnnotationExporter
+import app.moreader.data.fonts.FontRepository
 import app.moreader.data.journal.ClippingRepository
 import app.moreader.data.journal.JournalRepository
 import app.moreader.data.library.AccountLibraryFilters
@@ -50,6 +51,7 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.data.sync.ShelfRepository
 import app.moreader.data.sync.SyncRepository
 import app.moreader.data.sync.SyncWriter
+import app.moreader.data.words.WordRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -193,6 +195,10 @@ class AccountFixture(
     val journal =
         JournalRepository(db, serverId, api, mappers, writer, File(filesDir, "cache"), flush = { drain() }, clock = { now })
     val clippings = ClippingRepository(db, writer, userId, api, { seconds }, newId = { "clip-${++ids}" })
+    var keepWords = true
+    val words = WordRepository(db, serverId, api, writer, File(filesDir, "cache"), wanted = { keepWords }, clock = { now })
+    val fontsDir = File(filesDir, "fonts")
+    val fonts = FontRepository(fontsDir, api, db.journal(), serverId)
 
     val lost = LostChanges(api, db, writer, clock = { now })
     val sync =
@@ -292,6 +298,8 @@ fun AccountFixture.services(
             libraries = libraries,
             journal = journal,
             clippings = clippings,
+            words = words,
+            fonts = fonts,
             phoneBooks = phone,
             localBooks =
                 phone?.let {

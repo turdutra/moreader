@@ -202,6 +202,31 @@ when zoomed further. A file it failed with opens in the simple view.
   models are fetched from Google, not through the app's HTTP client. A voice marked "sends the text to the voice maker's
   server" does that.
 
+## Type, pictures and words (ADR 0039 slice 7)
+
+- **Justified** hyphenates by the book's language. In an EPUB it needs the book's own styles off, like the line spacing
+  (Readium's rule). **Only for this book** keeps all of the type (theme, size, font, spacing, margins, layout) with the book
+  on this phone, for at most 200 books.
+- **Own fonts** (TTF, OTF, WOFF2) are the account's: downloaded into `filesDir/fonts`, there offline, wiped at sign-out. An
+  EPUB gets them from the container Readium serves (`FontContainer`), MOBI and FB2 from the asset loader under `/font/`.
+  An EPUB is opened again when the set of fonts changes: Readium takes them when it opens.
+- **Volume keys** turn pages when switched on, except while the book is read aloud or something plays. The activity hands
+  the keys no view took to the reader (`ReaderKeys`).
+- **Pictures** open large with a tap. In MOBI and FB2 the page sends only the size and SHA-256 of the tapped picture; the
+  app reads it from the book (`BookPictures`).
+- **Just look** (the Read button's menu) keeps no place, no time and no status until "Keep this place". Not for audiobooks,
+  and not on the page of a book that is only on the phone.
+- **Words**: "Look up" keeps the word and its sentence through the outbox; the Journal's menu has the list.
+
+Only a phone can show:
+
+- Hyphenation: the web view hyphenates only with a dictionary for the book's language.
+- An own font in an EPUB and in a MOBI or FB2, also offline, and a WOFF2.
+- Volume keys on EPUB, PDF, MOBI and FB2, with the volume slider staying away; with music playing they are the volume.
+- A tap on a picture: a plain one, an SVG cover, one inside a link (which follows the link), a small ornament (which turns
+  the page), in a large MOBI and a zipped FB2; pinch, pan, double tap, back, and TalkBack reading the alt text.
+- The system's file picker offering font files.
+
 ## Background downloads
 
 The rules (details in the amendment of ADR 0015):

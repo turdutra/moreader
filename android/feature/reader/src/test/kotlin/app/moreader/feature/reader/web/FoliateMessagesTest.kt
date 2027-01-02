@@ -69,4 +69,21 @@ class FoliateMessagesTest {
         }
         assertNull(FoliateMessages.parse("x".repeat(1_000_001)))
     }
+
+    @Test fun `a tapped picture is a size and a hash, never bytes`() {
+        val hash = "a".repeat(64)
+        assertEquals(
+            FoliateEvent.Picture(12, hash, "A map"),
+            FoliateMessages.parse("""{"type":"picture","size":12,"sha256":"$hash","alt":"A map"}"""),
+        )
+        for (bad in listOf(
+            """{"type":"picture","size":0,"sha256":"$hash","alt":null}""",
+            """{"type":"picture","size":1.5,"sha256":"$hash","alt":null}""",
+            """{"type":"picture","size":99999999,"sha256":"$hash","alt":null}""",
+            """{"type":"picture","size":12,"sha256":"xyz","alt":null}""",
+            """{"type":"picture","size":12,"sha256":"$hash","alt":null,"data":"AAAA"}""",
+        )) {
+            assertNull(bad, FoliateMessages.parse(bad))
+        }
+    }
 }

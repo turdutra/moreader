@@ -80,4 +80,18 @@ class FoliateCommandsTest {
         assertEquals(listOf(3, 7, 12), PageMargins.entries.map(FoliateCommands::marginGap))
         assertEquals(listOf(960, 720, 560), PageMargins.entries.map(FoliateCommands::marginMaxInline))
     }
+
+    @Test fun `justified text and a font of one's own reach the chapter's css`() {
+        val fonts = listOf(
+            app.moreader.feature.reader
+                .OwnFont("abc", "Mine \"{}", java.io.File("/x/abc.woff2")),
+        )
+        val css = FoliateCommands.chapterCss(ReaderPrefs(ownFont = "abc", justified = true), false, fonts)
+        assertTrue("url(\"https://appassets.androidplatform.net/font/abc.woff2\")" in css)
+        assertTrue("font-family: \"moreader-own-abc\", serif !important" in css)
+        assertTrue("text-align: justify !important" in css && "hyphens: auto !important" in css)
+        // The name the user gave it is never in the style sheet.
+        assertFalse("Mine" in css)
+        assertFalse("justify" in FoliateCommands.chapterCss(ReaderPrefs(), false))
+    }
 }

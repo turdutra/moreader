@@ -12,6 +12,8 @@ data class Endpoint(
     val query: Set<String> = emptySet(),
 )
 
+private val IMPORT_OPTIONS = setOf("reviews", "shelves", "to_read")
+
 object Endpoints {
     val info = Endpoint("info", "GET", "/api/v1/info")
     val login = Endpoint("login", "POST", "/api/v1/auth/login")
@@ -35,12 +37,16 @@ object Endpoints {
     val getItem = Endpoint("get_item", "GET", "/api/v1/items/{id}")
     val getItemByFingerprint = Endpoint("get_item_by_fingerprint", "GET", "/api/v1/items/by-fingerprint/{fingerprint}")
     val listItemChapters = Endpoint("list_item_chapters", "GET", "/api/v1/items/{id}/chapters")
+    val inStep = Endpoint("in_step", "GET", "/api/v1/works/{id}/in-step", setOf("item"))
     val listItemFiles = Endpoint("list_item_files", "GET", "/api/v1/items/{id}/files")
     val getFileContent = Endpoint("get_file_content", "GET", "/api/v1/files/{id}/content")
     val addListening = Endpoint("add_listening", "POST", "/api/v1/items/{id}/listening")
     val addReading = Endpoint("add_reading", "POST", "/api/v1/items/{id}/reading")
     val listItemPages = Endpoint("list_item_pages", "GET", "/api/v1/items/{id}/pages")
     val getItemPage = Endpoint("get_item_page", "GET", "/api/v1/items/{id}/pages/{index}", setOf("width"))
+    val hideItemPage = Endpoint("hide_item_page", "POST", "/api/v1/items/{id}/pages/{index}/hide", setOf("dry_run"))
+    val showItemPage = Endpoint("show_item_page", "POST", "/api/v1/items/{id}/pages/{index}/show")
+    val getRepeatedPages = Endpoint("get_repeated_pages", "GET", "/api/v1/series/{id}/repeated-pages")
     val getProgress = Endpoint("get_progress", "GET", "/api/v1/items/{id}/progress")
     val putProgress = Endpoint("put_progress", "PUT", "/api/v1/items/{id}/progress")
     val listSeries = Endpoint("list_series", "GET", "/api/v1/series", setOf("limit", "offset", "q", "include_hidden", "sort"))
@@ -106,10 +112,28 @@ object Endpoints {
     val getJournalSummary =
         Endpoint("get_my_journal_summary", "GET", "/api/v1/me/journal/summary", setOf("year", "tz_offset_minutes"))
     val getMyStats = Endpoint("get_my_stats", "GET", "/api/v1/me/stats", setOf("year", "tz_offset_minutes"))
+
+    // ---- the words that were looked up, and the user's own fonts (ADR 0039) ----
+    val listMyWords = Endpoint("list_my_words", "GET", "/api/v1/me/words", setOf("q", "known", "limit", "offset"))
+    val createMyWord = Endpoint("save_my_word", "POST", "/api/v1/me/words")
+    val updateMyWord = Endpoint("update_my_word", "PATCH", "/api/v1/me/words/{id}")
+    val deleteMyWord = Endpoint("delete_my_word", "DELETE", "/api/v1/me/words/{id}")
+    val exportMyWords = Endpoint("export_my_words", "GET", "/api/v1/me/words/export", setOf("format"))
+    val listMyFonts = Endpoint("list_my_fonts", "GET", "/api/v1/me/fonts")
+    val uploadMyFont = Endpoint("upload_my_font", "POST", "/api/v1/me/fonts")
+    val deleteMyFont = Endpoint("delete_my_font", "DELETE", "/api/v1/me/fonts/{id}")
+    val getMyFontFile = Endpoint("get_my_font_file", "GET", "/api/v1/me/fonts/{id}/file")
+
     val getMyActivity = Endpoint("get_my_activity", "GET", "/api/v1/me/activity", setOf("year", "tz_offset_minutes"))
     val createPastReadReview = Endpoint("create_past_read_review", "POST", "/api/v1/works/{id}/journal-review")
     val putReadingGoal = Endpoint("put_reading_goal", "PUT", "/api/v1/me/reading-goals/{year}")
     val exportMyJournal = Endpoint("export_my_journal", "GET", "/api/v1/me/journal/export.md", setOf("year"))
+
+    // ---- import of a reading history (ADR 0039) ----
+    val previewImport = Endpoint("preview_import", "POST", "/api/v1/me/imports/preview", IMPORT_OPTIONS)
+    val createImport = Endpoint("create_import", "POST", "/api/v1/me/imports", IMPORT_OPTIONS)
+    val listImports = Endpoint("list_imports", "GET", "/api/v1/me/imports")
+    val undoImport = Endpoint("undo_import", "DELETE", "/api/v1/me/imports/{id}")
 
     // ---- deleting books and the trash (ADR 0030) ----
     val listTrash = Endpoint("list_trash", "GET", "/api/v1/trash")
@@ -142,6 +166,7 @@ object Endpoints {
             getItem,
             getItemByFingerprint,
             listItemChapters,
+            inStep,
             listItemFiles,
             getFileContent,
             addListening,
@@ -204,9 +229,22 @@ object Endpoints {
             getJournalSummary,
             getMyStats,
             getMyActivity,
+            listMyWords,
+            createMyWord,
+            updateMyWord,
+            deleteMyWord,
+            exportMyWords,
+            listMyFonts,
+            uploadMyFont,
+            deleteMyFont,
+            getMyFontFile,
             createPastReadReview,
             putReadingGoal,
             exportMyJournal,
+            previewImport,
+            createImport,
+            listImports,
+            undoImport,
             listTrash,
             deleteItems,
             restoreTrashEntry,
@@ -222,6 +260,13 @@ object ApiSchemas {
     val all: Map<String, SerialDescriptor> =
         mapOf(
             "AccountSettings" to AccountSettingsDto.serializer().descriptor,
+            "WordInfo" to WordDto.serializer().descriptor,
+            "WordPage" to WordPageDto.serializer().descriptor,
+            "CreateWordRequest" to CreateWordRequestDto.serializer().descriptor,
+            "UpdateWordRequest" to UpdateWordRequestDto.serializer().descriptor,
+            "FontInfo" to FontDto.serializer().descriptor,
+            "InStep" to InStepDto.serializer().descriptor,
+            "InStepTitle" to InStepTitleDto.serializer().descriptor,
             "LibraryFilter" to LibraryFilterDto.serializer().descriptor,
             "GenreCount" to GenreCountDto.serializer().descriptor,
             "LanguageCount" to LanguageCountDto.serializer().descriptor,
@@ -338,5 +383,11 @@ object ApiSchemas {
             "PastReadResponse" to PastReadResponseDto.serializer().descriptor,
             "ReadingGoal" to ReadingGoalDto.serializer().descriptor,
             "ReadingGoalRequest" to ReadingGoalRequestDto.serializer().descriptor,
+            "ImportCounts" to ImportCountsDto.serializer().descriptor,
+            "ImportLine" to ImportLineDto.serializer().descriptor,
+            "ImportPreview" to ImportPreviewDto.serializer().descriptor,
+            "ImportResult" to ImportResultDto.serializer().descriptor,
+            "ImportInfo" to ImportInfoDto.serializer().descriptor,
+            "ImportUndone" to ImportUndoneDto.serializer().descriptor,
         )
 }

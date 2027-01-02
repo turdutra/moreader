@@ -236,13 +236,14 @@ export function preloadPages(
 ): number[] {
 	const here = spreads[current];
 	if (!here) return [];
-	const first = here[0];
-	const last = here[here.length - 1];
-	const pageCount = spreads.length === 0 ? 0 : spreads[spreads.length - 1].slice(-1)[0] + 1;
-	const out: number[] = [];
-	for (let p = last + 1; p <= last + ahead && p < pageCount; p += 1) out.push(p);
-	for (let p = first - 1; p >= first - behind && p >= 0; p -= 1) out.push(p);
-	return out;
+	// The pages there are to turn through: not all numbers, when some are hidden.
+	const order = [...new Set(spreads.flat())];
+	const first = order.indexOf(here[0]);
+	const last = order.indexOf(here[here.length - 1]);
+	return [
+		...order.slice(last + 1, last + 1 + ahead),
+		...order.slice(Math.max(0, first - behind), first).reverse()
+	];
 }
 
 /**
@@ -334,6 +335,8 @@ export interface ComicSettings {
 	/** Less blue, for the evening: 0 to 100. */
 	warmth: number;
 	grey: boolean;
+	/** The pages that were hidden are shown again, marked (ADR 0039 slice 13). */
+	showHidden: boolean;
 }
 
 export const BRIGHTNESS_MIN = 25;
@@ -348,7 +351,8 @@ export const DEFAULT_COMIC_SETTINGS: ComicSettings = {
 	splitWide: false,
 	brightness: 100,
 	warmth: 0,
-	grey: false
+	grey: false,
+	showHidden: false
 };
 
 const STORAGE_KEY = 'moreader.comic.settings';
@@ -375,7 +379,8 @@ export function normalizeComicSettings(raw: unknown): ComicSettings {
 		splitWide: typeof o.splitWide === 'boolean' ? o.splitWide : d.splitWide,
 		brightness: percentBetween(o.brightness, BRIGHTNESS_MIN, BRIGHTNESS_MAX, d.brightness),
 		warmth: percentBetween(o.warmth, 0, 100, d.warmth),
-		grey: typeof o.grey === 'boolean' ? o.grey : d.grey
+		grey: typeof o.grey === 'boolean' ? o.grey : d.grey,
+		showHidden: typeof o.showHidden === 'boolean' ? o.showHidden : d.showHidden
 	};
 }
 

@@ -841,6 +841,40 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/items/{id}/pages/{index}/hide': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Hide a page, in every comic of the series that has the same picture. */
+		post: operations['hide_item_page'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/items/{id}/pages/{index}/show': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Show a hidden page again, in every comic of the series that has the same picture. */
+		post: operations['show_item_page'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/items/{id}/progress': {
 		parameters: {
 			query?: never;
@@ -1278,6 +1312,58 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/me/imports': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Your imports, newest first. */
+		get: operations['list_imports'];
+		put?: never;
+		/** Import a file. Nothing that is there is overwritten, and the same file again adds nothing. */
+		post: operations['create_import'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/imports/preview': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** What importing a file would do. The body is the CSV file; nothing is stored. */
+		post: operations['preview_import'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/me/imports/{id}': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Take an import back, for 30 days. What was changed since stays. */
+		delete: operations['undo_import'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/me/journal': {
 		parameters: {
 			query?: never;
@@ -1652,6 +1738,23 @@ export interface paths {
 		 *     order of the book.
 		 */
 		get: operations['list_series_clippings'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/series/{id}/repeated-pages': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The suggestions and decisions of a series. */
+		get: operations['get_repeated_pages'];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -2114,6 +2217,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/works/{id}/in-step': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user
+		 *     used last, else the first one that can be matched.
+		 */
+		get: operations['in_step'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/works/{id}/journal-review': {
 		parameters: {
 			query?: never;
@@ -2546,6 +2669,13 @@ export interface components {
 			 *     every time, not only changes. Books only in these are left out of lists.
 			 */
 			hidden_libraries: number[];
+			/**
+			 * Format: int64
+			 * @description Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps
+			 *     page lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them
+			 *     again when this is another number. Absent from older servers.
+			 */
+			hidden_pages_revision?: number;
 			hidden_works: components['schemas']['HiddenChange'][];
 			reads: components['schemas']['ReadChange'][];
 			restored?: components['schemas']['RestoredInfo'] | null;
@@ -3451,6 +3581,16 @@ export interface components {
 			 */
 			fonts?: boolean;
 			/**
+			 * @description `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
+			 *     Always sent; optional here because older servers do not have it.
+			 */
+			import?: boolean;
+			/**
+			 * @description `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
+			 *     older servers do not have it (absent means false).
+			 */
+			in_step?: boolean;
+			/**
 			 * @description `GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one
 			 *     list (ADR 0034). Always sent; optional here because older servers do not have it (absent
 			 *     means false).
@@ -3613,6 +3753,152 @@ export interface components {
 			 * @description How many match in all.
 			 */
 			total: number;
+		};
+		ImportCounts: {
+			/** Format: int64 */
+			age_limit: number;
+			/** Format: int64 */
+			already_there: number;
+			/**
+			 * Format: int64
+			 * @description Books that get something.
+			 */
+			books: number;
+			/**
+			 * Format: int64
+			 * @description Lines matched with a book of the library that gets something.
+			 */
+			library: number;
+			/** Format: int64 */
+			lines: number;
+			/**
+			 * Format: int64
+			 * @description Lines for books that are not in the library.
+			 */
+			new: number;
+			/** Format: int64 */
+			nothing: number;
+			/** Format: int64 */
+			reads: number;
+			/** Format: int64 */
+			reviews: number;
+			/**
+			 * Format: int64
+			 * @description Books put on shelves (once per shelf).
+			 */
+			shelved: number;
+			/**
+			 * Format: int64
+			 * @description Books with shelves that are not in the library, so are put on none.
+			 */
+			shelves_left_out: number;
+			/** Format: int64 */
+			unreadable: number;
+		};
+		ImportInfo: {
+			/** Format: int64 */
+			books: number;
+			/**
+			 * Format: int64
+			 * @description Unix seconds.
+			 */
+			created_at: number;
+			/** Format: int64 */
+			id: number;
+			/** Format: int64 */
+			reads: number;
+			/** Format: int64 */
+			reviews: number;
+			/** Format: int64 */
+			shelved: number;
+			source: components['schemas']['ImportSource'];
+			/**
+			 * Format: int64
+			 * @description Can be taken back until then; null once it cannot be.
+			 */
+			undo_until?: number | null;
+			/**
+			 * Format: int64
+			 * @description Unix seconds; null while it stands.
+			 */
+			undone_at?: number | null;
+		};
+		ImportLine: {
+			author?: string | null;
+			/**
+			 * Format: int64
+			 * @description The line of the file it starts on.
+			 */
+			line: number;
+			problem?: components['schemas']['ImportProblem'] | null;
+			state: components['schemas']['ImportState'];
+			title: string;
+			/**
+			 * Format: int64
+			 * @description The book of the library it was matched with.
+			 */
+			work_id?: number | null;
+			work_title?: string | null;
+		};
+		ImportPreview: {
+			counts: components['schemas']['ImportCounts'];
+			lines: components['schemas']['ImportLine'][];
+			/** @description The folders that books would be put in. */
+			shelves: string[];
+			source: components['schemas']['ImportSource'];
+		};
+		/** @enum {string} */
+		ImportProblem: 'no_title' | 'not_text' | 'broken';
+		ImportResult: {
+			counts: components['schemas']['ImportCounts'];
+			/**
+			 * Format: int64
+			 * @description To take it back with; null when there was nothing to add.
+			 */
+			id?: number | null;
+			source: components['schemas']['ImportSource'];
+		};
+		/** @enum {string} */
+		ImportSource: 'goodreads' | 'storygraph';
+		/** @enum {string} */
+		ImportState: 'library' | 'new' | 'already_there' | 'nothing' | 'age_limit' | 'unreadable';
+		ImportUndone: {
+			/** Format: int64 */
+			reads: number;
+			/** Format: int64 */
+			reviews: number;
+			/** Format: int64 */
+			shelved: number;
+		};
+		/** @description An ebook and its audiobook in step. */
+		InStep: {
+			/**
+			 * @description `[seconds on the whole audiobook, index into chapters, progression in that file]`, in
+			 *     order. Between two anchors a place is estimated in proportion; before the first and after
+			 *     the last the two formats are not in step.
+			 */
+			anchors: number[][];
+			/** Format: int64 */
+			audio_item_id: number;
+			/** @description The `href` of every file of the EPUB's spine. */
+			chapters: string[];
+			/** Format: int64 */
+			ebook_item_id: number;
+			/**
+			 * Format: int64
+			 * @description 1: an anchor for each chapter. 2: for each sentence.
+			 */
+			level: number;
+			/** Format: int64 */
+			made_at: number;
+			/** @description The words of the places. */
+			titles: components['schemas']['InStepTitle'][];
+		};
+		/** @description The words of a place, from a moment on. */
+		InStepTitle: {
+			/** Format: double */
+			seconds: number;
+			title: string;
 		};
 		/** @description The code can be used. */
 		InviteCheckResponse: {
@@ -4129,10 +4415,30 @@ export interface components {
 		MyLibraries: {
 			hidden_library_ids: number[];
 		};
+		/** @description What hiding or showing a page concerns. */
+		PageChange: {
+			/**
+			 * Format: int32
+			 * @description How many comics of the series (or of the book, without one) have the picture.
+			 */
+			comics: number;
+			/**
+			 * @description False: the page is not among the first or last five, where pictures are counted, so there
+			 *     may be more.
+			 */
+			exact: boolean;
+			/** @description The archive has no checksum for the page: only this page of this file is meant. */
+			page_only: boolean;
+		};
 		/** @description One page of a comic. */
 		PageInfo: {
 			/** Format: int32 */
 			height?: number | null;
+			/**
+			 * @description The readers skip this page: a person hid it (ADR 0039 slice 13). It keeps its number and
+			 *     can still be fetched. Absent (also from older servers): false.
+			 */
+			hidden?: boolean;
 			/**
 			 * Format: int32
 			 * @description The number to put in the page URL (0 is the first page).
@@ -4146,10 +4452,24 @@ export interface components {
 			 */
 			width?: number | null;
 		};
+		/** @description A page to show for a group, and what `.../hide` and `.../show` take. */
+		PageRef: {
+			/** Format: int32 */
+			index: number;
+			/** Format: int64 */
+			item_id: number;
+		};
 		/** @description The pages of a comic in reading order. */
 		PagesResponse: {
 			/** Format: int32 */
 			count: number;
+			/**
+			 * Format: int64
+			 * @description `hidden_pages_revision` of `GET /api/v1/me/changes` when this list was made: a client that
+			 *     keeps the list asks again when that number is another. Absent from older servers, which
+			 *     cannot hide pages.
+			 */
+			hidden_revision?: number;
 			pages: components['schemas']['PageInfo'][];
 		};
 		/** @description A review of a book read before the Journal, with when it was read. */
@@ -4449,6 +4769,43 @@ export interface components {
 			password: string;
 			/** @description Letters, digits and `. _ - @ +`, 1 to 64 characters. Unique, ignoring case. */
 			username: string;
+		};
+		/** @description A picture that is in several comics of a series, or that was hidden in it. */
+		RepeatedGroup: {
+			/**
+			 * Format: int32
+			 * @description How many comics have it among their first or last five pages (a hidden one: at least 1).
+			 */
+			count: number;
+			/**
+			 * Format: int32
+			 * @description CRC-32 and size of the picture; null for a single page without a checksum.
+			 */
+			crc?: number | null;
+			hidden: boolean;
+			/** @description Those comics, one page each, in reading order. */
+			pages: components['schemas']['RepeatedPage'][];
+			sample: components['schemas']['PageRef'];
+			/** Format: int64 */
+			size?: number | null;
+		};
+		/** @description One page of a group. */
+		RepeatedPage: {
+			/**
+			 * Format: int32
+			 * @description As in `GET /api/v1/items/{id}/pages`.
+			 */
+			index: number;
+			/** Format: int64 */
+			item_id: number;
+			/** @description The title of the book. */
+			label: string;
+			/** Format: int64 */
+			work_id: number;
+		};
+		RepeatedPages: {
+			/** @description Hidden ones first, then by `count`. */
+			groups: components['schemas']['RepeatedGroup'][];
 		};
 		/** @description What `POST /api/v1/users/{id}/password` takes. */
 		ResetPasswordRequest: {
@@ -8806,6 +9163,120 @@ export interface operations {
 			};
 		};
 	};
+	hide_item_page: {
+		parameters: {
+			query?: {
+				/** @description Only say what it would concern. Default false. */
+				dry_run?: boolean;
+			};
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+				/** @description Page number, 0 is the first */
+				index: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PageChange'];
+				};
+			};
+			/** @description The first page is the cover and is never hidden (`cover_page`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item or page, not a comic, or you may not identify books */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	show_item_page: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Item id of a comic */
+				id: number;
+				/** @description Page number, 0 is the first */
+				index: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['PageChange'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such item or page, not a comic, or you may not identify books */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_progress: {
 		parameters: {
 			query?: never;
@@ -10257,6 +10728,261 @@ export interface operations {
 			};
 		};
 	};
+	list_imports: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportInfo'][];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	create_import: {
+		parameters: {
+			query?: {
+				/** @description Stars and review texts. */
+				reviews?: boolean;
+				/** @description Shelves (tags), as folders of the books that are in the library. */
+				shelves?: boolean;
+				/** @description The want-to-read list. */
+				to_read?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines */
+		requestBody: {
+			content: {
+				'text/csv': string;
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportResult'];
+				};
+			};
+			/** @description Not such an export (`unknown_format`) or too many lines (`too_many_lines`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Another import of yours is running (`import_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Bigger than 10 MB (`import_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too often (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	preview_import: {
+		parameters: {
+			query?: {
+				/** @description Stars and review texts. */
+				reviews?: boolean;
+				/** @description Shelves (tags), as folders of the books that are in the library. */
+				shelves?: boolean;
+				/** @description The want-to-read list. */
+				to_read?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines */
+		requestBody: {
+			content: {
+				'text/csv': string;
+			};
+		};
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportPreview'];
+				};
+			};
+			/** @description Not such an export (`unknown_format`) or too many lines (`too_many_lines`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Another import of yours is running (`import_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Bigger than 10 MB (`import_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Too often (`rate_limited`); see `Retry-After` */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	undo_import: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ImportUndone'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description CSRF header missing (`csrf`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such import of yours, or taken back already */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description Older than 30 days (`too_late`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
 	get_my_journal: {
 		parameters: {
 			query?: {
@@ -11568,6 +12294,46 @@ export interface operations {
 				};
 			};
 			/** @description No such series */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	get_repeated_pages: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Series id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['RepeatedPages'];
+				};
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such series, or you may not identify books */
 			404: {
 				headers: {
 					[name: string]: unknown;
@@ -13266,6 +14032,64 @@ export interface operations {
 			};
 			/** @description Not a JPEG, PNG, WebP or GIF image (`unsupported_image`) */
 			415: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+		};
+	};
+	in_step: {
+		parameters: {
+			query?: {
+				/** @description The ebook or audiobook being opened: only pairs with it are looked at. */
+				item?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Work id */
+				id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The map */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['InStep'];
+				};
+			};
+			/** @description No map: the book has only one of the two formats, or they cannot be matched */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Unchanged (`If-None-Match`) */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Not signed in */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['ErrorBody'];
+				};
+			};
+			/** @description No such work or item */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

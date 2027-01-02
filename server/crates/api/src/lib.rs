@@ -29,6 +29,8 @@ mod files;
 mod fonts;
 mod genres;
 mod hidden;
+mod imports;
+mod in_step;
 mod invites;
 mod item;
 mod journal;
@@ -45,6 +47,7 @@ mod pages;
 mod password;
 mod places;
 mod progress;
+mod repeated;
 mod resize;
 mod reviews;
 mod scan;
@@ -133,6 +136,9 @@ pub use progress::{
     ChapterInfo, ContinueEntry, ListeningInfo, ListeningRequest, ProgressConflict, ProgressInfo,
     ProgressSync, PutProgressRequest,
 };
+pub use repeated::{
+    PageChange, PageRef, RepeatedGroup, RepeatedPage, RepeatedPages, fill_page_marks,
+};
 pub use reviews::{
     CreateReadRequest, DatePrecision, ReadFormat, ReadInfo, ReadStatus, ReviewInfo, ReviewRequest,
     UpdateReadRequest,
@@ -215,6 +221,14 @@ pub struct Features {
     /// older servers do not have it.
     #[schema(required = false)]
     pub fonts: bool,
+    /// `/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).
+    /// Always sent; optional here because older servers do not have it.
+    #[schema(required = false)]
+    pub import: bool,
+    /// `GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because
+    /// older servers do not have it (absent means false).
+    #[schema(required = false)]
+    pub in_step: bool,
 }
 
 #[utoipa::path(get, path = "/healthz", responses((status = 200, body = Health)))]
@@ -240,6 +254,8 @@ async fn info(State(state): State<AppState>) -> Result<Json<ServerInfo>, ApiErro
             shelves: true,
             words: true,
             fonts: true,
+            import: true,
+            in_step: true,
         },
         age_ratings: db::access::AGE_SCALE
             .iter()
@@ -317,6 +333,7 @@ impl Modify for SecurityAddon {
         works::validate_filter,
         genres::list,
         genres::facets,
+        in_step::get,
         similar::similar,
         similar::similar_to_series,
         similar::recommendations,
@@ -360,6 +377,10 @@ impl Modify for SecurityAddon {
         journal::get_goal,
         journal::put_goal,
         journal::export,
+        imports::preview,
+        imports::create,
+        imports::list,
+        imports::undo,
         dictionaries::list,
         dictionaries::file,
         dictionaries::lookup,
@@ -420,6 +441,9 @@ impl Modify for SecurityAddon {
         item::deleted,
         pages::list,
         pages::page,
+        repeated::list,
+        repeated::hide,
+        repeated::show,
         works::ids,
         series::list,
         series::ids,
@@ -476,6 +500,9 @@ impl Modify for SecurityAddon {
         PastReadRequest, PastReadResponse, ReadingGoal, ReadingGoalRequest,
         GenreCount, GenreList, FormatCount, LanguageCount, Facets, LibraryFilter, FilterStatus,
         WordInfo, WordPage, CreateWordRequest, UpdateWordRequest, FontInfo, fonts::FontUpload,
+        imports::ImportSource, imports::ImportState, imports::ImportProblem, imports::ImportLine,
+        imports::ImportCounts, imports::ImportPreview, imports::ImportResult, imports::ImportInfo,
+        imports::ImportUndone,
         me::GenreBooks, journal::ClippingPreview, journal::ClippedBook, clippings::ClippingOrder
     )),
     modifiers(&SecurityAddon),
@@ -620,6 +647,7 @@ pub fn routes() -> Router<AppState> {
                 .patch(clippings::update)
                 .delete(clippings::delete),
         )
+        .route("/api/v1/works/{id}/in-step", get(in_step::get))
         .route("/api/v1/works/{id}/similar", get(similar::similar))
         .route(
             "/api/v1/series/{id}/similar",
@@ -630,6 +658,12 @@ pub fn routes() -> Router<AppState> {
             get(similar::cover),
         )
         .route("/api/v1/me/recommendations", get(similar::recommendations))
+        .route("/api/v1/me/imports/preview", post(imports::preview))
+        .route(
+            "/api/v1/me/imports",
+            get(imports::list).post(imports::create),
+        )
+        .route("/api/v1/me/imports/{id}", delete(imports::undo))
         .route("/api/v1/me/journal", get(journal::timeline))
         .route("/api/v1/me/journal/summary", get(journal::summary))
         .route("/api/v1/me/journal/export.md", get(journal::export))
@@ -752,6 +786,15 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/{id}/chapters", get(progress::chapters))
         .route("/api/v1/items/{id}/pages", get(pages::list))
         .route("/api/v1/items/{id}/pages/{index}", get(pages::page))
+        .route(
+            "/api/v1/items/{id}/pages/{index}/hide",
+            post(repeated::hide),
+        )
+        .route(
+            "/api/v1/items/{id}/pages/{index}/show",
+            post(repeated::show),
+        )
+        .route("/api/v1/series/{id}/repeated-pages", get(repeated::list))
         .route("/api/v1/series", get(series::list))
         .route("/api/v1/series/ids", get(series::ids))
         .route("/api/v1/series/works", post(series::works))

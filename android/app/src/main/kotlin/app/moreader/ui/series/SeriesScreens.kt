@@ -92,6 +92,7 @@ object SeriesTags {
     const val VOLUMES = "series-volumes"
     const val MENU = "series-menu"
     const val IDENTIFY = "series-identify"
+    const val REPEATED = "series-repeated-pages"
 
     fun card(id: Long) = "series-$id"
 
@@ -287,6 +288,8 @@ fun SeriesDetailScreen(
     onDownloadAll: (() -> Unit)? = null,
     /** "Identify…" for a comic series, through this volume. */
     onIdentify: ((workId: Long) -> Unit)? = null,
+    /** "Repeated pages…" (ADR 0039 slice 13), for the same users. */
+    onRepeatedPages: (() -> Unit)? = null,
     /** A tap on a genre: the Library with only that one. */
     onGenre: ((slug: String) -> Unit)? = null,
     /** "Similar books" (ADR 0027), after the volumes; nothing is shown without any. */
@@ -311,7 +314,7 @@ fun SeriesDetailScreen(
                         }
                     }
                     val identify = state.identifyWorkId
-                    if (onIdentify != null && identify != null) SeriesMenu { onIdentify(identify) }
+                    if (onIdentify != null && identify != null) SeriesMenu(onRepeatedPages) { onIdentify(identify) }
                 },
             )
         },
@@ -343,7 +346,10 @@ fun SeriesDetailScreen(
 
 /** The series page's menu (ADR 0029); "Identify" needs the server. */
 @Composable
-private fun SeriesMenu(onIdentify: () -> Unit) {
+private fun SeriesMenu(
+    onRepeatedPages: (() -> Unit)?,
+    onIdentify: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val offline = LocalOffline.current
     Box {
@@ -365,6 +371,17 @@ private fun SeriesMenu(onIdentify: () -> Unit) {
                 },
                 modifier = Modifier.testTag(SeriesTags.IDENTIFY),
             )
+            if (onRepeatedPages != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.repeated_pages_menu)) },
+                    enabled = !offline,
+                    onClick = {
+                        open = false
+                        onRepeatedPages()
+                    },
+                    modifier = Modifier.testTag(SeriesTags.REPEATED),
+                )
+            }
         }
     }
 }

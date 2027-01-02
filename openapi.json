@@ -4530,6 +4530,187 @@
         ]
       }
     },
+    "/api/v1/items/{id}/pages/{index}/hide": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Hide a page, in every comic of the series that has the same picture.",
+        "operationId": "hide_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Only say what it would concern. Default false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The first page is the cover and is never hidden (`cover_page`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page, not a comic, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/items/{id}/pages/{index}/show": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Show a hidden page again, in every comic of the series that has the same picture.",
+        "operationId": "show_item_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Item id of a comic",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "description": "Page number, 0 is the first",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChange"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item or page, not a comic, or you may not identify books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/items/{id}/progress": {
       "get": {
         "tags": [
@@ -6671,6 +6852,380 @@
         ]
       }
     },
+    "/api/v1/me/imports": {
+      "get": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Your imports, newest first.",
+        "operationId": "list_imports",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportInfo"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Import a file. Nothing that is there is overwritten, and the same file again adds nothing.",
+        "operationId": "create_import",
+        "parameters": [
+          {
+            "name": "reviews",
+            "in": "query",
+            "description": "Stars and review texts.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "shelves",
+            "in": "query",
+            "description": "Shelves (tags), as folders of the books that are in the library.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "to_read",
+            "in": "query",
+            "description": "The want-to-read list.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines",
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not such an export (`unknown_format`) or too many lines (`too_many_lines`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another import of yours is running (`import_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Bigger than 10 MB (`import_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too often (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/imports/preview": {
+      "post": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "What importing a file would do. The body is the CSV file; nothing is stored.",
+        "operationId": "preview_import",
+        "parameters": [
+          {
+            "name": "reviews",
+            "in": "query",
+            "description": "Stars and review texts.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "shelves",
+            "in": "query",
+            "description": "Shelves (tags), as folders of the books that are in the library.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "to_read",
+            "in": "query",
+            "description": "The want-to-read list.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The export of Goodreads or StoryGraph, at most 10 MB and 20,000 lines",
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not such an export (`unknown_format`) or too many lines (`too_many_lines`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another import of yours is running (`import_running`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Bigger than 10 MB (`import_too_large`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too often (`rate_limited`); see `Retry-After`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/imports/{id}": {
+      "delete": {
+        "tags": [
+          "reviews"
+        ],
+        "summary": "Take an import back, for 30 days. What was changed since stays.",
+        "operationId": "undo_import",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportUndone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "CSRF header missing (`csrf`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such import of yours, or taken back already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Older than 30 days (`too_late`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/journal": {
       "get": {
         "tags": [
@@ -8693,6 +9248,66 @@
           },
           "404": {
             "description": "No such series",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/v1/series/{id}/repeated-pages": {
+      "get": {
+        "tags": [
+          "works"
+        ],
+        "summary": "The suggestions and decisions of a series.",
+        "operationId": "get_repeated_pages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Series id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepeatedPages"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such series, or you may not identify books",
             "content": {
               "application/json": {
                 "schema": {
@@ -11122,6 +11737,83 @@
         ]
       }
     },
+    "/api/v1/works/{id}/in-step": {
+      "get": {
+        "tags": [
+          "progress"
+        ],
+        "summary": "Where the ebook and the audiobook of a book are the same. Of several copies: the pair the user\nused last, else the first one that can be matched.",
+        "operationId": "in_step",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Work id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "description": "The ebook or audiobook being opened: only pairs with it are looked at.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InStep"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No map: the book has only one of the two formats, or they cannot be matched"
+          },
+          "304": {
+            "description": "Unchanged (`If-None-Match`)"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such work or item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/works/{id}/journal-review": {
       "post": {
         "tags": [
@@ -12618,6 +13310,11 @@
               "format": "int64"
             },
             "description": "The libraries you chose not to see (`GET /api/v1/me/libraries`): the whole current list\nevery time, not only changes. Books only in these are left out of lists."
+          },
+          "hidden_pages_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counts up whenever a comic page is hidden or shown (ADR 0039 slice 13). A client that keeps\npage lists (`GET /api/v1/items/{id}/pages`, whose `hidden_revision` it was) asks for them\nagain when this is another number. Absent from older servers."
           },
           "hidden_works": {
             "type": "array",
@@ -14899,6 +15596,14 @@
             "type": "boolean",
             "description": "`/api/v1/me/fonts`: fonts of one's own for the reader. Always sent; optional here because\nolder servers do not have it."
           },
+          "import": {
+            "type": "boolean",
+            "description": "`/api/v1/me/imports` exists: a reading history from Goodreads or StoryGraph (ADR 0039).\nAlways sent; optional here because older servers do not have it."
+          },
+          "in_step": {
+            "type": "boolean",
+            "description": "`GET /api/v1/works/{id}/in-step` exists (ADR 0040). Always sent; optional here because\nolder servers do not have it (absent means false)."
+          },
           "library_entries": {
             "type": "boolean",
             "description": "`GET /api/v1/library` and `GET /api/v1/library/ids` exist: the books and series in one\nlist (ADR 0034). Always sent; optional here because older servers do not have it (absent\nmeans false)."
@@ -15228,6 +15933,363 @@
             "type": "integer",
             "format": "int64",
             "description": "How many match in all."
+          }
+        }
+      },
+      "ImportCounts": {
+        "type": "object",
+        "required": [
+          "lines",
+          "library",
+          "new",
+          "already_there",
+          "unreadable",
+          "nothing",
+          "age_limit",
+          "books",
+          "reads",
+          "reviews",
+          "shelved",
+          "shelves_left_out"
+        ],
+        "properties": {
+          "age_limit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "already_there": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "books": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Books that get something."
+          },
+          "library": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lines matched with a book of the library that gets something."
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "new": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Lines for books that are not in the library."
+          },
+          "nothing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reads": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shelved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Books put on shelves (once per shelf)."
+          },
+          "shelves_left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Books with shelves that are not in the library, so are put on none."
+          },
+          "unreadable": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ImportInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "created_at",
+          "books",
+          "reads",
+          "reviews",
+          "shelved"
+        ],
+        "properties": {
+          "books": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reads": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shelved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource"
+          },
+          "undo_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Can be taken back until then; null once it cannot be."
+          },
+          "undone_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds; null while it stands."
+          }
+        }
+      },
+      "ImportLine": {
+        "type": "object",
+        "required": [
+          "line",
+          "title",
+          "state"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The line of the file it starts on.",
+            "minimum": 0
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          },
+          "title": {
+            "type": "string"
+          },
+          "work_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The book of the library it was matched with."
+          },
+          "work_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ImportPreview": {
+        "type": "object",
+        "required": [
+          "source",
+          "counts",
+          "shelves",
+          "lines"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportLine"
+            }
+          },
+          "shelves": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The folders that books would be put in."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource"
+          }
+        }
+      },
+      "ImportProblem": {
+        "type": "string",
+        "enum": [
+          "no_title",
+          "not_text",
+          "broken"
+        ]
+      },
+      "ImportResult": {
+        "type": "object",
+        "required": [
+          "source",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ImportCounts"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "To take it back with; null when there was nothing to add."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource"
+          }
+        }
+      },
+      "ImportSource": {
+        "type": "string",
+        "enum": [
+          "goodreads",
+          "storygraph"
+        ]
+      },
+      "ImportState": {
+        "type": "string",
+        "enum": [
+          "library",
+          "new",
+          "already_there",
+          "nothing",
+          "age_limit",
+          "unreadable"
+        ]
+      },
+      "ImportUndone": {
+        "type": "object",
+        "required": [
+          "reads",
+          "reviews",
+          "shelved"
+        ],
+        "properties": {
+          "reads": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviews": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shelved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "InStep": {
+        "type": "object",
+        "description": "An ebook and its audiobook in step.",
+        "required": [
+          "level",
+          "ebook_item_id",
+          "audio_item_id",
+          "anchors",
+          "chapters",
+          "titles",
+          "made_at"
+        ],
+        "properties": {
+          "anchors": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "`[seconds on the whole audiobook, index into chapters, progression in that file]`, in\norder. Between two anchors a place is estimated in proportion; before the first and after\nthe last the two formats are not in step."
+          },
+          "audio_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `href` of every file of the EPUB's spine."
+          },
+          "ebook_item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1: an anchor for each chapter. 2: for each sentence."
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InStepTitle"
+            },
+            "description": "The words of the places."
+          }
+        }
+      },
+      "InStepTitle": {
+        "type": "object",
+        "description": "The words of a place, from a moment on.",
+        "required": [
+          "seconds",
+          "title"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -16347,6 +17409,31 @@
           }
         }
       },
+      "PageChange": {
+        "type": "object",
+        "description": "What hiding or showing a page concerns.",
+        "required": [
+          "comics",
+          "exact",
+          "page_only"
+        ],
+        "properties": {
+          "comics": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comics of the series (or of the book, without one) have the picture.",
+            "minimum": 0
+          },
+          "exact": {
+            "type": "boolean",
+            "description": "False: the page is not among the first or last five, where pictures are counted, so there\nmay be more."
+          },
+          "page_only": {
+            "type": "boolean",
+            "description": "The archive has no checksum for the page: only this page of this file is meant."
+          }
+        }
+      },
       "PageInfo": {
         "type": "object",
         "description": "One page of a comic.",
@@ -16362,6 +17449,10 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "The readers skip this page: a person hid it (ADR 0039 slice 13). It keeps its number and\ncan still be fetched. Absent (also from older servers): false."
           },
           "index": {
             "type": "integer",
@@ -16384,6 +17475,25 @@
           }
         }
       },
+      "PageRef": {
+        "type": "object",
+        "description": "A page to show for a group, and what `.../hide` and `.../show` take.",
+        "required": [
+          "item_id",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PagesResponse": {
         "type": "object",
         "description": "The pages of a comic in reading order.",
@@ -16396,6 +17506,11 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "hidden_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`hidden_pages_revision` of `GET /api/v1/me/changes` when this list was made: a client that\nkeeps the list asks again when that number is another. Absent from older servers, which\ncannot hide pages."
           },
           "pages": {
             "type": "array",
@@ -17057,6 +18172,99 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepeatedGroup": {
+        "type": "object",
+        "description": "A picture that is in several comics of a series, or that was hidden in it.",
+        "required": [
+          "hidden",
+          "count",
+          "pages",
+          "sample"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many comics have it among their first or last five pages (a hidden one: at least 1).",
+            "minimum": 0
+          },
+          "crc": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "CRC-32 and size of the picture; null for a single page without a checksum.",
+            "minimum": 0
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepeatedPage"
+            },
+            "description": "Those comics, one page each, in reading order."
+          },
+          "sample": {
+            "$ref": "#/components/schemas/PageRef"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "RepeatedPage": {
+        "type": "object",
+        "description": "One page of a group.",
+        "required": [
+          "item_id",
+          "work_id",
+          "index",
+          "label"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "As in `GET /api/v1/items/{id}/pages`.",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string",
+            "description": "The title of the book."
+          },
+          "work_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RepeatedPages": {
+        "type": "object",
+        "required": [
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepeatedGroup"
+            },
+            "description": "Hidden ones first, then by `count`."
+          }
+        }
       },
       "ResetPasswordRequest": {
         "type": "object",

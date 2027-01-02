@@ -14,6 +14,7 @@ import app.moreader.comic.KnownComics
 import app.moreader.comic.LocalPageSource
 import app.moreader.data.api.ApiException
 import app.moreader.data.api.MoreaderApi
+import app.moreader.data.api.PageChangeDto
 import app.moreader.data.api.ProgressInfoDto
 import app.moreader.data.api.WorkDetailDto
 import app.moreader.data.download.DownloadManifest
@@ -32,6 +33,9 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.ComicWindow
 import app.moreader.feature.comic.PageSource
+import app.moreader.feature.comic.ordinalIn
+import app.moreader.feature.comic.storedPage
+import app.moreader.feature.comic.unhiddenPages
 import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.marks.mark
 import app.moreader.marks.timed
@@ -79,6 +83,22 @@ data class ComicReady(
     /** Grows when the reader is told to jump: it is rebuilt at [startPage]. */
     val jumps: Int = 0,
 )
+
+/** Hiding a page (ADR 0039 slice 13): the question, what was done (to take it back), or why not. */
+sealed interface Hiding {
+    data class Ask(
+        val page: Int,
+        val change: PageChangeDto,
+    ) : Hiding
+
+    data class Done(
+        val page: Int,
+    ) : Hiding
+
+    data class Failed(
+        val error: LoadError,
+    ) : Hiding
+}
 
 /** A later place another device saved, offered while reading. */
 data class NewerPage(
@@ -133,13 +153,110 @@ class ComicViewModel(
     private val prefsStore: ReaderPrefsStore? = null,
     /** Makes the volume that follows ready near the end of this one; null: it is not. */
     private val nextVolume: NextVolumeAhead? = null,
+    /** "Just look" (ADR 0039): nothing is kept, until [keepPlace]. */
+    look: Boolean = false,
 ) : ViewModel() {
+    private val _looking = MutableStateFlow(look)
+    val looking: StateFlow<Boolean> = _looking
+
+    /** "Keep this place": a normal reading from the page that is shown. */
+    fun keepPlace() {
+        if (!_looking.value) return
+        _looking.value = false
+        moved = true
+        saveScope.launch { progress?.startReading(itemId) }
+        if (shownPage > 0 && shownPages > 0) {
+            saver.offer(ProgressBodies.comic(shownPage, shownPages, clock() / 1000, fractionOf(shownPage, shownPages)))
+        }
+    }
+
     /** What the reader is shown in, for the pages of the next volume. */
     var window: ComicWindow? = null
 
     private var pageCount = 0
 
-    /** The first and last page on screen and the page count. */
+    /** Which pages are hidden, by number (ADR 0039 slice 13); empty until the list is there. */
+    private var hidden: List<Boolean> = emptyList()
+
+    /** The pages there are to turn through. */
+    private fun unhidden(): List<Int> = unhiddenPages(hidden)
+
+    private val _mayHide = MutableStateFlow(false)
+
+    /** Whether this user may hide pages of this comic (ADR 0022). */
+    val mayHide: StateFlow<Boolean> = _mayHide
+
+    private val _hiding = MutableStateFlow<Hiding?>(null)
+
+    /** What is asked or said about hiding a page; null: nothing. */
+    val hiding: StateFlow<Hiding?> = _hiding
+
+    fun onPages(pages: List<Boolean>) {
+        hidden = pages
+    }
+
+    /** "Hide this page": first how many comics have it. */
+    fun askToHide(index: Int) {
+        viewModelScope.launch {
+            _hiding.value =
+                try {
+                    Hiding.Ask(index, api.hidePage(itemId, index, dryRun = true))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Hiding.Failed(e.toLoadError())
+                }
+        }
+    }
+
+    /** Hides or shows page [index]; the reader is then built again with the new list. */
+    fun setHidden(
+        index: Int,
+        hide: Boolean,
+    ) {
+        _hiding.value = null
+        viewModelScope.launch {
+            try {
+                if (hide) api.hidePage(itemId, index) else api.showPage(itemId, index)
+                reloadPages()
+                _hiding.value = if (hide) Hiding.Done(index) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _hiding.value = Hiding.Failed(e.toLoadError())
+            }
+        }
+    }
+
+    fun dismissHiding() {
+        _hiding.value = null
+    }
+
+    private suspend fun reloadPages() {
+        val source =
+            if ((_state.value as? ComicLoadState.Ready)?.comic?.source is LocalPageSource) {
+                val dir = downloads?.directory(itemId) ?: return
+                val manifest = downloads.refreshPages(itemId) ?: return
+                LocalPageSource(dir, manifest.pages)
+            } else {
+                ApiPageSource(api, itemId).also { it.list() }
+            }
+        _state.update {
+            if (it is ComicLoadState.Ready) {
+                ComicLoadState.Ready(it.comic.copy(source = source, startPage = shownPage, jumps = it.comic.jumps + 1))
+            } else {
+                it
+            }
+        }
+    }
+
+    /** How far [page] (1-based) of [pages] is, among the pages that are not hidden. */
+    private fun fractionOf(
+        page: Int,
+        pages: Int,
+    ): Double = if (hidden.size == pages) storedPage(hidden, page - 1).fraction else page.toDouble() / pages
+
+    /** The first and last page on screen and the page count, all among the pages that are not hidden. */
     private val screen = MutableStateFlow<Triple<Int, Int, Int>?>(null)
 
     val showTimeLeft: StateFlow<Boolean> =
@@ -165,16 +282,27 @@ class ComicViewModel(
         count: Int,
     ) {
         val before = screen.value
-        screen.value = Triple(first, last, count)
-        val timer = reading ?: return
         val spot = visiting
-        if (spot != null && spot in first..last) {
+        val onSpot = spot != null && spot in first..last
+        var from = first
+        var to = last
+        var of = count
+        if (hidden.size == count) {
+            val kept = unhidden()
+            from = ordinalIn(kept, first - 1)
+            to = ordinalIn(kept, last - 1)
+            of = kept.size
+        }
+        screen.value = Triple(from, to, of)
+        val timer = reading ?: return
+        if (_looking.value) return
+        if (onSpot) {
             timer.leave()
             return
         }
         // The page next to the one before was turned to; anywhere else was jumped to.
-        val turned = before != null && (first == before.second + 1 || last == before.first - 1)
-        timer.page(viewModelScope, TrackedPage("$first-$last", pages = last - first + 1), turned)
+        val turned = before != null && (from == before.second + 1 || to == before.first - 1)
+        timer.page(viewModelScope, TrackedPage("$first-$last", pages = to - from + 1), turned)
     }
 
     fun readingHidden() {
@@ -182,7 +310,7 @@ class ComicViewModel(
     }
 
     fun readingShown() {
-        reading?.show(viewModelScope)
+        if (!_looking.value) reading?.show(viewModelScope)
     }
 
     override fun onCleared() {
@@ -192,6 +320,9 @@ class ComicViewModel(
     /** The page of the clipping while visiting, else null. */
     private var visiting: Int? = null
     private var visited = false
+
+    /** The page (1-based) of the clipping that is being looked at, else null. */
+    val visitedPage: Int? get() = visiting
 
     /** It turned out to be in another book than this phone knew, and was opened again: once, or it could go round in circles. */
     private var reopened = false
@@ -278,7 +409,8 @@ class ComicViewModel(
                 nearTheEnd(comic.startPage)
                 moved = false
                 _state.value = ComicLoadState.Ready(comic)
-                opened?.let { refreshLocal(it.row) }
+                // Looking keeps nothing, so nothing is asked about another device's place.
+                if (!_looking.value) opened?.let { refreshLocal(it.row) }
                 seriesToAsk?.let { (seriesId, workId) ->
                     asks.launch {
                         afterThePage()
@@ -310,6 +442,9 @@ class ComicViewModel(
         return saveScope.launch { store.toggle(itemId, page, pages) }
     }
 
+    /** Reading begins from the stored row; not while only looking. */
+    private suspend fun begin(): ProgressInfoDto? = if (_looking.value) progress?.local(itemId) else progress?.startReading(itemId)
+
     private suspend fun savedPosition(): ProgressInfoDto? =
         runCatching { if (progress == null) api.progress(itemId) else progress.get(itemId) }
             .onFailure { if (it is CancellationException) throw it }
@@ -333,7 +468,8 @@ class ComicViewModel(
         spot: Int?,
     ): ComicReady {
         val work = prepared.work
-        val row = progress?.startReading(itemId)
+        _mayHide.value = work.canIdentify
+        val row = begin()
         if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
         val seriesDetail = work.series?.let { series.cachedDetail(it.id) }
         val key = ComicSettingsStore.key(work.series?.id, work.id)
@@ -370,7 +506,7 @@ class ComicViewModel(
         val page = spot ?: startPage(local)
         if (page > pages) return null
         pageCount = pages
-        val row = timed({ "comic.begin" }) { progress.startReading(itemId) }
+        val row = timed({ "comic.begin" }) { begin() }
         if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
         val seriesDetail = comic.seriesId?.let { series.cachedDetail(it) }
         val key = ComicSettingsStore.key(comic.seriesId, comic.workId)
@@ -431,7 +567,8 @@ class ComicViewModel(
     private fun nearTheEnd(page: Int) {
         val ahead = nextVolume ?: return
         val size = window ?: return
-        if (pageCount <= 0 || pageCount - page > END_PAGES) return
+        val left = if (hidden.size == pageCount) unhidden().let { it.size - ordinalIn(it, page - 1) } else pageCount - page
+        if (pageCount <= 0 || left > END_PAGES) return
         asks.launch {
             afterThePage()
             val next = (_state.value as? ComicLoadState.Ready)?.comic?.next ?: return@launch
@@ -471,6 +608,7 @@ class ComicViewModel(
                     refused(e)
                     return@launch
                 }
+            _mayHide.value = work.canIdentify
             keep(work)
             if (work.id != workId && !reopened) {
                 reopened = true
@@ -531,9 +669,10 @@ class ComicViewModel(
             val source = ApiPageSource(api, itemId)
             val saved =
                 async {
-                    timed({ "comic.position" }) { savedPosition() }.also { timed({ "comic.begin" }) { progress?.startReading(itemId) } }
+                    timed({ "comic.position" }) { savedPosition() }.also { timed({ "comic.begin" }) { begin() } }
                 }
             val work = timed({ "comic.work" }) { askedWork() }
+            _mayHide.value = work.canIdentify
             viewModelScope.launch { keep(work) }
             val row = saved.await()
             if (spot != null) _returnPage.value = startPage(row).takeIf { row != null }
@@ -586,8 +725,9 @@ class ComicViewModel(
         spot: Int?,
     ): ComicReady {
         val work = manifest.work
+        _mayHide.value = work?.canIdentify == true
         // All from this device: the server is only asked afterwards (see [refreshLocal]).
-        val progress = progress?.startReading(itemId)
+        val progress = begin()
         if (spot != null) _returnPage.value = startPage(progress).takeIf { progress != null }
         val seriesDetail = work?.series?.let { series.cachedDetail(it.id) }
         val workId = manifest.workId
@@ -674,7 +814,9 @@ class ComicViewModel(
             saveScope.launch {
                 progress?.answer(theirs, jump = false)
                 // Keep reading here, dated after theirs.
-                if (page != null) saver.offer(ProgressBodies.comic(page, pages, maxOf(clock() / 1000, theirs.updatedAt)))
+                if (page != null) {
+                    saver.offer(ProgressBodies.comic(page, pages, maxOf(clock() / 1000, theirs.updatedAt), fractionOf(page, pages)))
+                }
             }
         }
     }
@@ -706,9 +848,10 @@ class ComicViewModel(
         shownPages = pages
         pageCount = pages
         nearTheEnd(page)
+        if (_looking.value) return
         if (!moved && page == openedPage) return
         moved = true
-        saver.offer(ProgressBodies.comic(page, pages, clock() / 1000))
+        saver.offer(ProgressBodies.comic(page, pages, clock() / 1000, fractionOf(page, pages)))
     }
 
     /** The reader paused or closed: the server is told the last page now (ADR 0032). */

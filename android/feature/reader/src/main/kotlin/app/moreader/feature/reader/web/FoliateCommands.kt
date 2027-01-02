@@ -1,6 +1,7 @@
 package app.moreader.feature.reader.web
 
 import app.moreader.feature.reader.FileHint
+import app.moreader.feature.reader.OwnFont
 import app.moreader.feature.reader.ReaderPalette
 import app.moreader.feature.reader.locator.BookPosition
 import app.moreader.feature.reader.locator.RestoreTarget
@@ -32,6 +33,7 @@ object FoliateCommands {
         prefs: ReaderPrefs,
         systemDark: Boolean,
         unsafeNote: String? = null,
+        ownFonts: List<OwnFont> = emptyList(),
     ): String =
         call(
             "open",
@@ -40,7 +42,7 @@ object FoliateCommands {
                 put("fileName", hint.name)
                 put("mimeType", hint.mimeType)
                 put("restore", restoreJson(start?.restoreTarget(useCfi = true)))
-                put("settings", settings(prefs, systemDark))
+                put("settings", settings(prefs, systemDark, ownFonts))
                 // What the page shows for a chapter it cannot clean, in the app's language.
                 if (unsafeNote != null) put("unsafeNote", unsafeNote)
             },
@@ -49,7 +51,8 @@ object FoliateCommands {
     fun apply(
         prefs: ReaderPrefs,
         systemDark: Boolean,
-    ): String = call("apply", settings(prefs, systemDark))
+        ownFonts: List<OwnFont> = emptyList(),
+    ): String = call("apply", settings(prefs, systemDark, ownFonts))
 
     fun next() = call("next", JsonNull)
 
@@ -156,13 +159,14 @@ object FoliateCommands {
     fun settings(
         prefs: ReaderPrefs,
         systemDark: Boolean,
+        ownFonts: List<OwnFont> = emptyList(),
     ): JsonObject {
         val p = prefs.normalized()
         return buildJsonObject {
             put("flow", if (p.flow == ReadingFlow.Scrolled) "scrolled" else "paginated")
             put("gap", marginGap(p.margins))
             put("maxInline", marginMaxInline(p.margins))
-            put("css", chapterCss(p, systemDark))
+            put("css", chapterCss(p, systemDark, ownFonts))
             put("background", ReaderPalette.of(p.theme, systemDark).backgroundHex())
         }
     }
@@ -191,13 +195,32 @@ object FoliateCommands {
     fun chapterCss(
         prefs: ReaderPrefs,
         systemDark: Boolean,
+        ownFonts: List<OwnFont> = emptyList(),
     ): String {
         val c = ReaderPalette.of(prefs.theme, systemDark)
+        val own = ownFonts.firstOrNull { it.id == prefs.ownFont && OwnFont.isSafe(it) }
         val family =
-            when (prefs.font) {
-                ReaderFont.Publisher -> null
-                ReaderFont.Serif -> "serif"
-                ReaderFont.SansSerif, ReaderFont.Dyslexic -> "sans-serif"
+            if (own != null) {
+                "\"${own.family}\", serif"
+            } else {
+                when (prefs.font) {
+                    ReaderFont.Publisher -> null
+                    ReaderFont.Serif -> "serif"
+                    ReaderFont.SansSerif, ReaderFont.Dyslexic -> "sans-serif"
+                }
+            }
+        // Chapters are `blob:` documents: the address has to be a whole one.
+        val face =
+            own
+                ?.let {
+                    "@font-face { font-family: \"${it.family}\"; src: url(\"${BookRequestPolicy.ORIGIN}${BookRequestPolicy.FONT_PREFIX}${it.path}\"); }"
+                }.orEmpty()
+        // The page says the book's language on chapters that do not, which hyphenation needs.
+        val justify =
+            if (prefs.justified) {
+                "p, li, blockquote, dd { text-align: justify !important; -webkit-hyphens: auto !important; hyphens: auto !important; }"
+            } else {
+                ""
             }
         val fontRule = family?.let { "body, p, li, dd, dt, blockquote, td, th, pre, div { font-family: $it !important; }" }.orEmpty()
         return """
@@ -218,6 +241,8 @@ object FoliateCommands {
                 line-height: ${prefs.lineHeight} !important;
             }
             $fontRule
+            $face
+            $justify
             img, svg, video { max-width: 100%; }
             pre { white-space: pre-wrap !important; }
             aside[epub|type~="footnote"] { display: none; }

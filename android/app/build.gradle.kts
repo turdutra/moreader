@@ -187,6 +187,7 @@ tasks.withType<Test>().configureEach {
     // Books from the phone are tested against files the server's scanner is tested against too (ADR 0024).
     inputs.dir(rootProject.file("../fixtures/phone")).withPropertyName("phoneFixtures")
     inputs.file(rootProject.file("../fixtures/author_sort.json")).withPropertyName("authorSortFixture")
+    inputs.file(rootProject.file("../fixtures/in-step.json")).withPropertyName("inStepFixture")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

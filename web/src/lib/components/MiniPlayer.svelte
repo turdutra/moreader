@@ -23,6 +23,8 @@
 		currentFileId,
 		forward,
 		goToChapter,
+		goInStep,
+		stayInStep,
 		nextChapter,
 		openAudio,
 		player,
@@ -38,7 +40,9 @@
 	} from '../player/player.svelte';
 	import { SLEEP_MINUTES, sleepLabel } from '../player/sleepTimer';
 	import AnnotationsPanel from './AnnotationsPanel.svelte';
+	import { visiting } from '../reader/visit.svelte';
 	import Cover from './Cover.svelte';
+	import InStepBanner from './InStepBanner.svelte';
 	import NoteDialog from './NoteDialog.svelte';
 
 	let expanded = $state(false);
@@ -311,6 +315,10 @@
 	{/if}
 
 	<VisitBanner itemId={player.itemId} oncontinue={continueFromHere} onkeep={keepListening} />
+
+	{#if player.inStep && !visiting(player.itemId)}
+		<InStepBanner other="read" title={player.inStep.title} ongo={goInStep} onstay={stayInStep} />
+	{/if}
 
 	{#if moment}
 		<NoteDialog

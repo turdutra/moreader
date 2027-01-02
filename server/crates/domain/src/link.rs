@@ -68,7 +68,7 @@ fn names_a_volume(subtitle: &str) -> bool {
 }
 
 /// An ISBN as 13 digits (an ISBN-10 is converted), so that both forms of one compare equal.
-pub(crate) fn isbn13(isbn: &str) -> String {
+pub fn isbn13(isbn: &str) -> String {
     let text: String = isbn
         .chars()
         .filter(char::is_ascii_alphanumeric)

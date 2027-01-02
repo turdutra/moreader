@@ -206,7 +206,7 @@
 				>
 					{#if failed[i]}
 						<p class="fail" role="alert">
-							{t('web.comic.notLoaded', { page: i + 1 })}
+							{t('web.comic.notLoaded', { page: page.index + 1 })}
 							<button
 								class="btn small"
 								onclick={() => {
@@ -221,12 +221,15 @@
 						<img
 							{@attach longPress({ onhold: () => onhold?.(i) })}
 							src={pageUrl(itemId, page.index, width)}
-							alt={t('common.pageN', { page: i + 1 })}
+							alt={t('common.pageN', { page: page.index + 1 })}
 							loading={Math.abs(i - start) <= 1 ? 'eager' : 'lazy'}
 							decoding="async"
 							onload={() => onImageLoad(i)}
 							onerror={() => (failed[i] = true)}
 						/>
+						{#if page.hidden}
+							<span class="hidden-mark">{t('common.hiddenPage')}</span>
+						{/if}
 						{#if region?.page === i && loaded[i]}
 							<div
 								class="outline"
@@ -266,6 +269,18 @@
 		display: block;
 		position: relative;
 		line-height: 0;
+	}
+
+	.hidden-mark {
+		position: absolute;
+		top: 0.5rem;
+		left: 0.5rem;
+		line-height: 1.4;
+		padding: 0.15rem 0.5rem;
+		border-radius: 4px;
+		background: var(--comic-bg);
+		border: 1px solid var(--comic-link);
+		font-size: 0.8rem;
 	}
 
 	.outline {

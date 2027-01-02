@@ -34,9 +34,10 @@
 	import { draftOf, setDraft } from '../../lib/journal/drafts.svelte';
 	import BookRow from '../../lib/components/BookRow.svelte';
 	import EntryCard from '../../lib/components/journal/EntryCard.svelte';
+	import ImportDialog from '../../lib/components/journal/ImportDialog.svelte';
+	import Menu from '../../lib/components/Menu.svelte';
 	import type { Written } from '../../lib/components/journal/ReviewEditor.svelte';
 	import StatsStrip from '../../lib/components/journal/StatsStrip.svelte';
-	import Menu from '../../lib/components/Menu.svelte';
 	import { session } from '../../lib/session.svelte';
 	import { errorMessage } from '../../lib/format';
 	import { releasePdfPages } from '../../lib/journal/pdfPage';
@@ -75,7 +76,10 @@
 					label: t('common.export'),
 					href: journalExportUrl(params.year),
 					download: true
-				}
+				},
+				...(session.info?.features?.import
+					? [{ id: 'import', label: t('common.imports.menu') }]
+					: [])
 			]
 		}
 	]);
@@ -99,6 +103,8 @@
 	let years = $state<number[]>([]);
 	let loading = $state(true);
 	let loadingMore = $state(false);
+	/** The import dialog is open. */
+	let importing = $state(false);
 	let error = $state<string | null>(null);
 	let generation = 0;
 	/** Counted again after a review is saved. */
@@ -603,11 +609,28 @@
 	</label>
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an API download -->
 	<div class="more">
-		<Menu label={t('common.moreActions')} sections={moreSections} end>
+		<Menu
+			label={t('common.moreActions')}
+			sections={moreSections}
+			end
+			onselect={(id) => {
+				if (id === 'import') importing = true;
+			}}
+		>
 			{#snippet icon()}<span aria-hidden="true">⋯</span>{/snippet}
 		</Menu>
 	</div>
 </form>
+
+{#if importing}
+	<ImportDialog
+		onclose={() => (importing = false)}
+		onchanged={() => {
+			version += 1;
+			void load(null);
+		}}
+	/>
+{/if}
 
 {#if error}<p class="alert" role="alert">{error}</p>{/if}
 

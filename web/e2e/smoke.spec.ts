@@ -2594,6 +2594,129 @@ test('delete a book once the library allows it, find it in the trash, restore it
 	await expect(page.getByRole('heading', { name: book.title, level: 1 })).toBeVisible();
 });
 
+test('a repeated page: hidden from the reader and from the series, by who may identify', async ({
+	browser
+}) => {
+	const created = await page.request.post('/api/v1/libraries', {
+		headers: CSRF,
+		data: { name: 'Echoes', root: process.env.E2E_ECHO_LIBRARY ?? '' }
+	});
+	expect(created.status(), await created.text()).toBe(201);
+	const library = (await created.json()).id as number;
+	const scan = await page.request.post(`/api/v1/libraries/${library}/scan`, { headers: CSRF });
+	expect(scan.status()).toBe(202);
+	const echoes = async () =>
+		(await (await page.request.get(`/api/v1/works?library_id=${library}`)).json())
+			.items as WorkTitle[];
+	await expect.poll(async () => (await echoes()).length, { timeout: 60_000 }).toBe(3);
+	const volumes: { item: number; series: number; title: string }[] = [];
+	for (const work of await echoes()) {
+		const detail = await (await page.request.get(`/api/v1/works/${work.id}`)).json();
+		const item = (detail.items as WorkItem[]).find((i) => i.kind === 'comic')!;
+		volumes.push({ item: item.id, series: detail.series.id, title: work.title });
+	}
+	volumes.sort((a, b) => a.title.localeCompare(b.title));
+	const [first, second] = volumes;
+
+	// Taller than wide: one page at a time.
+	const on = await context.newPage();
+	await on.setViewportSize({ width: 800, height: 1000 });
+	const errors = watchErrors(on);
+	const reader = on.getByTestId('comic-reader');
+	const counter = (text: string) => reader.getByText(text, { exact: true });
+	const open = async (item: number) => {
+		await on.goto(`/read/${item}`);
+		await expect(on.getByRole('button', { name: 'Save a clipping' })).toBeEnabled({
+			timeout: 30_000
+		});
+		await on.keyboard.press('Home');
+		await expect(counter('1 / 6')).toBeVisible();
+	};
+	const menu = () => on.getByRole('button', { name: 'Save a clipping' }).click();
+
+	await open(first.item);
+	await on.keyboard.press('PageDown');
+	await expect(counter('2 / 6')).toBeVisible();
+	await menu();
+	await on.getByRole('menuitem', { name: 'Hide this page' }).click();
+	const question = on.getByRole('dialog', { name: 'Hide this page?' });
+	await expect(question).toContainText('It is in 3 comics of this series.');
+	await question.getByRole('button', { name: 'Hide', exact: true }).click();
+	// On to the next page, and the hidden one is not turned to any more. Pages keep their numbers.
+	await expect(counter('3 / 6')).toBeVisible();
+	await on.keyboard.press('PageUp');
+	await expect(counter('1 / 6')).toBeVisible();
+	await on.keyboard.press('PageDown');
+	await expect(counter('3 / 6')).toBeVisible();
+	await on.keyboard.press('End');
+	await expect(counter('6 / 6')).toBeVisible();
+
+	await on.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+	await expect(on.getByText('Page hidden.')).toHaveCount(0);
+	await on.keyboard.press('Home');
+	await on.keyboard.press('PageDown');
+	await expect(counter('2 / 6')).toBeVisible();
+
+	// The series page: the picture is listed, hidden and shown there.
+	await on.goto(`/series/${first.series}`);
+	await on.getByRole('button', { name: 'Series menu' }).click();
+	await on.getByRole('menuitem', { name: 'Repeated pages…' }).click();
+	const list = on.getByRole('dialog', { name: 'Repeated pages' });
+	await expect(list.getByRole('listitem')).toHaveCount(1);
+	await expect(list).toContainText('In 3 comics');
+	await list.getByRole('button', { name: 'Hide', exact: true }).click();
+	await expect(list.getByRole('button', { name: 'Show', exact: true })).toBeVisible();
+	await expect(list).toContainText('Hidden page');
+	// Another volume of the series skips it too.
+	await open(second.item);
+	await on.keyboard.press('PageDown');
+	await expect(counter('3 / 6')).toBeVisible();
+
+	await on.goto(`/series/${first.series}`);
+	await on.getByRole('button', { name: 'Series menu' }).click();
+	await on.getByRole('menuitem', { name: 'Repeated pages…' }).click();
+	await list.getByRole('button', { name: 'Show', exact: true }).click();
+	await expect(list.getByRole('button', { name: 'Hide', exact: true })).toBeVisible();
+	await open(second.item);
+	await on.keyboard.press('PageDown');
+	await expect(counter('2 / 6')).toBeVisible();
+	expect(errors, errors.join('\n')).toEqual([]);
+	await on.close();
+
+	// Someone who may not identify has neither entry.
+	const name = 'e2e-no-identify';
+	const secret = 'e2e-no-identify-password-1';
+	const made = await page.request.post('/api/v1/users', {
+		headers: CSRF,
+		data: { username: name, password: secret }
+	});
+	expect(made.status(), await made.text()).toBe(201);
+	const id = (await made.json()).id as number;
+	const patched = await page.request.patch(`/api/v1/users/${id}`, {
+		headers: CSRF,
+		data: { can_identify: false }
+	});
+	expect(patched.status(), await patched.text()).toBe(200);
+	const other = await browser.newContext({ baseURL, viewport: { width: 800, height: 1000 } });
+	const theirs = await other.newPage();
+	const seen = watchErrors(theirs);
+	await logIn(theirs, name, secret);
+	await theirs.goto(`/read/${first.item}`);
+	const save = theirs.getByRole('button', { name: 'Save a clipping' });
+	await expect(save).toBeEnabled({ timeout: 30_000 });
+	await theirs.keyboard.press('Home');
+	await theirs.keyboard.press('PageDown');
+	await save.click();
+	await expect(theirs.getByRole('menuitem', { name: /^Save page/ })).toBeVisible();
+	await expect(theirs.getByRole('menuitem', { name: /^Hide/ })).toHaveCount(0);
+	await theirs.goto(`/series/${first.series}`);
+	await expect(theirs.getByRole('heading', { name: 'Echo Series', level: 1 })).toBeVisible();
+	await expect(theirs.getByTestId('series-gear')).toHaveCount(0);
+	expect(seen, seen.join('\n')).toEqual([]);
+	await other.close();
+	expect((await page.request.delete(`/api/v1/users/${id}`, { headers: CSRF })).ok()).toBe(true);
+});
+
 test('the language can be changed to Portuguese and back', async () => {
 	await page.goto('/settings');
 	await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption('pt-BR');

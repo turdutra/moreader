@@ -2,6 +2,7 @@
 
 package app.moreader.feature.reader.readium
 
+import app.moreader.feature.reader.OwnFont
 import app.moreader.feature.reader.ReaderPalette
 import app.moreader.feature.reader.prefs.PageMargins
 import app.moreader.feature.reader.prefs.ReaderFont
@@ -13,6 +14,7 @@ import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.Axis
 import org.readium.r2.navigator.preferences.Color
 import org.readium.r2.navigator.preferences.FontFamily
+import org.readium.r2.navigator.preferences.TextAlign
 import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.shared.ExperimentalReadiumApi
 
@@ -41,7 +43,14 @@ internal fun PageMargins.readiumFactor(): Double =
  * set as explicit background and text colours on top of Readium's own light/dark/sepia switch.
  * Line height only exists with the publisher's styles off, as in Readium.
  */
-fun ReaderPrefs.toEpubPreferences(systemDark: Boolean): EpubPreferences {
+fun ReaderPrefs.toEpubPreferences(
+    systemDark: Boolean,
+    /** Which of the user's own fonts are here. */
+    ownFonts: List<OwnFont> = emptyList(),
+): EpubPreferences {
+    // Readium applies justification and hyphenation only with the book's own styles off.
+    val justify = justified && !publisherStyles
+    val own = ownFonts.firstOrNull { it.id == ownFont }
     val p = normalized()
     val theme = p.theme.resolved(systemDark)
     val colors = ReaderPalette.of(theme, systemDark)
@@ -56,12 +65,18 @@ fun ReaderPrefs.toEpubPreferences(systemDark: Boolean): EpubPreferences {
         textColor = Color(colors.text),
         fontSize = p.fontPercent / 100.0,
         fontFamily =
-            when (p.font) {
-                ReaderFont.Publisher -> null
-                ReaderFont.Serif -> FontFamily.SERIF
-                ReaderFont.SansSerif -> FontFamily.SANS_SERIF
-                ReaderFont.Dyslexic -> FontFamily.OPEN_DYSLEXIC
+            if (own != null) {
+                FontFamily(own.family)
+            } else {
+                when (p.font) {
+                    ReaderFont.Publisher -> null
+                    ReaderFont.Serif -> FontFamily.SERIF
+                    ReaderFont.SansSerif -> FontFamily.SANS_SERIF
+                    ReaderFont.Dyslexic -> FontFamily.OPEN_DYSLEXIC
+                }
             },
+        textAlign = if (justify) TextAlign.JUSTIFY else null,
+        hyphens = if (justify) true else null,
         lineHeight = if (p.publisherStyles) null else p.lineHeight.coerceIn(1.0, 2.0),
         pageMargins = p.margins.readiumFactor(),
         publisherStyles = p.publisherStyles,

@@ -17,6 +17,7 @@
 	import GearIcon from '../../../lib/components/GearIcon.svelte';
 	import IdentifyDialog from '../../../lib/components/IdentifyDialog.svelte';
 	import Menu from '../../../lib/components/Menu.svelte';
+	import RepeatedPagesDialog from '../../../lib/components/RepeatedPagesDialog.svelte';
 	import SeriesAbout from '../../../lib/components/SeriesAbout.svelte';
 	import SeriesWorkRow from '../../../lib/components/SeriesWorkRow.svelte';
 	import { getWork, type WorkDetail } from '../../../lib/api/works';
@@ -62,6 +63,7 @@
 		note = null;
 		identified = null;
 		identifying = null;
+		repeated = false;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			loading = false;
@@ -149,6 +151,16 @@
 		series && session.user?.can_identify ? identifyTarget(series.works) : null
 	);
 
+	const mayHidePages = $derived(
+		session.user?.can_identify === true &&
+			(series?.works.some((w) => w.kinds.includes('comic')) ?? false)
+	);
+	let repeated = $state(false);
+	const gearItems = $derived([
+		...(identifyWork ? [{ id: 'identify', label: t('common.identify') }] : []),
+		...(mayHidePages ? [{ id: 'repeated', label: t('common.repeatedPagesMenu') }] : [])
+	]);
+
 	async function identify() {
 		const id = series?.id;
 		if (!identifyWork) return;
@@ -215,12 +227,15 @@
 	<p class="alert" role="alert">{error}</p>
 {:else if series}
 	<article class="series">
-		{#if identifyWork}
+		{#if gearItems.length > 0}
 			<div class="corner" data-testid="series-gear">
 				<Menu
 					label={t('web.series.menu')}
-					sections={[{ id: 'mine', items: [{ id: 'identify', label: t('common.identify') }] }]}
-					onselect={() => void identify()}
+					sections={[{ id: 'mine', items: gearItems }]}
+					onselect={(id) => {
+						if (id === 'repeated') repeated = true;
+						else void identify();
+					}}
 					buttonClass="btn secondary gear"
 					end
 				>
@@ -276,6 +291,10 @@
 
 	{#if note}<p class="alert" role="alert">{note}</p>{/if}
 	{#if identified}<p class="alert ok" role="status">{identified}</p>{/if}
+
+	{#if repeated}
+		<RepeatedPagesDialog seriesId={series.id} onclose={() => (repeated = false)} />
+	{/if}
 
 	{#if identifying}
 		<IdentifyDialog

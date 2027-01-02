@@ -184,6 +184,7 @@
 				{workLanguage}
 				{spot}
 				{look}
+				fromListening={page.url.searchParams.has('instep')}
 			/>
 		{/key}
 	{:else if reader === 'comic'}

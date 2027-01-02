@@ -99,6 +99,8 @@ data class PlayerActions(
     val onRewindAfterPause: (Boolean) -> Unit = {},
     val onChapterButtons: (Boolean) -> Unit = {},
     val onUndoJump: () -> Unit = {},
+    val onAcceptInStep: () -> Unit = {},
+    val onDismissInStep: () -> Unit = {},
 )
 
 /** Keeping what was just heard as a clipping (ADR 0023). */
@@ -276,6 +278,28 @@ private fun PlayerBody(
                     )
                     TextButton(onClick = actions.onAcceptServerPosition) { Text(stringResource(R.string.player_jump)) }
                     TextButton(onClick = actions.onDismissServerPosition) { Text(stringResource(R.string.player_stay)) }
+                }
+            }
+        }
+        // One question at a time: another device comes first, and a visit is not interrupted.
+        state.inStep?.takeIf { state.serverPositionS == null && state.visitReturnS == null }?.let { offer ->
+            item {
+                Row(
+                    Modifier.fillMaxWidth().testTag(PlayerTags.IN_STEP),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (offer.title.isEmpty()) {
+                            stringResource(R.string.in_step_read_plain)
+                        } else {
+                            stringResource(R.string.in_step_read, offer.title)
+                        },
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(onClick = actions.onAcceptInStep) { Text(stringResource(R.string.player_jump)) }
+                    TextButton(onClick = actions.onDismissInStep) { Text(stringResource(R.string.player_stay)) }
                 }
             }
         }

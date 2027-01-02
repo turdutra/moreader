@@ -465,6 +465,21 @@ All of this is **per user** and never touches the library folders.
 - Folders, hidden works and bookmarks are in the `GET /api/v1/me/changes` feed (with tombstones for
   deletions) for the Android app's sync.
 
+## Your history from Goodreads or StoryGraph
+**Journal → ⋯ (More) → Import…**, in the web client and the app (the app needs a connection). Get the file first:
+
+- **Goodreads** (website): *My Books* → *Import and export* (left column) → *Export Library*, then download
+  `goodreads_library_export.csv`.
+- **StoryGraph** (website): click your picture → *Manage account* → *Export StoryGraph library* → *Generate
+  export*, then download the file.
+
+You see what was understood before anything is written: how many books are in your library, how many are not, and
+the lines that cannot be read. Dates, stars, reviews, status and shelves come over (reviews, shelves and the
+want-to-read list can each be left out); Goodreads' private notes do not. Books that are not in the library go into
+your Journal only, and move to the library's book when one arrives. Nothing you have is overwritten, the same file
+twice adds nothing, and an import can be taken back for 30 days (what you changed since stays). The file is at
+most 10 MB and 20,000 lines; the server does not keep it and asks no provider about it.
+
 ## Who may see what (admins)
 
 An admin can limit each user (`PATCH /api/v1/users/{id}`, the *Users* screen):

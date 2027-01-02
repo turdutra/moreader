@@ -62,4 +62,8 @@
     <string name="comic_use_for_all">Usar em todos os quadrinhos</string>
     <string name="comic_used_for_all">Agora é o padrão dos quadrinhos</string>
     <string name="comic_show_time_left">Mostrar o tempo restante</string>
+    <string name="comic_hidden_page">Página oculta</string>
+    <string name="comic_show_hidden_pages">Mostrar páginas ocultas</string>
+    <string name="comic_hide_page">Ocultar esta página</string>
+    <string name="comic_show_page_again">Voltar a mostrar esta página</string>
 </resources>
