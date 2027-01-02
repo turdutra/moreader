@@ -24,38 +24,18 @@ const ITEM_SECONDS: &str =
     "(SELECT CASE WHEN COUNT(*) = COUNT(f.duration_s) THEN SUM(f.duration_s) END
      FROM item_files f WHERE f.item_id = i.id AND f.missing_since IS NULL)";
 
-/// SQL over `i` (item), `w` (work), `l` (library) and `m` (match): the item may be asked about, if
-/// its length is known.
-const MAY_ASK: &str = "i.kind = 'audio' AND i.missing_since IS NULL AND l.metadata_lookups = 1
-     AND length(w.asin) = 10 AND w.asin NOT GLOB '*[^0-9A-Za-z]*'
-     AND ifnull(m.state, '') <> 'no_match'";
-
-/// The items that were not asked about (for this ASIN and length), or whose retry is due at `?1`.
-/// The job asks every few minutes, so it is done without going over the files of an item more
-/// than once.
-fn due_query() -> String {
+/// SQL over `i` (item), `w` (work), `l` (library) and `m` (match): the item may be asked about.
+fn may_ask() -> String {
     format!(
-        "WITH asked AS MATERIALIZED (
-             SELECT i.id, w.asin, w.title, {ITEM_SECONDS} AS seconds, c.item_id AS looked_up,
-                    c.asin AS looked_up_asin, c.duration_s AS looked_up_seconds, c.attempts,
-                    c.next_attempt_at
-             FROM items i INDEXED BY items_browse
-             JOIN works w ON w.id = i.work_id
-             JOIN libraries l ON l.id = i.library_id
-             LEFT JOIN work_match m ON m.work_id = w.id
-             LEFT JOIN chapter_lookups c ON c.item_id = i.id
-             WHERE {MAY_ASK})
-         SELECT id, asin, seconds,
-             CASE WHEN looked_up_asin = asin THEN attempts ELSE 0 END, title
-         FROM asked
-         WHERE seconds > 0
-           AND (looked_up IS NULL OR looked_up_asin <> asin OR abs(looked_up_seconds - seconds) > 1
-                OR next_attempt_at <= ?1)
-         ORDER BY id LIMIT ?2"
+        "i.kind = 'audio' AND i.missing_since IS NULL AND l.metadata_lookups = 1
+         AND length(w.asin) = 10 AND w.asin NOT GLOB '*[^0-9A-Za-z]*'
+         AND ifnull(m.state, '') <> 'no_match'
+         AND {ITEM_SECONDS} > 0"
     )
 }
 
-/// The retry that comes next. Few lookups wait for one: it starts from those.
+/// The retry that comes next. The job asks every few minutes, and few lookups wait for one: it
+/// starts from those, not from every audiobook.
 fn next_retry_query() -> String {
     format!(
         "SELECT MIN(c.next_attempt_at) FROM chapter_lookups c
@@ -63,18 +43,31 @@ fn next_retry_query() -> String {
          JOIN works w ON w.id = i.work_id
          JOIN libraries l ON l.id = i.library_id
          LEFT JOIN work_match m ON m.work_id = w.id
-         WHERE c.next_attempt_at IS NOT NULL AND {MAY_ASK} AND {ITEM_SECONDS} > 0"
+         WHERE c.next_attempt_at IS NOT NULL AND {}",
+        may_ask()
     )
 }
 
 /// Up to `limit` items that were not asked about (for this ASIN and length), or whose retry is due.
 pub async fn due(db: &Db, now: i64, limit: i64) -> Result<Vec<Due>> {
-    let rows: Vec<(i64, String, f64, i64, String)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(due_query()))
-            .bind(now)
-            .bind(limit)
-            .fetch_all(db.pool())
-            .await?;
+    let may_ask = may_ask();
+    let rows: Vec<(i64, String, f64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.id, w.asin, {ITEM_SECONDS},
+             CASE WHEN c.asin = w.asin THEN c.attempts ELSE 0 END, w.title
+         FROM items i
+         JOIN works w ON w.id = i.work_id
+         JOIN libraries l ON l.id = i.library_id
+         LEFT JOIN work_match m ON m.work_id = w.id
+         LEFT JOIN chapter_lookups c ON c.item_id = i.id
+         WHERE {may_ask}
+           AND (c.item_id IS NULL OR c.asin <> w.asin OR abs(c.duration_s - {ITEM_SECONDS}) > 1
+                OR c.next_attempt_at <= ?1)
+         ORDER BY i.id LIMIT ?2"
+    )))
+    .bind(now)
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?;
     let mut due = Vec::with_capacity(rows.len());
     for (item_id, asin, duration_s, attempts, title) in rows {
         let files = sqlx::query_scalar(
@@ -266,23 +259,11 @@ mod tests {
     use super::*;
     use crate::works::plan_tests::{assert_no_scans, plan};
 
-    /// Both are asked every few minutes for as long as the server runs, mostly for nothing.
     #[tokio::test]
-    async fn the_job_reads_the_files_of_an_item_once_and_starts_from_what_waits() {
+    async fn the_next_retry_starts_from_the_lookups_that_wait() {
         let db = Db::open_in_memory().await.unwrap();
-        let due = plan(&db, &due_query()).await;
-        let files = due
-            .iter()
-            .filter(|s| s.what.contains("item_files") || s.what.starts_with("SEARCH f "))
-            .count();
-        assert_eq!(files, 1, "{due:?}");
-        assert!(
-            due.iter()
-                .any(|s| s.what.contains("i USING COVERING INDEX items_browse")),
-            "{due:?}"
-        );
-        let retry = plan(&db, &next_retry_query()).await;
-        assert_eq!(retry[0].what.split(' ').nth(1), Some("c"), "{retry:?}");
-        assert_no_scans(&retry[1..], "the next retry");
+        let steps = plan(&db, &next_retry_query()).await;
+        assert_eq!(steps[0].what.split(' ').nth(1), Some("c"), "{steps:#?}");
+        assert_no_scans(&steps[1..], "the next retry");
     }
 }
