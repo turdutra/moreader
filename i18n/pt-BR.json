@@ -457,7 +457,14 @@
 			"ongoing": "em andamento",
 			"hiatus": "em hiato",
 			"cancelled": "cancelada"
-		}
+		},
+		"cutMargins": "Cortar as margens",
+		"splitWide": "Dividir páginas largas",
+		"brightness": "Brilho",
+		"warmth": "Cor quente",
+		"greyscale": "Tons de cinza",
+		"useForAllComics": "Usar em todos os quadrinhos",
+		"usedForAllComics": "Agora é o padrão dos quadrinhos"
 	},
 	"web": {
 		"language": {
@@ -2496,7 +2503,14 @@
 			"comic_save_page": "@common.savePage",
 			"comic_save_region": "@common.saveRegion",
 			"comic_clippings_count": "@common.clippingsInBook",
-			"comic_return_place": "@common.backToMyPlace"
+			"comic_return_place": "@common.backToMyPlace",
+			"comic_cut_margins": "@common.cutMargins",
+			"comic_split_wide": "@common.splitWide",
+			"comic_brightness": "@common.brightness",
+			"comic_warmth": "@common.warmth",
+			"comic_grey": "@common.greyscale",
+			"comic_use_for_all": "@common.useForAllComics",
+			"comic_used_for_all": "@common.usedForAllComics"
 		}
 	},
 	"genre": {

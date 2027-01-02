@@ -27,4 +27,16 @@ data class ComicSettings(
     val volumeKeys: Boolean = false,
     /** In double-page mode, page 1 stands alone as the cover. */
     val coverAlone: Boolean = true,
+    /** Borders of one even colour are not shown (paged modes). */
+    val cutMargins: Boolean = false,
+    /** A wide page is read as two, one half after the other, when one page is shown at a time. */
+    val splitWide: Boolean = false,
+    /** In percent, 100 as the page is; [BRIGHTNESS_MIN] to [BRIGHTNESS_MAX]. */
+    val brightness: Int = 100,
+    /** Less blue, for the evening: 0 to 100. */
+    val warmth: Int = 0,
+    val grey: Boolean = false,
 )
+
+const val BRIGHTNESS_MIN = 25
+const val BRIGHTNESS_MAX = 150

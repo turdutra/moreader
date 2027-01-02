@@ -38,6 +38,11 @@ class ApiPageSource(
         count = pages?.takeIf { it > 0 && it >= startPage }
     }
 
+    /** The list was got before the comic was opened: it is not asked for again. */
+    fun have(pages: List<PageInfo>) {
+        known.value = pages
+    }
+
     /** The reader goes to [page]: with fewer pages counted, the list is waited for. */
     fun reach(page: Int) = expect(count, page)
 
