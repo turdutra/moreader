@@ -20,7 +20,7 @@ use crate::{ContributorRole, Db, Result};
 
 /// The fields a person can lock. `series` covers the series and the position in it; `authors`
 /// and `narrators` are the credits of that role.
-pub const LOCKABLE_FIELDS: [&str; 13] = [
+pub const LOCKABLE_FIELDS: [&str; 14] = [
     "title",
     "subtitle",
     "description",
@@ -34,6 +34,7 @@ pub const LOCKABLE_FIELDS: [&str; 13] = [
     "cover",
     "genres",
     "tags",
+    "reading_direction",
 ];
 
 /// True for a name in [`LOCKABLE_FIELDS`].
@@ -381,12 +382,18 @@ async fn write_patch(
             locked.push((*field).to_owned());
         }
     }
+    // Handed back to the file and the match: the chosen direction goes, and both say it again.
+    let direction_back =
+        unlock.contains(&"reading_direction") && locked.iter().any(|l| l == "reading_direction");
     locked.retain(|l| is_lockable(l) && !unlock.contains(&l.as_str()));
     locked.sort();
     qb.push(", locked_fields = ")
         .push_bind(encode_locked(&locked));
     qb.push(" WHERE id = ").push_bind(work_id);
     qb.build().execute(&mut **tx).await?;
+    if direction_back {
+        crate::comics::direction_back_tx(tx, work_id).await?;
+    }
 
     if let Some(names) = &patch.authors {
         replace_credits_tx(tx, work_id, ContributorRole::Author, names).await?;
@@ -670,10 +677,12 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
         "INSERT INTO works (title, subtitle, description, series_id, series_index, language,
                             isbn, asin, published_year, locked_fields, volume_number,
                             chapter_number, reading_direction, age_rating, genres, tags, title_key,
-                            sort_title, created_at, updated_at)
+                            sort_title, volume_end, chapter_end, series_count, created_at,
+                            updated_at)
          SELECT title, subtitle, description, series_id, series_index, language, isbn, asin,
                 published_year, locked_fields, volume_number, chapter_number, reading_direction,
-                age_rating, genres, tags, title_key, sort_title, ?1, ?1 FROM works WHERE id = ?2
+                age_rating, genres, tags, title_key, sort_title, volume_end, chapter_end,
+                series_count, ?1, ?1 FROM works WHERE id = ?2
          RETURNING id",
     )
     .bind(now)
@@ -725,9 +734,10 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     .await?;
     // So that what a match filled is not taken for the files' own in the copy.
     sqlx::query(
-        "INSERT INTO comic_fill (work_id, match_id, revision, description, authors, age_rating)
+        "INSERT INTO comic_fill (work_id, match_id, revision, description, authors, age_rating,
+             reading_direction)
          SELECT ?1, COALESCE((SELECT id FROM comic_match WHERE work_id = ?1), match_id), revision,
-             description, authors, age_rating
+             description, authors, age_rating, reading_direction
          FROM comic_fill WHERE work_id = ?2",
     )
     .bind(new)
@@ -754,7 +764,8 @@ pub async fn split_item(db: &Db, item_id: i64, now: i64) -> Result<Option<SplitO
     }))
 }
 
-/// Set (or clear, with `None`) how a comic is read. `updated_at` becomes `now`. Returns false if
+/// Set (or clear, with `None`) how a comic is read. A person's choice is locked: neither the file
+/// nor a match replaces it. `updated_at` becomes `now`. Returns false if
 /// there is no such work.
 pub async fn set_reading_direction(
     db: &Db,
@@ -762,11 +773,18 @@ pub async fn set_reading_direction(
     direction: Option<crate::ReadingDirection>,
     now: i64,
 ) -> Result<bool> {
-    let done = sqlx::query("UPDATE works SET reading_direction = ?, updated_at = ? WHERE id = ?")
-        .bind(direction.map(crate::ReadingDirection::as_str))
-        .bind(now)
-        .bind(work_id)
-        .execute(db.pool())
-        .await?;
+    let done = sqlx::query(
+        "UPDATE works SET reading_direction = ?1, updated_at = ?2,
+             locked_fields = CASE
+                 WHEN ?1 IS NULL OR EXISTS (SELECT 1 FROM json_each(works.locked_fields)
+                     WHERE value = 'reading_direction') THEN locked_fields
+                 ELSE json_insert(locked_fields, '$[#]', 'reading_direction') END
+         WHERE id = ?3",
+    )
+    .bind(direction.map(crate::ReadingDirection::as_str))
+    .bind(now)
+    .bind(work_id)
+    .execute(db.pool())
+    .await?;
     Ok(done.rows_affected() > 0)
 }

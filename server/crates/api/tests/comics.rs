@@ -1024,7 +1024,8 @@ async fn works_carry_the_comic_fields_and_an_admin_sets_the_direction() {
         r.json["title"], "One Piece - Vol. 1 Ch. 3",
         "nothing else changed"
     );
-    assert_eq!(r.json["locked_fields"], json!([]));
+    // A person's choice: neither a file nor a match replaces it (ADR 0039).
+    assert_eq!(r.json["locked_fields"], json!(["reading_direction"]));
     let r = lib
         .app
         .send(

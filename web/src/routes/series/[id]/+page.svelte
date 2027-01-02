@@ -26,6 +26,7 @@
 	import { session } from '../../../lib/session.svelte';
 	import { t } from '../../../lib/i18n/index.svelte';
 	import { genreName } from '../../../lib/library/genres';
+	import { completenessLine } from '../../../lib/completeness';
 	import { matchingWorks } from '../../../lib/library/counts';
 	import { applied, currentFilters } from '../../../lib/library/applied.svelte';
 	import { emptyFilters, filtersJson, filtersText, isEmpty } from '../../../lib/library/filters';
@@ -136,6 +137,7 @@
 		series ? (seriesCoverWorkId(series) ?? series.works[0]?.id ?? null) : null
 	);
 	const byline = $derived((series?.authors ?? []).map((a) => a.name).join(', '));
+	const completeness = $derived(completenessLine(series?.completeness));
 
 	function readHref(work: SeriesWork): string | null {
 		return typeof work.item_id === 'number'
@@ -243,6 +245,7 @@
 					· {t('web.series.readCount', { count: done })}{/if}
 				{#if byline}· {byline}{/if}
 			</p>
+			{#if completeness}<p class="muted" data-testid="series-completeness">{completeness}</p>{/if}
 			<Chips
 				items={series.age_rating ? [series.age_rating] : []}
 				label={t('web.series.ageRating')}

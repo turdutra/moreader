@@ -92,13 +92,15 @@ internal fun PagedReader(
         reverseLayout = rtl,
         userScrollEnabled = canSwipe,
         beyondViewportPageCount = 1,
-        key = { it },
+        // By page and half: a page that turns out to be wide, and so becomes two, does not move the one on screen.
+        key = { index -> spreads.getOrNull(index)?.let { it.first() * 2 + (halfOf(spreads, index) ?: 0) } ?: -1 },
     ) { index ->
         val spread = spreads.getOrNull(index)
         if (spread != null) {
             SpreadPage(
                 env = env,
                 spread = spread,
+                half = halfOf(spreads, index),
                 rtl = rtl,
                 isCurrent = pagerState.settledPage == index,
                 mayLoad = around || index == pagerState.settledPage || index == pagerState.targetPage,
@@ -116,6 +118,7 @@ internal fun PagedReader(
 private fun SpreadPage(
     env: ReaderEnv,
     spread: List<Int>,
+    half: Int?,
     rtl: Boolean,
     isCurrent: Boolean,
     mayLoad: Boolean,
@@ -147,7 +150,7 @@ private fun SpreadPage(
             ) { x, width -> onTap(tapAction(x, width, rtl)) },
     ) {
         Box(Modifier.fillMaxSize().zoomLayer(zoom)) {
-            PageSurface(env, screenOrder(spread, rtl), scrollEnabled = !zoom.zoomed, mayLoad = mayLoad)
+            PageSurface(env, screenOrder(spread, rtl), scrollEnabled = !zoom.zoomed, mayLoad = mayLoad, half = half)
         }
     }
 }

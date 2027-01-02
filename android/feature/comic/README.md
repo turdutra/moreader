@@ -32,6 +32,9 @@ ComicReader(
   double-page spread it is the last of the two in reading order. Wrap the saving in
   `rememberPageReporter { page, pages -> ... }`: it debounces (2 s) and flushes on `onPause` and when
   the screen leaves.
+- `ComicSettings.cutMargins`, `splitWide`, `brightness`, `warmth` and `grey` (all neutral by default) change what of a
+  page is shown and how it is drawn; `onUseForAll` adds "Use for all comics" to the settings panel. A half of a wide
+  page is a screen of its own, but page numbers, `onPageChanged`, bookmarks and outlines stay those of whole pages.
 - The reader draws on the reader theme (paper, sepia, night) of `ComicSettings.theme`, not the app
   theme. It hides the system bars while its own bars are hidden and restores them on exit.
 - The module's `ImageLoader` requests carry an explicit width-only size, so the pages it preloads

@@ -54,4 +54,11 @@
         <item quantity="other">%1$d recortes neste livro</item>
     </plurals>
     <string name="comic_return_place">Voltar para onde eu estava</string>
+    <string name="comic_cut_margins">Cortar as margens</string>
+    <string name="comic_split_wide">Dividir páginas largas</string>
+    <string name="comic_brightness">Brilho</string>
+    <string name="comic_warmth">Cor quente</string>
+    <string name="comic_grey">Tons de cinza</string>
+    <string name="comic_use_for_all">Usar em todos os quadrinhos</string>
+    <string name="comic_used_for_all">Agora é o padrão dos quadrinhos</string>
 </resources>

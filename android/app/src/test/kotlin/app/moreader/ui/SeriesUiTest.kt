@@ -25,6 +25,7 @@ import app.moreader.data.model.ItemKind
 import app.moreader.data.model.MetadataSource
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.model.ReadingDirection
+import app.moreader.data.model.SeriesCompleteness
 import app.moreader.data.model.SeriesDetail
 import app.moreader.data.model.SeriesSummary
 import app.moreader.data.model.SeriesVolume
@@ -277,5 +278,31 @@ class SeriesUiTest {
     @Test fun `without the permission a series has no menu`() {
         rule.setContent { MoreaderTheme { SeriesDetailScreen(SeriesDetailState(detail, loading = false), {}, {}, {}, onIdentify = {}) } }
         rule.onNodeWithTag(SeriesTags.MENU).assertDoesNotExist()
+    }
+
+    @Test fun `a series says in one line what is missing`() {
+        val line =
+            SeriesCompleteness(
+                missing = listOf("5", "7–9"),
+                status = "finished",
+                totalVolumes = 14,
+                unit = "volume",
+                have = 10,
+            )
+        var shown by mutableStateOf(detail.copy(completeness = line))
+        rule.setContent { MoreaderTheme { SeriesDetailScreen(SeriesDetailState(shown, loading = false), {}, {}, {}) } }
+        rule.onNodeWithTag(SeriesTags.COMPLETENESS).assertTextEquals("10 of 14 volumes · missing 5 and 7–9 · finished")
+        // Books: only what is missing.
+        shown = detail.copy(completeness = SeriesCompleteness(missing = listOf("2"), unit = "book", have = 2))
+        rule.onNodeWithTag(SeriesTags.COMPLETENESS).assertTextEquals("missing 2")
+        // Offline, and with an older server, there is nothing.
+        shown = detail
+        rule.onNodeWithTag(SeriesTags.COMPLETENESS).assertDoesNotExist()
+    }
+
+    @Test fun `a volume that holds a range shows both ends`() {
+        val range = detail.copy(volumes = listOf(detail.volumes.first().copy(volumeNumber = 1.0, volumeEnd = 3.0)))
+        rule.setContent { MoreaderTheme { SeriesDetailScreen(SeriesDetailState(range, loading = false), {}, {}, {}) } }
+        rule.onNodeWithText("Vol. 1–3").assertIsDisplayed()
     }
 }

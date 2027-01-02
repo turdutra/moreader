@@ -541,6 +541,8 @@ pub async fn ingest(
     }
 
     // 4. The items of the scan: update known ones, create new ones.
+    // Comics whose file is to say again what its numbers are (migration 0026).
+    let reread = db::comics::to_reread(db, library.id).await?;
     let mut stats = Vec::new();
     for p in &planned {
         let range = p.first..p.first + p.item.files.len();
@@ -551,6 +553,7 @@ pub async fn ingest(
             &entries[range.clone()],
             &classified.outcomes[range.clone()],
             &rows,
+            &reread,
             covers,
             options,
             now,
@@ -622,6 +625,7 @@ async fn apply_item(
     entries: &[Entry],
     outcomes: &[Outcome],
     rows: &[LibraryFile],
+    reread: &HashSet<i64>,
     covers: &FsCoverSink,
     options: &ScanOptions,
     now: i64,
@@ -684,6 +688,10 @@ async fn apply_item(
             let named = !domain::chapters::unnamed(titles, &files, title);
             db::chapters::set_file_chapters(db, item_id, &chapters, named, now).await?;
         }
+    }
+    if reread.contains(&item_id) && p.item.metadata.comic.is_some() {
+        let said = work::describe(&p.item);
+        db::comics::reread(db, item_id, &said.work, said.series.as_deref(), now).await?;
     }
     // A cover for a work that has none; a new one when the file it came from was edited. A
     // cover somebody chose or a provider gave is left alone, and so is a locked one.
