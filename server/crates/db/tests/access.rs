@@ -314,7 +314,8 @@ async fn progress_reads_reviews_stats_and_changes_follow_access() {
                 locator_json: "{}".into(),
                 percent: 40.0,
                 position_s: None,
-                updated_at: 100,
+                // After the read of 2024 below: she is reading it again, so it is in Continue.
+                updated_at: 1_750_000_000,
                 device_id: None,
             },
             100,
