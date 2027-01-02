@@ -24,6 +24,7 @@ import app.moreader.data.model.ReadFormat
 import app.moreader.data.model.ReadStatus
 import app.moreader.data.outbox.GivenUp
 import app.moreader.data.outbox.OutboxGroup
+import app.moreader.data.reading.ReadingOutbox
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -129,7 +130,7 @@ class LostChanges(
         val listening = mutableListOf<ListeningPayload>()
         val stay = HashSet<Long>()
         for (row in db.outbox().all(serverId, userId)) {
-            if (row.kind == ListeningOutbox.KIND) {
+            if (row.kind == ListeningOutbox.KIND || row.kind == ReadingOutbox.KIND) {
                 val chunk = runCatching { ApiJson.decodeFromString(ListeningPayload.serializer(), row.payloadJson) }.getOrNull()
                 if (chunk == null || chunk.itemId <= known.knownItem) continue
                 listening += chunk
@@ -265,7 +266,8 @@ class LostChanges(
         for (r in ready.places) if (h.lacks(r)) queuePlace(r, h.item(r.itemId) ?: continue)
         for (r in ready.listening) {
             val chunk = r.copy(itemId = h.item(r.itemId) ?: continue)
-            writer.queue(ListeningOutbox.KIND, ListeningPayload.serializer(), chunk, wake = false)
+            val kind = if (chunk.reading) ReadingOutbox.KIND else ListeningOutbox.KIND
+            writer.queue(kind, ListeningPayload.serializer(), chunk, wake = false)
         }
         for (comic in h.comics) h.item(comic)?.let { db.phone().foundOrigin(serverId, userId, -comic, it) }
         return giveUpLate(

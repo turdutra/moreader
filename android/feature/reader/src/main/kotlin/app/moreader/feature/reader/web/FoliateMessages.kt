@@ -47,6 +47,12 @@ sealed interface FoliateEvent {
         val totalProgression: Double,
         val cfi: String?,
         val title: String?,
+        /** The screen's share of its chapter, and the chapter's place in the book, when the layout says. */
+        val screenSize: Double? = null,
+        val sectionStart: Double? = null,
+        val sectionEnd: Double? = null,
+        val words: Int? = null,
+        val scrolled: Boolean = false,
     ) : FoliateEvent
 
     data class Action(
@@ -158,6 +164,11 @@ object FoliateMessages {
                     totalProgression = fraction.coerceIn(0.0, 1.0),
                     cfi = obj.string("cfi")?.takeIf { it.isNotEmpty() },
                     title = obj.string("title"),
+                    screenSize = obj.number("screenSize")?.takeIf { it.isFinite() },
+                    sectionStart = obj.number("sectionStart")?.takeIf { it.isFinite() },
+                    sectionEnd = obj.number("sectionEnd")?.takeIf { it.isFinite() },
+                    words = obj.number("words")?.toInt(),
+                    scrolled = obj.bool("scrolled"),
                 )
             }
 

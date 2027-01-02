@@ -60,4 +60,5 @@
     <string name="comic_grey">Shades of grey</string>
     <string name="comic_use_for_all">Use for all comics</string>
     <string name="comic_used_for_all">Now the default for comics</string>
+    <string name="comic_show_time_left">Show time left</string>
 </resources>

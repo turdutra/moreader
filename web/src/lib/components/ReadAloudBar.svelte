@@ -36,9 +36,11 @@
 		/** For the system's media controls. */
 		title?: string;
 		onclose: () => void;
+		/** It began or stopped speaking (speaking counts as reading). */
+		onspeaking?: (on: boolean) => void;
 	}
 
-	let { source, language, title = '', onclose }: Props = $props();
+	let { source, language, title = '', onclose, onspeaking }: Props = $props();
 
 	let speech = $state<SpeechState>('idle');
 	let failure = $state<string | null>(null);
@@ -95,7 +97,10 @@
 		},
 		maxLength: () => (serverVoice ? 1000 : MAX_UTTERANCE),
 		fallback: () => serverVoice !== null && fellBack(),
-		onState: (state) => (speech = state),
+		onState: (state) => {
+			speech = state;
+			onspeaking?.(state === 'playing' || state === 'starting');
+		},
 		onError: (message) => (failure = message)
 	});
 

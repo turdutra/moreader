@@ -20,6 +20,8 @@ import app.moreader.data.download.DownloadManifest
 import app.moreader.data.download.LocalDownloads
 import app.moreader.data.model.ReadingDirection
 import app.moreader.data.model.SeriesDetail
+import app.moreader.data.reading.ReadingTimer
+import app.moreader.data.reading.TrackedPage
 import app.moreader.data.repo.LoadError
 import app.moreader.data.repo.SeriesOrder
 import app.moreader.data.repo.SeriesRepository
@@ -30,8 +32,10 @@ import app.moreader.data.sync.ProgressStore
 import app.moreader.feature.comic.ComicSettings
 import app.moreader.feature.comic.ComicWindow
 import app.moreader.feature.comic.PageSource
+import app.moreader.feature.reader.prefs.ReaderPrefsStore
 import app.moreader.marks.mark
 import app.moreader.marks.timed
+import app.moreader.ui.common.TimeLeft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -41,10 +45,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -120,6 +127,10 @@ class ComicViewModel(
      * turns to another page.
      */
     private val visit: (suspend () -> Int?)? = null,
+    /** Times what is read (ADR 0039); null where nothing is counted. */
+    private val reading: ReadingTimer? = null,
+    /** Where the switch "Show time left" is kept. */
+    private val prefsStore: ReaderPrefsStore? = null,
     /** Makes the volume that follows ready near the end of this one; null: it is not. */
     private val nextVolume: NextVolumeAhead? = null,
 ) : ViewModel() {
@@ -127,6 +138,56 @@ class ComicViewModel(
     var window: ComicWindow? = null
 
     private var pageCount = 0
+
+    /** The first and last page on screen and the page count. */
+    private val screen = MutableStateFlow<Triple<Int, Int, Int>?>(null)
+
+    val showTimeLeft: StateFlow<Boolean> =
+        (prefsStore?.prefs?.map { it.showTimeLeft } ?: flowOf(true)).stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val timeLeft: StateFlow<TimeLeft?> =
+        combine(screen, reading?.perPage ?: flowOf(null), showTimeLeft) { shown, perPage, show ->
+            if (shown == null || perPage == null || !show) {
+                null
+            } else {
+                TimeLeft(null, (shown.third - shown.second) * perPage)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun setShowTimeLeft(on: Boolean) {
+        viewModelScope.launch { prefsStore?.update { it.copy(showTimeLeft = on) } }
+    }
+
+    /** The pages [first] to [last] (1-based) of [count] are on screen. */
+    fun onScreen(
+        first: Int,
+        last: Int,
+        count: Int,
+    ) {
+        val before = screen.value
+        screen.value = Triple(first, last, count)
+        val timer = reading ?: return
+        val spot = visiting
+        if (spot != null && spot in first..last) {
+            timer.leave()
+            return
+        }
+        // The page next to the one before was turned to; anywhere else was jumped to.
+        val turned = before != null && (first == before.second + 1 || last == before.first - 1)
+        timer.page(viewModelScope, TrackedPage("$first-$last", pages = last - first + 1), turned)
+    }
+
+    fun readingHidden() {
+        reading?.hide()
+    }
+
+    fun readingShown() {
+        reading?.show(viewModelScope)
+    }
+
+    override fun onCleared() {
+        reading?.leave()
+    }
 
     /** The page of the clipping while visiting, else null. */
     private var visiting: Int? = null

@@ -58,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -100,6 +101,7 @@ import app.moreader.marks.timed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.readium.r2.shared.util.Try
@@ -195,6 +197,10 @@ fun BookReader(
     onReturn: () -> Unit = {},
     /** Read aloud was started on this book. */
     onReadAloud: () -> Unit = {},
+    /** Each screen that is shown, for timing what is read. */
+    onPage: (ReaderPage) -> Unit = {},
+    /** "12 min left in chapter", shown with the place. */
+    timeLeft: String? = null,
 ) {
     val systemDark = isSystemInDarkTheme()
     val colors = ReaderPalette.of(prefs.theme, systemDark)
@@ -203,6 +209,8 @@ fun BookReader(
     session.userTurn = { latestTurn() }
     session.visitedFrom = returnTo
     session.readAloud = readAloud
+    val latestPage by rememberUpdatedState(onPage)
+    LaunchedEffect(session) { snapshotFlow { session.page }.filterNotNull().collect { latestPage(it) } }
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showMarks by remember { mutableStateOf(false) }
@@ -430,6 +438,7 @@ fun BookReader(
                         val speech = session.speech
                         BottomBar(
                             session = session,
+                            timeLeft = timeLeft,
                             onSearch = if (book.format != BookFormat.Pdf) ({ showSearch = true }) else null,
                             onMarks = if (notes != null) ({ showMarks = true }) else null,
                             onReadAloud =
@@ -867,6 +876,7 @@ private const val SPOT_FLASH_MS = 3_000L
 @Composable
 internal fun BottomBar(
     session: ReaderSession,
+    timeLeft: String? = null,
     onSearch: (() -> Unit)?,
     onMarks: (() -> Unit)?,
     onReadAloud: (() -> Unit)?,
@@ -892,6 +902,7 @@ internal fun BottomBar(
                 )
                 Text(label, style = MaterialTheme.typography.labelMedium)
             }
+            timeLeft?.let { Text(it, Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall) }
             val description = stringResource(R.string.reader_position)
             Slider(
                 value = value,

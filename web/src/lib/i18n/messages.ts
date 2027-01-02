@@ -457,6 +457,29 @@ export const en = {
 	'common.greyscale': 'Shades of grey',
 	'common.useForAllComics': 'Use for all comics',
 	'common.usedForAllComics': 'Now the default for comics',
+	'common.durationHours': '{hours} h',
+	'common.durationHoursMinutes': '{hours} h {minutes} min',
+	'common.timeLeftChapterBook': '{chapter} left in chapter · {book} in book',
+	'common.timeLeftChapter': '{time} left in chapter',
+	'common.timeLeftBook': '{time} left in book',
+	'common.showTimeLeft': 'Show time left',
+	'common.showTimeLeftHint': 'Worked out from how fast you read on this device.',
+	'common.hoursRead': 'Hours read',
+	'common.calendarTitle': 'Days of {year}',
+	'common.calendarHint': 'Time read and listened. Choose a day to see it.',
+	'common.dayNothing': '{date}: nothing',
+	'common.daySummary': '{date}: {read} read, {listened} listened',
+	'common.currentStreak': '{count, plural, one {Streak: # day} other {Streak: # days}}',
+	'common.longestStreak': 'Longest streak',
+	'common.days': '{count, plural, one {# day} other {# days}}',
+	'common.yourYear': 'Your year: {year}',
+	'common.yearBooks': 'Books',
+	'common.yearHours': 'Hours',
+	'common.yearPages': 'Pages',
+	'common.yearBestRated': 'Best rated',
+	'common.yearAuthor': 'Most read author',
+	'common.yearGenre': 'Most read genre',
+	'common.yearMonth': 'Month with most books',
 	'web.language.auto': 'Automatic (browser)',
 	'web.language.help': 'The language of moreader, saved with your account.',
 	'web.nav.main': 'Main',
@@ -1768,6 +1791,29 @@ export const ptBR: Record<MessageKey, string> = {
 	'common.greyscale': 'Tons de cinza',
 	'common.useForAllComics': 'Usar em todos os quadrinhos',
 	'common.usedForAllComics': 'Agora é o padrão dos quadrinhos',
+	'common.durationHours': '{hours} h',
+	'common.durationHoursMinutes': '{hours} h {minutes} min',
+	'common.timeLeftChapterBook': 'Restam {chapter} no capítulo · {book} no livro',
+	'common.timeLeftChapter': 'Tempo restante no capítulo: {time}',
+	'common.timeLeftBook': 'Tempo restante no livro: {time}',
+	'common.showTimeLeft': 'Mostrar o tempo restante',
+	'common.showTimeLeftHint': 'Calculado pela velocidade com que você lê neste aparelho.',
+	'common.hoursRead': 'Horas lidas',
+	'common.calendarTitle': 'Dias de {year}',
+	'common.calendarHint': 'Tempo lido e ouvido. Escolha um dia para ver.',
+	'common.dayNothing': '{date}: nada',
+	'common.daySummary': '{date}: {read} lendo, {listened} ouvindo',
+	'common.currentStreak': '{count, plural, one {Sequência: # dia} other {Sequência: # dias}}',
+	'common.longestStreak': 'Maior sequência',
+	'common.days': '{count, plural, one {# dia} other {# dias}}',
+	'common.yourYear': 'Seu ano: {year}',
+	'common.yearBooks': 'Livros',
+	'common.yearHours': 'Horas',
+	'common.yearPages': 'Páginas',
+	'common.yearBestRated': 'Mais bem avaliado',
+	'common.yearAuthor': 'Autor mais lido',
+	'common.yearGenre': 'Gênero mais lido',
+	'common.yearMonth': 'Mês com mais livros',
 	'web.language.auto': 'Automático (navegador)',
 	'web.language.help': 'O idioma do moreader, salvo na sua conta.',
 	'web.nav.main': 'Principal',
@@ -2705,6 +2751,17 @@ export interface MessageArgs {
 	'common.completeness.have': 'have' | 'total';
 	'common.completeness.missing': 'list';
 	'common.completeness.listLast': 'first' | 'last';
+	'common.durationHours': 'hours';
+	'common.durationHoursMinutes': 'hours' | 'minutes';
+	'common.timeLeftChapterBook': 'chapter' | 'book';
+	'common.timeLeftChapter': 'time';
+	'common.timeLeftBook': 'time';
+	'common.calendarTitle': 'year';
+	'common.dayNothing': 'date';
+	'common.daySummary': 'date' | 'read' | 'listened';
+	'common.currentStreak': 'count';
+	'common.days': 'count';
+	'common.yourYear': 'year';
 	'web.layout.cannotReach': 'error';
 	'web.pageTitle.suffix': 'page';
 	'web.library.needsReviewCount': 'count';

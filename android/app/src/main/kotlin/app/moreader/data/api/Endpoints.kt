@@ -38,6 +38,7 @@ object Endpoints {
     val listItemFiles = Endpoint("list_item_files", "GET", "/api/v1/items/{id}/files")
     val getFileContent = Endpoint("get_file_content", "GET", "/api/v1/files/{id}/content")
     val addListening = Endpoint("add_listening", "POST", "/api/v1/items/{id}/listening")
+    val addReading = Endpoint("add_reading", "POST", "/api/v1/items/{id}/reading")
     val listItemPages = Endpoint("list_item_pages", "GET", "/api/v1/items/{id}/pages")
     val getItemPage = Endpoint("get_item_page", "GET", "/api/v1/items/{id}/pages/{index}", setOf("width"))
     val getProgress = Endpoint("get_progress", "GET", "/api/v1/items/{id}/progress")
@@ -105,6 +106,7 @@ object Endpoints {
     val getJournalSummary =
         Endpoint("get_my_journal_summary", "GET", "/api/v1/me/journal/summary", setOf("year", "tz_offset_minutes"))
     val getMyStats = Endpoint("get_my_stats", "GET", "/api/v1/me/stats", setOf("year", "tz_offset_minutes"))
+    val getMyActivity = Endpoint("get_my_activity", "GET", "/api/v1/me/activity", setOf("year", "tz_offset_minutes"))
     val createPastReadReview = Endpoint("create_past_read_review", "POST", "/api/v1/works/{id}/journal-review")
     val putReadingGoal = Endpoint("put_reading_goal", "PUT", "/api/v1/me/reading-goals/{year}")
     val exportMyJournal = Endpoint("export_my_journal", "GET", "/api/v1/me/journal/export.md", setOf("year"))
@@ -148,6 +150,7 @@ object Endpoints {
             listItemFiles,
             getFileContent,
             addListening,
+            addReading,
             listItemPages,
             getItemPage,
             getProgress,
@@ -205,6 +208,7 @@ object Endpoints {
             getMyJournal,
             getJournalSummary,
             getMyStats,
+            getMyActivity,
             createPastReadReview,
             putReadingGoal,
             exportMyJournal,
@@ -270,6 +274,8 @@ object ApiSchemas {
             "FileInfo" to FileDto.serializer().descriptor,
             "ListeningRequest" to ListeningRequestDto.serializer().descriptor,
             "ListeningInfo" to ListeningInfoDto.serializer().descriptor,
+            "ReadingRequest" to ReadingRequestDto.serializer().descriptor,
+            "ReadingInfo" to ReadingInfoDto.serializer().descriptor,
             "PageInfo" to PageInfoDto.serializer().descriptor,
             "PagesResponse" to PagesResponseDto.serializer().descriptor,
             "ProgressInfo" to ProgressInfoDto.serializer().descriptor,
@@ -331,6 +337,10 @@ object ApiSchemas {
             "ScopeInfo" to ScopeInfoDto.serializer().descriptor,
             "GenreBooks" to GenreBooksDto.serializer().descriptor,
             "StatsInfo" to StatsInfoDto.serializer().descriptor,
+            "ActivityInfo" to ActivityInfoDto.serializer().descriptor,
+            "ActivityDay" to ActivityDayDto.serializer().descriptor,
+            "RatedBook" to RatedBookDto.serializer().descriptor,
+            "TopAuthor" to TopAuthorDto.serializer().descriptor,
             "PastReadRequest" to PastReadRequestDto.serializer().descriptor,
             "PastReadResponse" to PastReadResponseDto.serializer().descriptor,
             "ReadingGoal" to ReadingGoalDto.serializer().descriptor,

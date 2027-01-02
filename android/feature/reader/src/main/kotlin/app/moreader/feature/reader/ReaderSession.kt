@@ -184,6 +184,37 @@ internal class ReaderSession(
 
     var note by mutableStateOf<BookNote?>(null)
 
+    /** What is on screen, once the engine has measured it. */
+    var page by mutableStateOf<ReaderPage?>(null)
+        private set
+    private var pageTurned = false
+    private var typicalShare: Double? = null
+
+    /** The engine shows [key]: an ebook's screen. */
+    fun showed(
+        key: String,
+        words: Int?,
+        screen: Screen?,
+        scrolled: Boolean,
+    ) {
+        if (screen?.full == true) typicalShare = screen.to - screen.from
+        val left = screen?.left(typicalShare)
+        val window = if (scrolled && screen != null) screen.from..screen.to else null
+        showed(ReaderPage(key, words, window, chapterLeft = left?.first, bookLeft = left?.second))
+    }
+
+    /** The engine shows page [number] of [count] of a PDF. */
+    fun showedPage(
+        number: Int,
+        count: Int,
+    ) = showed(ReaderPage(number.toString(), words = null, bookLeft = (count - number).coerceAtLeast(0)))
+
+    private fun showed(next: ReaderPage) {
+        // A second look at the same page keeps how it was reached.
+        val turned = if (next.key == page?.key) page?.turned == true else pageTurned.also { pageTurned = false }
+        page = next.copy(turned = turned)
+    }
+
     /** While visiting a clipping: where the user really is. */
     var visitedFrom: BookPosition? = null
 
@@ -204,6 +235,7 @@ internal class ReaderSession(
      */
     fun jump() {
         val from = visitedFrom ?: jumpedFrom?.takeIf { justJumped } ?: position
+        pageTurned = false
         userTurn()
         if (from == null) return
         jumpedFrom = from
@@ -213,6 +245,7 @@ internal class ReaderSession(
     /** The user turned the page: they read on where they are. */
     fun turned() {
         justJumped = false
+        pageTurned = true
         userTurn()
     }
 

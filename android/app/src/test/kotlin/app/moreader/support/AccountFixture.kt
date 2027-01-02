@@ -34,6 +34,7 @@ import app.moreader.data.phone.DownloadKeeper
 import app.moreader.data.phone.LocalBooks
 import app.moreader.data.phone.Media3AudioTags
 import app.moreader.data.phone.PhoneBooks
+import app.moreader.data.reading.ReadingOutbox
 import app.moreader.data.repo.ActiveSession
 import app.moreader.data.repo.BookCache
 import app.moreader.data.repo.Mappers
@@ -229,7 +230,7 @@ class AccountFixture(
             },
             journal = db.journal(),
             transaction = { block -> db.withTransaction { block() } },
-        ).all()
+        ).all() + (ReadingOutbox.KIND to ReadingOutbox.handler(api))
 
     /** Sends everything that is due (ignoring the backoff, as when the network comes back). */
     suspend fun drain(ignoreBackoff: Boolean = true) = outbox.drain(OutboxTarget(serverId, userId, handlers()), ignoreBackoff)

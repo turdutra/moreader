@@ -16,6 +16,7 @@ import type {
 	View
 } from '../../vendor/foliate-js/view.js';
 import { annotationLocator, textOf } from '../annotations/list';
+import { countWords, screenOf, type Screen } from '../reading/screens';
 import { fromFoliate, type SearchUpdate } from '../search/results';
 import { sentencesFromSsml } from '../speech/sentences';
 import type { Sentence, SpeechSource } from '../speech/speaker';
@@ -83,6 +84,11 @@ export interface Relocation {
 	 * rotation, settings or a jump. Page turns through `next`/`prev` are known to the caller.
 	 */
 	turned?: boolean;
+	/** The screen in parts of the book, when the chapter's layout says. */
+	screen: Screen | null;
+	/** Words in the text on screen, null when there is none to count. */
+	words: number | null;
+	scrolled: boolean;
 }
 
 /** A link to another place in the book that was pressed. Nothing has moved yet. */
@@ -514,9 +520,14 @@ export function createEpubEngine(): EpubEngine {
 	function relocation(
 		v: View,
 		sectionFraction: number | undefined,
-		loc: FoliateLocation
+		loc: FoliateLocation,
+		screenSize: number | undefined
 	): Relocation {
 		const index = loc.section.current;
+		const renderer = v.renderer;
+		const size =
+			screenSize ?? (renderer.size && renderer.viewSize ? renderer.size / renderer.viewSize : null);
+		const text = loc.range?.toString();
 		return {
 			fraction: loc.fraction,
 			// MOBI and FB2 sections are numbered (their `id` is a number): the locator wants text.
@@ -529,7 +540,10 @@ export function createEpubEngine(): EpubEngine {
 					: null,
 			cfi: loc.cfi ?? null,
 			tocLabel: loc.tocItem?.label ?? null,
-			tocHref: loc.tocItem?.href ?? null
+			tocHref: loc.tocItem?.href ?? null,
+			screen: screenOf(v.getSectionFractions(), index, sectionFraction ?? null, size),
+			words: text ? countWords(text) : null,
+			scrolled: !!renderer.scrolled
 		};
 	}
 
@@ -621,10 +635,11 @@ export function createEpubEngine(): EpubEngine {
 			// first), so `lastLocation` is already current when this one runs.
 			guardRender(v.renderer);
 			v.renderer.addEventListener('relocate', (event) => {
-				const detail = (event as CustomEvent<{ fraction?: number; reason?: string }>).detail;
+				const detail = (event as CustomEvent<{ fraction?: number; reason?: string; size?: number }>)
+					.detail;
 				const loc = v.lastLocation;
 				if (!loc) return;
-				const r = relocation(v, detail.fraction, loc);
+				const r = relocation(v, detail.fraction, loc, detail.size);
 				const place = r.cfi ?? String(r.fraction);
 				r.turned = userTurned(detail.reason, input, Date.now(), place !== lastPlace);
 				lastPlace = place;

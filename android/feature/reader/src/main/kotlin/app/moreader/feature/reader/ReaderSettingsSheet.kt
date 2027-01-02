@@ -36,6 +36,7 @@ object ReaderSettingsTags {
     const val FONT_LARGER = "reader-font-larger"
     const val FONT_SMALLER = "reader-font-smaller"
     const val PUBLISHER_STYLES = "reader-publisher-styles"
+    const val TIME_LEFT = "reader-settings-time-left"
     const val KEEP_SCREEN_ON = "reader-keep-screen-on"
 
     fun theme(theme: ReaderTheme) = "reader-theme-$theme"
@@ -147,6 +148,9 @@ internal fun ReaderSettingsContent(
         }
         SwitchRow(stringResource(R.string.reader_keep_screen_on), prefs.keepScreenOn, ReaderSettingsTags.KEEP_SCREEN_ON) {
             onChange(prefs.copy(keepScreenOn = it))
+        }
+        SwitchRow(stringResource(R.string.reader_show_time_left), prefs.showTimeLeft, ReaderSettingsTags.TIME_LEFT) {
+            onChange(prefs.copy(showTimeLeft = it))
         }
     }
 }
