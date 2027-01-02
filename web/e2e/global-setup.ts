@@ -8,8 +8,8 @@
 //
 // It publishes E2E_BASE_URL, E2E_ADMIN_USER, E2E_ADMIN_PASSWORD, E2E_EXTRA_LIBRARY (an empty folder
 // the test may add as a second library) and E2E_COMICS_LIBRARY (a folder with one tiny comic, to be
-// added as a library by the test that needs it: the server's own library holds no comic) for the
-// test workers.
+// added as a library by the test that needs it: the server's own library holds no comic) and
+// E2E_ECHO_LIBRARY (three volumes that share a credits page) for the test workers.
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
 	cpSync,
@@ -219,6 +219,25 @@ export function tinyComic(): Buffer {
 }
 
 /**
+ * A six-page volume of "Echo Series": its own cover and pages, and on page 2 the same credits picture
+ * as every other volume (ADR 0039 slice 13).
+ */
+export function echoComic(volume: number): Buffer {
+	const comicInfo =
+		'<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>\n' +
+		`<Series>Echo Series</Series><Number>${volume}</Number><Volume>${volume}</Volume>\n` +
+		'</ComicInfo>\n';
+	const credits = tinyPng(60, 90, [250, 250, 250]);
+	return zipStored([
+		{ name: 'ComicInfo.xml', data: Buffer.from(comicInfo, 'utf8') },
+		...Array.from({ length: 6 }, (_, i) => ({
+			name: `page-${String(i + 1).padStart(2, '0')}.png`,
+			data: i === 1 ? credits : tinyPng(60, 90, [volume * 60, i * 40, 90])
+		}))
+	]);
+}
+
+/**
  * A stand-in for kaikki.org on this machine: it serves the dictionary fixture as the English file,
  * so that the server can "download" it without a network.
  */
@@ -314,6 +333,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	const comic = join(comics, 'Tiny Comic 01.cbz');
 	writeFileSync(comic, tinyComic());
 	utimesSync(comic, hourAgo, hourAgo);
+	const echoes = join(work, 'echo-library');
+	mkdirSync(echoes);
+	for (const volume of [1, 2, 3]) {
+		const file = join(echoes, `Echo Series ${volume}.cbz`);
+		writeFileSync(file, echoComic(volume));
+		utimesSync(file, hourAgo, hourAgo);
+	}
 
 	const kaikki = await fakeKaikki();
 	const port = await freePort();
@@ -403,5 +429,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	process.env.E2E_ADMIN_PASSWORD = ADMIN_PASSWORD;
 	process.env.E2E_EXTRA_LIBRARY = extra;
 	process.env.E2E_COMICS_LIBRARY = comics;
+	process.env.E2E_ECHO_LIBRARY = echoes;
 	return stop;
 }
