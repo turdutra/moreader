@@ -33,6 +33,9 @@
 //!   every this many minutes; `0` turns the periodic rescan off (admins can still ask for a scan
 //!   through `POST /api/v1/libraries/{id}/scan`). Items that have been missing for more than 30
 //!   days are purged once a day.
+//! - `MOREADER_WATCH` (default on): the library folders are watched (inotify), and a library is
+//!   scanned when its files have been quiet for 30 s. Set to `0`/`false`/`off` to turn it off.
+//!   Changes that other machines make to a network share are not seen: the rescan finds them.
 //! - `MOREADER_FULL_RESCAN` (default off): scans read only new and changed files (by size,
 //!   modification time and inode). Set to `1` to make the startup scan read every file again;
 //!   `POST /api/v1/libraries/{id}/scan?full=true` does it for one library.
@@ -74,6 +77,7 @@ mod dict;
 mod purge;
 mod scanning;
 mod supervise;
+mod watching;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -262,6 +266,7 @@ async fn serve() -> anyhow::Result<()> {
     );
     let match_trigger = matcher::job::MatchTrigger::new();
     let auto_match = env_default_on("MOREADER_AUTO_MATCH");
+    let watch = env_default_on("MOREADER_WATCH");
     let board = Arc::new(api::ScanBoard::new());
     let (trigger, queue) = api::ChannelScanTrigger::new(board.clone());
     let busy = Arc::new(tokio::sync::Mutex::new(()));
@@ -279,6 +284,7 @@ async fn serve() -> anyhow::Result<()> {
             options: scan_options,
             busy: busy.clone(),
             after_scan: auto_match.then(|| match_trigger.clone()),
+            unfinished_after: watch.then_some(scanning::UNFINISHED_AFTER),
         }
         .spawn(queue),
         scanning::spawn_schedule(
@@ -303,6 +309,15 @@ async fn serve() -> anyhow::Result<()> {
             keep_running("idle sessions", move || purge::spawn(db.clone(), rules))
         },
     ];
+    // A new book is found soon after it is copied in, not at the next rescan (ADR 0039).
+    if watch {
+        let (db, trigger, config_dir) = (db.clone(), trigger.clone(), config_dir.clone());
+        background.push(keep_running("watching", move || {
+            watching::Watching::new(db.clone(), Arc::new(trigger.clone()), &config_dir).spawn()
+        }));
+    } else {
+        tracing::info!("the library folders are not watched (MOREADER_WATCH)");
+    }
     // Genres of books from before they were kept, from the stored provider records (ADR 0026).
     // No network: it runs also with matching off.
     {

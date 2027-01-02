@@ -2048,6 +2048,7 @@ private fun BookReaderRoute(
         readAloud = deps.readAloud,
         clips = clips,
         spot = spot?.locator,
+        onProblem = { deps.crashes?.caught(it) },
     )
     ExportDialog(exporting, export::dismiss)
     if (account != null) {

@@ -51,20 +51,29 @@ pub fn same_book(a: &Candidate, b: &Candidate) -> bool {
 
 /// Which of `ranked` (best first) to apply without asking, if any: the best must score at least
 /// `threshold` and be ahead of the best *different* book by at least `margin`. The same book
-/// found at several providers is not a rival.
-pub fn decide(ranked: &[(f32, Candidate)], threshold: f32, margin: f32) -> Option<usize> {
-    let (top_score, top) = ranked.first()?;
+/// found at several providers is not a rival. A candidate that is `held_back` (an audiobook of
+/// another length) is never the one: at most another record of the same book behind it.
+pub fn decide(
+    ranked: &[(f32, Candidate)],
+    threshold: f32,
+    margin: f32,
+    held_back: impl Fn(&Candidate) -> bool,
+) -> Option<usize> {
+    let first = &ranked.first()?.1;
+    let (chosen, (top_score, top)) = ranked
+        .iter()
+        .enumerate()
+        .find(|(_, (_, c))| !held_back(c) && same_book(first, c))?;
     if *top_score < threshold {
         return None;
     }
     let rival = ranked
         .iter()
-        .skip(1)
         .find(|(_, c)| !same_book(top, c))
         .map(|(s, _)| *s);
     match rival {
         Some(r) if top_score - r < margin => None,
-        _ => Some(0),
+        _ => Some(chosen),
     }
 }
 
@@ -241,14 +250,38 @@ mod tests {
     }
 
     #[test]
+    fn a_candidate_of_another_length_is_not_applied_but_another_record_of_it_may_be() {
+        let ranked = vec![
+            (1.0, cand("audnexus", "abridged", "Emma", &["Jane Austen"])),
+            (0.9, cand("openlibrary", "1", "Emma", &["Jane Austen"])),
+        ];
+        let held = |c: &Candidate| c.external_id == "abridged";
+        assert_eq!(decide(&ranked, 0.85, 0.05, held), Some(1));
+        assert_eq!(decide(&ranked[..1], 0.85, 0.05, held), None);
+        // Not a different book behind it.
+        let other = vec![
+            ranked[0].clone(),
+            (
+                0.9,
+                cand("openlibrary", "2", "Persuasion", &["Jane Austen"]),
+            ),
+        ];
+        assert_eq!(decide(&other, 0.85, 0.05, held), None);
+    }
+
+    #[test]
     fn a_clear_winner_is_applied() {
         let ranked = vec![
             (0.95, cand("a", "1", "Dune", &["Frank Herbert"])),
             (0.60, cand("a", "2", "Dune Messiah", &["Frank Herbert"])),
         ];
-        assert_eq!(decide(&ranked, 0.85, 0.05), Some(0));
-        assert_eq!(decide(&ranked, 0.96, 0.05), None, "below the threshold");
-        assert_eq!(decide(&[], 0.85, 0.05), None);
+        assert_eq!(decide(&ranked, 0.85, 0.05, |_| false), Some(0));
+        assert_eq!(
+            decide(&ranked, 0.96, 0.05, |_| false),
+            None,
+            "below the threshold"
+        );
+        assert_eq!(decide(&[], 0.85, 0.05, |_| false), None);
     }
 
     #[test]
@@ -257,9 +290,9 @@ mod tests {
             (0.90, cand("a", "1", "Dune", &["Frank Herbert"])),
             (0.88, cand("a", "2", "Dune", &["Brian Herbert"])),
         ];
-        assert_eq!(decide(&ranked, 0.85, 0.05), None);
+        assert_eq!(decide(&ranked, 0.85, 0.05, |_| false), None);
         assert_eq!(
-            decide(&ranked, 0.85, 0.01),
+            decide(&ranked, 0.85, 0.01, |_| false),
             Some(0),
             "a smaller margin accepts it"
         );
@@ -278,12 +311,12 @@ mod tests {
                 cand("googlebooks", "g", "Children of Dune", &["Frank Herbert"]),
             ),
         ];
-        assert_eq!(decide(&ranked, 0.85, 0.05), Some(0));
+        assert_eq!(decide(&ranked, 0.85, 0.05, |_| false), Some(0));
         let mut by_isbn = ranked.clone();
         by_isbn[1].1.title = "Dune (Special edition)".into();
         by_isbn[0].1.isbn13 = Some("9780441172719".into());
         by_isbn[1].1.isbn13 = Some("9780441172719".into());
-        assert_eq!(decide(&by_isbn, 0.85, 0.05), Some(0));
+        assert_eq!(decide(&by_isbn, 0.85, 0.05, |_| false), Some(0));
     }
 
     #[test]

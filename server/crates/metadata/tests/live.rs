@@ -97,7 +97,7 @@ async fn live_audnexus() {
     assert_eq!(c.title, "Frankenstein");
     assert!(c.narrators.iter().any(|n| n == "Dan Stevens"));
     let ch = p.chapters("B00FQRCM9O").await.unwrap().expect("chapters");
-    assert!(ch.len() > 5);
+    assert!(ch.chapters.len() > 5);
 }
 
 /// AniList needs no key; only titles are sent.
